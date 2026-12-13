@@ -1,0 +1,1144 @@
+//! Índice local en SQLite con FTS5: la búsqueda nunca toca la red.
+
+use crate::model::{AppEntry, Rating};
+use std::collections::HashMap;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+
+pub struct Index {
+    conn: Connection,
+}
+
+const SCHEMA: &str = r#"
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS apps(
+  uid TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL DEFAULT '',
+  category TEXT,
+  icon TEXT,
+  repo TEXT,
+  desktop INTEGER NOT NULL DEFAULT 0,
+  popularity REAL NOT NULL DEFAULT 0,
+  keywords TEXT NOT NULL DEFAULT '',
+  appstream_id TEXT,
+  extra TEXT,
+  -- Grupo: la misma app en varias fuentes comparte grp (ver compute_groups).
+  grp TEXT,
+  -- Valoración de ESTE paquete en ODRS (ver apply_ratings).
+  rating REAL,
+  rating_n INTEGER NOT NULL DEFAULT 0,
+  rating_key TEXT
+);
+CREATE INDEX IF NOT EXISTS apps_source ON apps(source);
+CREATE INDEX IF NOT EXISTS apps_cat ON apps(category, desktop);
+CREATE INDEX IF NOT EXISTS apps_asid ON apps(lower(appstream_id));
+CREATE INDEX IF NOT EXISTS apps_lname ON apps(lower(name), desktop);
+CREATE INDEX IF NOT EXISTS apps_grp ON apps(grp);
+-- Valoraciones de ODRS por id de app: votos de 1 a 5 estrellas.
+CREATE TABLE IF NOT EXISTS ratings(key TEXT PRIMARY KEY, s1 INTEGER, s2 INTEGER, s3 INTEGER, s4 INTEGER, s5 INTEGER);
+-- Paquetes nativos sin AppStream reconocidos por su .desktop: a qué grupo
+-- (app de Flathub) pertenecen y con qué .desktop se abren.
+CREATE TABLE IF NOT EXISTS links(uid TEXT PRIMARY KEY, source TEXT NOT NULL, grp TEXT, desktop_id TEXT NOT NULL, name TEXT NOT NULL, icon TEXT);
+CREATE TABLE IF NOT EXISTS installed(uid TEXT PRIMARY KEY, source TEXT NOT NULL, version TEXT NOT NULL DEFAULT '');
+CREATE VIRTUAL TABLE IF NOT EXISTS apps_fts USING fts5(
+  name, id, summary, keywords,
+  content='apps', content_rowid='rowid',
+  tokenize='unicode61 remove_diacritics 2'
+);
+"#;
+
+/// Versión del esquema. Si cambia, el índice (que es solo una caché) se
+/// reconstruye desde cero.
+const SCHEMA_VERSION: i64 = 3;
+
+pub fn uid(source: &str, id: &str) -> String {
+    format!("{source}:{id}")
+}
+
+/// Palabras que no ayudan a buscar («editor de vídeo», «apps for music»).
+const STOPWORDS: &[&str] = &[
+    "de", "del", "la", "las", "el", "los", "un", "una", "unos", "unas", "y", "o", "para", "con", "sin", "en", "por", "que", "al", "mi", "the", "of",
+    "for", "a", "an", "and", "or", "to", "in", "with", "my",
+];
+
+/// Los metadatos están casi siempre en inglés: cada palabra en español busca
+/// también su traducción («navegador» encuentra «browser»). Claves sin tildes.
+const SYNONYMS: &[(&str, &[&str])] = &[
+    ("navegador", &["browser"]),
+    ("correo", &["mail", "email"]),
+    ("musica", &["music"]),
+    ("reproductor", &["player"]),
+    ("foto", &["photo"]),
+    ("fotos", &["photo"]),
+    ("imagen", &["image"]),
+    ("imagenes", &["image"]),
+    ("dibujo", &["draw", "paint"]),
+    ("dibujar", &["draw", "paint"]),
+    ("juego", &["game"]),
+    ("juegos", &["game"]),
+    ("texto", &["text"]),
+    ("notas", &["note"]),
+    ("calculadora", &["calculator"]),
+    ("descargas", &["download"]),
+    ("descargar", &["download"]),
+    ("descargador", &["download"]),
+    ("contrasena", &["password"]),
+    ("contrasenas", &["password"]),
+    ("mapa", &["map"]),
+    ("mapas", &["map"]),
+    ("oficina", &["office"]),
+    ("ofimatica", &["office"]),
+    ("grabar", &["record"]),
+    ("grabador", &["record"]),
+    ("grabacion", &["record"]),
+    ("pantalla", &["screen"]),
+    ("captura", &["screenshot", "capture"]),
+    ("capturas", &["screenshot", "capture"]),
+    ("mensajeria", &["messag", "chat"]),
+    ("mensajes", &["messag", "chat"]),
+    ("clima", &["weather"]),
+    ("tiempo", &["weather", "time"]),
+    ("calendario", &["calendar"]),
+    ("reloj", &["clock"]),
+    ("archivos", &["file"]),
+    ("ficheros", &["file"]),
+    ("gestor", &["manager"]),
+    ("administrador", &["manager"]),
+    ("comprimir", &["compress", "archive"]),
+    ("escaner", &["scan"]),
+    ("impresora", &["print"]),
+    ("sonido", &["sound", "audio"]),
+    ("emulador", &["emulator"]),
+    ("maquina", &["machine"]),
+    ("copia", &["backup"]),
+    ("copias", &["backup"]),
+    ("seguridad", &["security", "backup"]),
+    ("red", &["network"]),
+    ("traductor", &["translat"]),
+    ("diccionario", &["dictionary"]),
+    ("libros", &["book", "ebook"]),
+    ("libro", &["book", "ebook"]),
+    ("lector", &["reader"]),
+    ("camara", &["camera", "webcam"]),
+    ("fuentes", &["font"]),
+    ("codigo", &["code"]),
+    ("programacion", &["programming", "develop"]),
+    ("datos", &["data"]),
+    ("hoja", &["spreadsheet"]),
+    ("presentaciones", &["presentation", "slides"]),
+    ("tienda", &["store"]),
+    ("disco", &["disk"]),
+    ("discos", &["disk"]),
+    ("sistema", &["system"]),
+    ("monitor", &["monitor"]),
+    ("chat", &["chat", "messag"]),
+];
+
+/// Sin tildes ni diéresis, en minúsculas (para comparar con las listas).
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            c => c,
+        })
+        .collect()
+}
+
+/// Grupos de la consulta: uno por palabra, cada uno con la palabra y sus
+/// traducciones. Solo tokens alfanuméricos entre comillas, con prefijo: nada
+/// de operadores de FTS5 que vengan del usuario.
+fn fts_groups(input: &str) -> Vec<String> {
+    let tokens: Vec<String> = input
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .take(8)
+        .map(|t| t.chars().take(64).collect())
+        .collect();
+    // Si todo son palabras vacías («the», «de»), se buscan tal cual.
+    let useful: Vec<&String> = tokens.iter().filter(|t| !STOPWORDS.contains(&fold(t).as_str())).collect();
+    let words: Vec<&String> = if useful.is_empty() { tokens.iter().collect() } else { useful };
+    words
+        .into_iter()
+        .map(|t| {
+            let mut alts = vec![format!("\"{t}\"*")];
+            if let Some((_, syn)) = SYNONYMS.iter().find(|(k, _)| *k == fold(t)) {
+                alts.extend(syn.iter().filter(|s| **s != fold(t)).map(|s| format!("\"{s}\"*")));
+            }
+            if alts.len() == 1 {
+                alts.remove(0)
+            } else {
+                format!("({})", alts.join(" OR "))
+            }
+        })
+        .collect()
+}
+
+/// Convierte lo que escribe el usuario en una consulta FTS5 segura que exige
+/// todas las palabras (o alguna de sus traducciones).
+pub fn fts_query(input: &str) -> Option<String> {
+    let g = fts_groups(input);
+    (!g.is_empty()).then(|| g.join(" "))
+}
+
+/// Como fts_query, pero basta con una palabra: para completar cuando hay
+/// pocos resultados que tengan todas.
+pub fn fts_query_any(input: &str) -> Option<String> {
+    let g = fts_groups(input);
+    (g.len() > 1).then(|| g.join(" OR "))
+}
+
+const COLS: &str = "a.source, a.id, a.name, a.summary, a.version, a.category, a.icon, a.repo, a.desktop, a.popularity, a.keywords, a.appstream_id, (i.uid IS NOT NULL), a.grp, a.rating, a.rating_n";
+
+fn row_to_entry(r: &rusqlite::Row) -> rusqlite::Result<AppEntry> {
+    Ok(AppEntry {
+        source: r.get(0)?,
+        id: r.get(1)?,
+        name: r.get(2)?,
+        summary: r.get(3)?,
+        version: r.get(4)?,
+        category: r.get(5)?,
+        icon: r.get(6)?,
+        repo: r.get(7)?,
+        desktop: r.get::<_, i64>(8)? != 0,
+        popularity: r.get(9)?,
+        keywords: r.get(10)?,
+        appstream_id: r.get(11)?,
+        extra: None,
+        installed: r.get::<_, i64>(12)? != 0,
+        also: vec![],
+        grp: r.get(13)?,
+        rating: r.get::<_, Option<f64>>(14)?.map(|x| x as f32),
+        rating_n: r.get::<_, Option<i64>>(15)?.unwrap_or(0) as u32,
+    })
+}
+
+/// Valoración «bayesiana»: la media se acerca a 3 cuando hay pocos votos,
+/// así un 5,0 con un solo voto no gana a un 4,3 con mil.
+const SCORE: &str = "((COALESCE(a.rating, 0) * a.rating_n + 15.0) / (a.rating_n + 5))";
+
+pub fn score(e: &AppEntry) -> f32 {
+    (e.rating.unwrap_or(0.0) * e.rating_n as f32 + 15.0) / (e.rating_n as f32 + 5.0)
+}
+
+/// Con votos suficientes para enseñar la nota (3, como en las tarjetas) y por
+/// debajo de 3 estrellas.
+pub fn poorly_rated(e: &AppEntry) -> bool {
+    e.rating_n >= 3 && e.rating.is_some_and(|r| r < 3.0)
+}
+
+/// ¿`a` debe representar a la app antes que `b`? Instalado, mejor
+/// valorado y, si empatan, nativo antes que Flatpak.
+fn preferred(a: &AppEntry, b: &AppEntry) -> bool {
+    (a.installed, score(a), a.source != "flatpak") > (b.installed, score(b), b.source != "flatpak")
+}
+
+/// Una tarjeta por app: la misma app en varias fuentes se junta en la
+/// posición de la primera que aparece, representada por el paquete preferido.
+pub fn merge_duplicates(list: Vec<AppEntry>) -> Vec<AppEntry> {
+    let mut out: Vec<AppEntry> = Vec::with_capacity(list.len());
+    let mut pos: std::collections::HashMap<String, usize> = Default::default();
+    for mut e in list {
+        if let Some(key) = e.grp.clone().or_else(|| e.appstream_id.as_ref().map(|a| a.to_lowercase())) {
+            if let Some(&i) = pos.get(&key) {
+                let first = &mut out[i];
+                if preferred(&e, first) {
+                    e.also = std::mem::take(&mut first.also);
+                    e.also.push(first.source.clone());
+                    std::mem::swap(first, &mut e);
+                } else {
+                    first.also.push(e.source.clone());
+                }
+                let src = first.source.clone();
+                first.also.retain(|s| *s != src);
+                first.also.dedup();
+                continue;
+            }
+            pos.insert(key, out.len());
+        }
+        out.push(e);
+    }
+    out
+}
+
+impl Index {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        let conn = Connection::open(path)?;
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if v == 2 {
+            // De la 2 a la 3 solo se añaden columnas: no hace falta volver a
+            // descargar Flathub. Las fuentes nativas (locales) se releen para
+            // guardar el .desktop de cada app.
+            conn.execute_batch(
+                "ALTER TABLE apps ADD COLUMN rating REAL;
+                 ALTER TABLE apps ADD COLUMN rating_n INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE apps ADD COLUMN rating_key TEXT;
+                 DELETE FROM meta WHERE key LIKE 'stamp:%';",
+            )?;
+        } else if v != SCHEMA_VERSION {
+            conn.execute_batch(
+                "DROP TABLE IF EXISTS apps_fts; DROP TABLE IF EXISTS apps; DROP TABLE IF EXISTS installed; DROP TABLE IF EXISTS meta; DROP TABLE IF EXISTS ratings; DROP TABLE IF EXISTS links;",
+            )?;
+        }
+        conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+        Ok(Index { conn })
+    }
+
+    #[cfg(test)]
+    pub fn memory() -> Self {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        Index { conn }
+    }
+
+    pub fn meta(&self, key: &str) -> Option<String> {
+        self.conn
+            .query_row("SELECT value FROM meta WHERE key=?1", [key], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) {
+        let _ = self.conn.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        );
+    }
+
+    pub fn count(&self, source: &str) -> i64 {
+        self.conn
+            .query_row("SELECT count(*) FROM apps WHERE source=?1", [source], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    /// Sustituye el catálogo entero de una fuente en una transacción.
+    pub fn replace_source(&mut self, source: &str, entries: &[AppEntry]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM apps WHERE source=?1", [source])?;
+        {
+            let mut st = tx.prepare(
+                "INSERT OR REPLACE INTO apps(uid,source,id,name,summary,version,category,icon,repo,desktop,popularity,keywords,appstream_id,extra)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            )?;
+            for e in entries {
+                st.execute(params![
+                    uid(source, &e.id),
+                    source,
+                    e.id,
+                    e.name,
+                    e.summary,
+                    e.version,
+                    e.category,
+                    e.icon,
+                    e.repo,
+                    e.desktop as i64,
+                    e.popularity,
+                    e.keywords,
+                    e.appstream_id,
+                    e.extra,
+                ])?;
+            }
+        }
+        tx.execute("INSERT INTO apps_fts(apps_fts) VALUES('rebuild')", [])?;
+        tx.commit()?;
+        self.compute_groups();
+        Ok(())
+    }
+
+    /// Versión instalada de un paquete (None si no está instalado).
+    pub fn installed_version(&self, source: &str, id: &str) -> Option<String> {
+        self.conn
+            .query_row("SELECT version FROM installed WHERE uid=?1", [uid(source, id)], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn replace_installed(&mut self, source: &str, items: &[(String, String)]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM installed WHERE source=?1", [source])?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO installed(uid,source,version) VALUES(?1,?2,?3)")?;
+            for (id, ver) in items {
+                st.execute(params![uid(source, id), source, ver])?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn get(&self, source: &str, id: &str) -> Option<AppEntry> {
+        let sql = format!("SELECT {COLS}, a.extra FROM apps a LEFT JOIN installed i ON i.uid=a.uid WHERE a.uid=?1");
+        self.conn
+            .query_row(&sql, [uid(source, id)], |r| {
+                let mut e = row_to_entry(r)?;
+                e.extra = r.get(16)?;
+                Ok(e)
+            })
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Búsqueda. `sources` vacío = todas.
+    pub fn search(&self, query: &str, sources: &[String], limit: usize) -> Vec<AppEntry> {
+        let Some(q) = fts_query(query) else { return vec![] };
+        let mut rows = self.search_rows(&q, query, sources, limit);
+        // Con pocas apps que tengan todas las palabras, se completa con las que
+        // tienen alguna (bm25 deja primero las que tienen más).
+        if rows.iter().filter(|e| e.desktop).count() < 12 {
+            if let Some(any) = fts_query_any(query) {
+                let seen: std::collections::HashSet<String> = rows.iter().map(|e| uid(&e.source, &e.id)).collect();
+                let more = self.search_rows(&any, query, sources, limit);
+                rows.extend(more.into_iter().filter(|e| !seen.contains(&uid(&e.source, &e.id))));
+                rows.truncate(limit);
+            }
+        }
+        merge_duplicates(rows)
+    }
+
+    fn search_rows(&self, q: &str, query: &str, sources: &[String], limit: usize) -> Vec<AppEntry> {
+        let lower = query.trim().to_lowercase();
+        let src_filter = source_filter(sources);
+        // bm25: menor es mejor. Se premia que sea app de escritorio, la
+        // popularidad y que el nombre coincida exacto.
+        let sql = format!(
+            "SELECT {COLS} FROM apps_fts f JOIN apps a ON a.rowid=f.rowid LEFT JOIN installed i ON i.uid=a.uid
+             WHERE apps_fts MATCH ?1 {src_filter}
+             ORDER BY (bm25(apps_fts, 10.0, 6.0, 1.0, 2.0)
+                       - a.desktop * 4.0 - a.popularity * 3.0
+                       - (CASE WHEN lower(a.name)=?2 OR lower(a.id)=?2 THEN 20.0 ELSE 0 END))
+             LIMIT ?3"
+        );
+        let Ok(mut st) = self.conn.prepare(&sql) else { return vec![] };
+        st.query_map(params![q, lower, limit as i64], row_to_entry).map(|it| it.flatten().collect()).unwrap_or_default()
+    }
+
+    /// Apps de escritorio para Explorar, por categoría (o todas) y popularidad.
+    /// Una fila por app: si está en varias fuentes gana la instalada y, si no,
+    /// el repositorio nativo; las demás van en `also`.
+    pub fn browse(&self, category: Option<&str>, sources: &[String], limit: usize, offset: usize) -> Vec<AppEntry> {
+        self.browse_sorted(category, sources, limit, offset, "popular")
+    }
+
+    /// Como browse, con orden: "popular", "rating" (mejor valoradas, con la
+    /// media corregida por número de votos) o "name".
+    pub fn browse_sorted(&self, category: Option<&str>, sources: &[String], limit: usize, offset: usize, order: &str) -> Vec<AppEntry> {
+        let src_filter = source_filter(sources);
+        // Valores fijos: nunca se interpola texto del frontend.
+        let order_by = match order {
+            "rating" => "((COALESCE(a.rating, 0) * a.rating_n + 15.0) / (a.rating_n + 5)) DESC, a.pop DESC",
+            "name" => "a.name COLLATE NOCASE",
+            _ => "a.pop DESC, a.icon IS NULL, a.name COLLATE NOCASE",
+        };
+        let sql = format!(
+            "WITH r AS (
+               SELECT a.*, (i.uid IS NOT NULL) AS inst,
+                 ROW_NUMBER() OVER w AS rn,
+                 group_concat(a.source, ',') OVER (PARTITION BY COALESCE(a.grp, a.uid)) AS srcs,
+                 max(i.uid IS NOT NULL) OVER (PARTITION BY COALESCE(a.grp, a.uid)) AS any_inst,
+                 max(a.popularity) OVER (PARTITION BY COALESCE(a.grp, a.uid)) AS pop
+               FROM apps a LEFT JOIN installed i ON i.uid=a.uid
+               WHERE a.desktop=1 AND (?1 IS NULL OR a.category=?1) {src_filter}
+               -- Paquete que representa a la app (y el que se abre): el
+               -- instalado; si no, el mejor valorado; si empatan, el nativo.
+               WINDOW w AS (PARTITION BY COALESCE(a.grp, a.uid)
+                            ORDER BY (i.uid IS NULL), {SCORE} DESC, (a.source='flatpak'), a.uid)
+             )
+             SELECT a.source, a.id, a.name, a.summary, a.version, a.category, a.icon, a.repo, a.desktop, a.pop, a.keywords, a.appstream_id, a.any_inst, a.grp, a.rating, a.rating_n, a.srcs
+             FROM r a WHERE a.rn=1
+             ORDER BY {order_by}
+             LIMIT ?2 OFFSET ?3"
+        );
+        let Ok(mut st) = self.conn.prepare(&sql) else { return vec![] };
+        st.query_map(params![category, limit as i64, offset as i64], |r| {
+            let mut e = row_to_entry(r)?;
+            let srcs: String = r.get(16)?;
+            e.also = srcs.split(',').filter(|s| *s != e.source).map(String::from).collect();
+            e.also.dedup();
+            Ok(e)
+        })
+        .map(|it| it.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// ¿Esta URL es el icono de alguna entrada del catálogo?
+    pub fn has_icon(&self, url: &str) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM apps WHERE icon=?1 LIMIT 1", [url], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// Agrupa la misma app entre fuentes:
+    /// 1. mismo id AppStream (org.mozilla.firefox en pacman y en Flathub);
+    /// 2. si no, mismo nombre exacto con UNA sola app de escritorio de Flathub
+    ///    con ese nombre, y además el nombre del paquete coincide con un trozo
+    ///    del id de Flathub (`discord` ↔ `com.discordapp.Discord`). Así
+    ///    «Music» de Pantheon no se confunde con GNOME Music.
+    ///
+    /// Después las fuentes nativas toman la popularidad de Flathub.
+    pub fn compute_groups(&self) {
+        let _ = self.conn.execute_batch(
+            "UPDATE apps SET grp = CASE WHEN appstream_id IS NOT NULL THEN lower(appstream_id) ELSE NULL END;",
+        );
+        let candidates: Vec<(String, String, String)> = self
+            .conn
+            .prepare(
+                "SELECT a.uid, a.id, (SELECT lower(f.appstream_id) FROM apps f
+                     WHERE f.source='flatpak' AND f.desktop=1 AND lower(f.name)=lower(a.name))
+                 FROM apps a
+                 WHERE a.source<>'flatpak' AND a.desktop=1
+                   AND NOT EXISTS (SELECT 1 FROM apps f WHERE f.source='flatpak' AND f.grp=a.grp)
+                   AND (SELECT count(*) FROM apps f WHERE f.source='flatpak' AND f.desktop=1 AND lower(f.name)=lower(a.name)) = 1",
+            )
+            .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
+            .unwrap_or_default();
+        if let Ok(tx) = self.conn.unchecked_transaction() {
+            for (uid, pkg, fid) in candidates {
+                if same_package(&pkg, &fid) {
+                    let _ = tx.execute("UPDATE apps SET grp=?1 WHERE uid=?2", params![fid, uid]);
+                }
+            }
+            let _ = tx.commit();
+        }
+        // Paquetes reconocidos por su .desktop: entran en el grupo de su app de
+        // Flathub y toman de ella nombre, resumen, icono y categoría (un
+        // `brave-bin` sin AppStream se ve como «Brave»).
+        let _ = self.conn.execute_batch(
+            "UPDATE apps SET grp = (SELECT l.grp FROM links l WHERE l.uid = apps.uid)
+             WHERE appstream_id IS NULL AND uid IN (SELECT uid FROM links WHERE grp IS NOT NULL);",
+        );
+        let borrowed = self
+            .conn
+            .execute(
+                "UPDATE apps SET (desktop, name, summary, icon, category) =
+                   (SELECT 1, f.name, f.summary, COALESCE(apps.icon, f.icon), f.category FROM apps f
+                    WHERE f.source='flatpak' AND f.grp=apps.grp LIMIT 1)
+                 WHERE source<>'flatpak' AND appstream_id IS NULL
+                   AND uid IN (SELECT uid FROM links WHERE grp IS NOT NULL)
+                   AND EXISTS (SELECT 1 FROM apps f WHERE f.source='flatpak' AND f.grp=apps.grp)
+                   AND NOT EXISTS (SELECT 1 FROM apps f WHERE f.source='flatpak' AND f.grp=apps.grp
+                       AND apps.desktop=1 AND f.name=apps.name AND f.summary=apps.summary
+                       AND COALESCE(apps.icon, f.icon) IS apps.icon AND f.category IS apps.category)",
+                [],
+            )
+            .unwrap_or(0);
+        // Sin app de Flathub: nombre e icono de su propio .desktop.
+        let own = self
+            .conn
+            .execute(
+                "UPDATE apps SET (desktop, name, icon) =
+                   (SELECT 1, l.name, COALESCE(apps.icon, l.icon) FROM links l WHERE l.uid=apps.uid)
+                 WHERE appstream_id IS NULL AND grp IS NULL
+                   AND uid IN (SELECT uid FROM links WHERE grp IS NULL)
+                   AND NOT EXISTS (SELECT 1 FROM links l WHERE l.uid=apps.uid AND apps.desktop=1
+                       AND apps.name=l.name AND COALESCE(apps.icon, l.icon) IS apps.icon)",
+                [],
+            )
+            .unwrap_or(0);
+        if borrowed + own > 0 {
+            let _ = self.conn.execute("INSERT INTO apps_fts(apps_fts) VALUES('rebuild')", []);
+        }
+        let _ = self.conn.execute_batch(
+            "UPDATE apps SET popularity = COALESCE((SELECT max(b.popularity) FROM apps b
+                 WHERE b.source='flatpak' AND b.grp=apps.grp), 0)
+             WHERE source<>'flatpak' AND grp IS NOT NULL;",
+        );
+        self.apply_ratings();
+    }
+
+    /// Sustituye las valoraciones de ODRS y las vuelve a asignar.
+    pub fn replace_ratings(&mut self, items: &[(String, [u32; 5])]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM ratings", [])?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO ratings(key,s1,s2,s3,s4,s5) VALUES(?1,?2,?3,?4,?5,?6)")?;
+            for (k, s) in items {
+                st.execute(params![k, s[0], s[1], s[2], s[3], s[4]])?;
+            }
+        }
+        tx.commit()?;
+        self.apply_ratings();
+        Ok(())
+    }
+
+    /// Valoración asignada a un paquete y el id de ODRS del que sale.
+    pub fn package_rating(&self, source: &str, id: &str) -> Option<Rating> {
+        let key: String = self
+            .conn
+            .query_row("SELECT rating_key FROM apps WHERE uid=?1", [uid(source, id)], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()?;
+        self.rating(&key)
+    }
+
+    /// Valoración de un id de ODRS (None si nadie la ha valorado).
+    pub fn rating(&self, key: &str) -> Option<Rating> {
+        self.conn
+            .query_row("SELECT s1,s2,s3,s4,s5 FROM ratings WHERE key=?1", [key], |r| {
+                Ok([r.get::<_, u32>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?])
+            })
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|s| Rating::from_stars(key, s))
+    }
+
+    /// Cada paquete toma la valoración de su propio id en ODRS: el de Flatpak
+    /// (`com.discordapp.Discord`) o el del paquete de la distro
+    /// (`discord.desktop`). Así se puede comparar qué paquete gusta más.
+    pub fn apply_ratings(&self) {
+        let mut all: HashMap<String, [u32; 5]> = HashMap::new();
+        if let Ok(mut st) = self.conn.prepare("SELECT key,s1,s2,s3,s4,s5 FROM ratings") {
+            if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?]))) {
+                all.extend(rows.flatten());
+            }
+        }
+        // (uid, fuente, id, id AppStream, extra, .desktop enlazado)
+        type Row = (String, String, String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = self
+            .conn
+            .prepare("SELECT uid, source, id, appstream_id, extra, (SELECT l.desktop_id FROM links l WHERE l.uid=apps.uid) FROM apps WHERE desktop=1")
+            .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect())
+            .unwrap_or_default();
+        // Flathub y ODRS no siempre coinciden en mayúsculas
+        // (`org.mozilla.firefox` frente a `org.mozilla.Firefox`). Para Flatpak
+        // se acepta cualquier variante; para la distro no, porque su id
+        // AppStream en minúsculas acabaría tomando los votos de Flatpak.
+        let mut lower: HashMap<String, &str> = HashMap::new();
+        for (k, s) in &all {
+            let t: u32 = s.iter().sum();
+            let e = lower.entry(k.to_lowercase()).or_insert(k.as_str());
+            if all.get(*e).map(|x| x.iter().sum::<u32>()).unwrap_or(0) < t {
+                *e = k.as_str();
+            }
+        }
+        let Ok(tx) = self.conn.unchecked_transaction() else { return };
+        let _ = tx.execute("UPDATE apps SET rating=NULL, rating_n=0, rating_key=NULL WHERE rating_key IS NOT NULL", []);
+        for (uid, source, id, asid, extra, link) in rows {
+            let mut keys = rating_keys(&source, &id, asid.as_deref(), extra.as_deref(), link.as_deref());
+            if source == "flatpak" {
+                for k in [id.to_lowercase(), format!("{}.desktop", id.to_lowercase())] {
+                    if let Some(real) = lower.get(&k) {
+                        keys.push(real.to_string());
+                    }
+                }
+            }
+            let best = keys
+                .iter()
+                .filter_map(|k| all.get(k).and_then(|s| Rating::from_stars(k, *s)))
+                .max_by_key(|r| r.total);
+            if let Some(r) = best {
+                let _ = tx.execute(
+                    "UPDATE apps SET rating=?1, rating_n=?2, rating_key=?3 WHERE uid=?4",
+                    params![r.average as f64, r.total, r.key, uid],
+                );
+            }
+        }
+        let _ = tx.commit();
+    }
+
+    /// App de Flathub que corresponde a un paquete nativo, según sus
+    /// `.desktop`. Devuelve su grupo y lo fuerte que es la coincidencia
+    /// (0: mismo id; 1: mismo nombre; 2: el nombre empieza igual, como
+    /// «osu!lazer» y «osu!»). Los nombres solo cuentan si el paquete o el
+    /// .desktop se parecen al id de Flathub, y solo si hay una candidata.
+    pub fn flathub_match(&self, pkg: &str, apps: &[crate::desktop::DesktopApp]) -> Option<(String, u8)> {
+        let rows = |sql: &str, arg: &str| -> Vec<(String, String)> {
+            self.conn
+                .prepare(sql)
+                .and_then(|mut st| st.query_map([arg], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+                .unwrap_or_default()
+        };
+        let mut best: Option<(String, u8)> = None;
+        for d in apps {
+            let stem = d.id.strip_suffix(".desktop").unwrap_or(&d.id);
+            let exact = rows("SELECT id, grp FROM apps WHERE source='flatpak' AND desktop=1 AND grp IS NOT NULL AND lower(id)=lower(?1)", stem);
+            if let Some((_, g)) = exact.into_iter().next() {
+                return Some((g, 0));
+            }
+            let related = |fid: &str| related_names(pkg, stem, fid);
+            for (rank, sql) in [
+                (1u8, "SELECT id, grp FROM apps WHERE source='flatpak' AND desktop=1 AND grp IS NOT NULL AND lower(name)=lower(?1)"),
+                (2u8, "SELECT id, grp FROM apps WHERE source='flatpak' AND desktop=1 AND grp IS NOT NULL AND length(name)>=3 AND instr(lower(?1), lower(name))=1"),
+            ] {
+                let c: Vec<_> = rows(sql, &d.name).into_iter().filter(|(fid, _)| related(fid)).collect();
+                if c.len() == 1 && best.as_ref().is_none_or(|(_, r)| rank < *r) {
+                    best = Some((c[0].1.clone(), rank));
+                }
+            }
+        }
+        best
+    }
+
+    /// Sustituye los enlaces por .desktop de una fuente y sus apps instaladas
+    /// fuera de los repositorios (AUR o locales, `repo = 'local'`). Si nada
+    /// ha cambiado no toca el índice.
+    pub fn replace_links(&mut self, source: &str, local: &[AppEntry], links: &[Link]) -> rusqlite::Result<()> {
+        let mut old_links: Vec<Link> = self
+            .conn
+            .prepare("SELECT uid, grp, desktop_id, name, icon FROM links WHERE source=?1")?
+            .query_map([source], |r| Ok(Link { id: r.get::<_, String>(0)?, grp: r.get(1)?, desktop_id: r.get(2)?, name: r.get(3)?, icon: r.get(4)? }))?
+            .collect::<Result<_, _>>()?;
+        let mut new_links: Vec<Link> = links.iter().map(|l| Link { id: uid(source, &l.id), ..l.clone() }).collect();
+        old_links.sort();
+        new_links.sort();
+        // De las apps de fuera de los repos basta con paquete y versión: su
+        // nombre e icono ya están en los enlaces (y el nombre guardado puede
+        // ser el de Flathub).
+        let mut old_local: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, version FROM apps WHERE source=?1 AND repo='local'")?
+            .query_map([source], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut new_local: Vec<_> = local.iter().map(|e| (e.id.clone(), e.version.clone())).collect();
+        old_local.sort();
+        new_local.sort();
+        if old_links == new_links && old_local == new_local {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        let before: i64 = tx.query_row("SELECT count(*) FROM apps WHERE source=?1 AND repo='local'", [source], |r| r.get(0))?;
+        tx.execute("DELETE FROM apps WHERE source=?1 AND repo='local'", [source])?;
+        {
+            let mut st = tx.prepare(
+                "INSERT OR IGNORE INTO apps(uid,source,id,name,summary,version,category,icon,repo,desktop,keywords)
+                 VALUES(?1,?2,?3,?4,?5,?6,NULL,?7,'local',1,'')",
+            )?;
+            for e in local {
+                st.execute(params![uid(source, &e.id), source, e.id, e.name, e.summary, e.version, e.icon])?;
+            }
+        }
+        tx.execute("DELETE FROM links WHERE source=?1", [source])?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO links(uid,source,grp,desktop_id,name,icon) VALUES(?1,?2,?3,?4,?5,?6)")?;
+            for l in &new_links {
+                st.execute(params![l.id, source, l.grp, l.desktop_id, l.name, l.icon])?;
+            }
+        }
+        if before > 0 || !local.is_empty() {
+            tx.execute("INSERT INTO apps_fts(apps_fts) VALUES('rebuild')", [])?;
+        }
+        tx.commit()?;
+        self.compute_groups();
+        Ok(())
+    }
+
+    /// `.desktop` con el que se abre un paquete reconocido por su .desktop.
+    pub fn link_desktop(&self, source: &str, id: &str) -> Option<String> {
+        self.conn
+            .query_row("SELECT desktop_id FROM links WHERE uid=?1", [uid(source, id)], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Nombre bonito, icono y resumen para listar instaladas.
+    pub fn display(&self, source: &str, id: &str) -> Option<(String, Option<String>, String)> {
+        self.conn
+            .query_row("SELECT name, icon, summary FROM apps WHERE uid=?1", [uid(source, id)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Apps de una lista de ids de Flathub, en ese orden y representadas por su
+    /// paquete preferido (como en Explorar). Salta las que no están.
+    pub fn by_flathub_ids(&self, ids: &[String], sources: &[String]) -> Vec<AppEntry> {
+        ids.iter()
+            .filter_map(|id| {
+                let e = self.get("flatpak", id).filter(|e| e.desktop)?;
+                let mut all = match &e.grp {
+                    Some(g) => self.alternatives(g, &uid("flatpak", id)),
+                    None => vec![],
+                };
+                all.insert(0, AppEntry { extra: None, ..e });
+                all.retain(|a| sources.is_empty() || sources.contains(&a.source));
+                merge_duplicates(all).into_iter().next()
+            })
+            .collect()
+    }
+
+    /// La misma app (mismo grupo) en otras fuentes.
+    pub fn alternatives(&self, grp: &str, except_uid: &str) -> Vec<AppEntry> {
+        let sql = format!("SELECT {COLS} FROM apps a LEFT JOIN installed i ON i.uid=a.uid WHERE a.grp=?1 AND a.uid<>?2 LIMIT 5");
+        let Ok(mut st) = self.conn.prepare(&sql) else { return vec![] };
+        st.query_map(params![grp, except_uid], row_to_entry)
+            .map(|it| it.flatten().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Ids con los que ODRS puede guardar las reseñas de un paquete, en orden.
+/// Flatpak: su app-id. Distro: el id AppStream, su archivo .desktop
+/// (launchable) y `<paquete>.desktop`. ODRS distingue mayúsculas: así
+/// `org.mozilla.Firefox` (Flatpak) no se mezcla con `firefox.desktop` (distro).
+/// `link`: el .desktop con el que se reconoció un paquete sin AppStream.
+pub fn rating_keys(source: &str, id: &str, asid: Option<&str>, extra: Option<&str>, link: Option<&str>) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut add = |k: String| {
+        if !k.is_empty() && !v.contains(&k) {
+            v.push(k);
+        }
+    };
+    if source == "flatpak" {
+        add(id.to_string());
+        add(format!("{id}.desktop"));
+    } else {
+        if let Some(a) = asid {
+            add(a.to_string());
+            add(format!("{a}.desktop"));
+        }
+        let launch = extra
+            .and_then(|x| serde_json::from_str::<crate::model::AppstreamExtra>(x).ok())
+            .and_then(|x| x.launchable);
+        if let Some(l) = launch {
+            add(l);
+        }
+        if let Some(l) = link {
+            add(l.to_string());
+        }
+        add(format!("{id}.desktop"));
+    }
+    v
+}
+
+/// Paquete nativo reconocido por su `.desktop`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Link {
+    /// Id del paquete (en el índice, su uid).
+    pub id: String,
+    /// Grupo de su app de Flathub, si la tiene.
+    pub grp: Option<String>,
+    pub desktop_id: String,
+    pub name: String,
+    pub icon: Option<String>,
+}
+
+/// El paquete o el .desktop se parecen al id de Flathub: mismo nombre
+/// (`same_package`) o su primera palabra es una parte del id (`osu-lazer-bin`
+/// y `sh.ppy.osu`, `brave-browser` y `com.brave.Browser`).
+fn related_names(pkg: &str, stem: &str, fid: &str) -> bool {
+    let norm = |s: &str| s.to_lowercase().replace(['-', '_'], "");
+    let first = |s: &str| s.split(['-', '_', '.']).next().map(norm).filter(|w| w.len() >= 3);
+    same_package(pkg, fid)
+        || same_package(stem, fid)
+        || [first(pkg), first(stem)].into_iter().flatten().any(|w| fid.split('.').skip(1).any(|seg| norm(seg) == w))
+}
+
+/// ¿El paquete nativo `pkg` es el mismo que el id de Flathub `fid`? Se quitan
+/// sufijos de empaquetado (-qt, -bin, -desktop…) y se compara con cada trozo
+/// del id, sin guiones ni guiones bajos.
+fn same_package(pkg: &str, fid: &str) -> bool {
+    let norm = |s: &str| s.to_lowercase().replace(['-', '_'], "");
+    let mut p = pkg.to_lowercase();
+    for suf in ["-qt", "-qt5", "-qt6", "-gtk", "-gtk3", "-bin", "-desktop", "-app"] {
+        if let Some(x) = p.strip_suffix(suf) {
+            p = x.to_string();
+            break;
+        }
+    }
+    let p = norm(&p);
+    !p.is_empty() && fid.split('.').skip(1).any(|seg| norm(seg) == p)
+}
+
+/// Filtro por fuentes. Solo se aceptan nombres de fuente conocidos, así que
+/// interpolarlos es seguro (no viene texto libre).
+fn source_filter(sources: &[String]) -> String {
+    let valid: Vec<&str> = sources
+        .iter()
+        .filter_map(|s| crate::model::SourceKind::parse(s).map(|k| k.as_str()))
+        .collect();
+    if valid.is_empty() {
+        String::new()
+    } else {
+        format!("AND a.source IN ({})", valid.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(","))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn e(id: &str, name: &str, summary: &str, desktop: bool) -> AppEntry {
+        AppEntry {
+            source: "pacman".into(),
+            id: id.into(),
+            name: name.into(),
+            summary: summary.into(),
+            desktop,
+            category: desktop.then(|| "Graphics".to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fts_query_es_segura() {
+        assert_eq!(fts_query("gimp").unwrap(), "\"gimp\"*");
+        assert_eq!(fts_query("  foto  editor ").unwrap(), "(\"foto\"* OR \"photo\"*) \"editor\"*");
+        // Operadores y comillas de FTS5 desaparecen («a» y «OR» son palabras vacías).
+        assert_eq!(fts_query("a\" OR name:* NEAR(").unwrap(), "\"name\"* \"NEAR\"*");
+        assert_eq!(fts_query("\"*-()^:"), None);
+        assert_eq!(fts_query(""), None);
+        assert_eq!(fts_query("ñandú").unwrap(), "\"ñandú\"*");
+        // Palabras vacías fuera, salvo que no quede otra cosa.
+        assert_eq!(fts_query("editor de vídeo").unwrap(), "\"editor\"* \"vídeo\"*");
+        assert_eq!(fts_query("the").unwrap(), "\"the\"*");
+        assert_eq!(fts_query_any("editor de vídeo").unwrap(), "\"editor\"* OR \"vídeo\"*");
+        assert_eq!(fts_query_any("gimp"), None);
+        assert_eq!(fts_query("Navegador").unwrap(), "(\"Navegador\"* OR \"browser\"*)");
+    }
+
+    #[test]
+    fn busca_en_espanol() {
+        let mut ix = Index::memory();
+        ix.replace_source(
+            "pacman",
+            &[
+                e("kdenlive", "Kdenlive", "Video editor", true),
+                e("shotcut", "Shotcut", "Video editor", true),
+                e("pitivi", "Pitivi", "Edit your videos", true),
+                e("firefox", "Firefox", "Fast, private web browser", true),
+            ],
+        )
+        .unwrap();
+        let ids = |q: &str| ix.search(q, &[], 10).into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let r = ids("editor de video");
+        assert!(r.contains(&"kdenlive".to_string()) && r.contains(&"shotcut".to_string()), "{r:?}");
+        // Con pocas coincidencias completas, también las que tienen alguna palabra;
+        // las que tienen todas van primero.
+        assert!(r.contains(&"pitivi".to_string()), "{r:?}");
+        assert_ne!(r[0], "pitivi");
+        assert_eq!(ids("navegador"), vec!["firefox"]);
+    }
+
+    #[test]
+    fn busca_por_prefijo_y_ordena() {
+        let mut ix = Index::memory();
+        ix.replace_source(
+            "pacman",
+            &[
+                e("gimp", "GIMP", "GNU Image Manipulation Program", true),
+                e("gimp-help-es", "gimp-help-es", "Spanish help for GIMP", false),
+                e("inkscape", "Inkscape", "Vector graphics editor", true),
+            ],
+        )
+        .unwrap();
+        let r = ix.search("gim", &[], 10);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].id, "gimp");
+        let r = ix.search("vector", &[], 10);
+        assert_eq!(r[0].id, "inkscape");
+        // Inyección: no rompe ni devuelve todo.
+        assert!(ix.search("\" OR 1=1 --", &[], 10).is_empty());
+        // Filtro de fuente desconocida se ignora; conocida sin resultados vacía.
+        assert!(ix.search("gimp", &["flatpak".into()], 10).is_empty());
+        assert_eq!(ix.search("gimp", &["'; DROP TABLE apps; --".into()], 10).len(), 2);
+    }
+
+    #[test]
+    fn una_tarjeta_por_app() {
+        let mut ix = Index::memory();
+        let mut a = e("firefox", "Firefox", "web", true);
+        a.appstream_id = Some("org.mozilla.firefox".into());
+        let mut b = a.clone();
+        b.source = "flatpak".into();
+        b.id = "org.mozilla.firefox".into();
+        b.popularity = 0.9;
+        ix.replace_source("pacman", &[a]).unwrap();
+        ix.replace_source("flatpak", &[b]).unwrap();
+        ix.compute_groups();
+        let r = ix.browse(None, &[], 10, 0);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].source, "pacman", "gana el repo nativo");
+        assert_eq!(r[0].also, vec!["flatpak"]);
+        assert!(r[0].popularity > 0.8, "con la popularidad de Flathub");
+        // Sin instalar, gana el paquete mejor valorado (en Explorar y al buscar).
+        ix.replace_ratings(&[("org.mozilla.Firefox".into(), [0, 0, 0, 10, 40]), ("firefox.desktop".into(), [20, 10, 0, 0, 0])]).unwrap();
+        assert_eq!(ix.browse(None, &[], 10, 0)[0].source, "flatpak");
+        assert_eq!(ix.browse_sorted(None, &[], 10, 0, "rating").len(), 1);
+        assert_eq!(ix.browse_sorted(None, &[], 10, 0, "x' OR 1=1 --").len(), 1);
+        let s = ix.search("firefox", &[], 10);
+        assert_eq!((s.len(), s[0].source.as_str(), s[0].also.clone()), (1, "flatpak", vec!["pacman".to_string()]));
+        // Un 5,0 con un solo voto no gana a muchos votos buenos.
+        ix.replace_ratings(&[("org.mozilla.Firefox".into(), [0, 0, 0, 30, 30]), ("firefox.desktop".into(), [0, 0, 0, 0, 1])]).unwrap();
+        assert_eq!(ix.browse(None, &[], 10, 0)[0].source, "flatpak");
+        // Si la de Flathub está instalada, gana esa.
+        ix.replace_installed("flatpak", &[("org.mozilla.firefox".into(), "1".into())]).unwrap();
+        let r = ix.browse(None, &[], 10, 0);
+        assert_eq!(r[0].source, "flatpak");
+        assert!(r[0].installed);
+        let s = ix.search("firefox", &[], 10);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].also.len(), 1);
+    }
+
+    #[test]
+    fn valoraciones_por_paquete() {
+        let mut ix = Index::memory();
+        let mut d = e("discord", "Discord", "chat", true);
+        d.appstream_id = Some("discord".into());
+        ix.replace_source("pacman", &[d]).unwrap();
+        let f = AppEntry { source: "flatpak".into(), id: "com.discordapp.Discord".into(), name: "Discord".into(), desktop: true, appstream_id: Some("com.discordapp.Discord".into()), ..Default::default() };
+        ix.replace_source("flatpak", &[f]).unwrap();
+        ix.replace_ratings(&[("discord.desktop".into(), [0, 0, 0, 0, 10]), ("com.discordapp.Discord".into(), [10, 0, 0, 0, 0]), ("com.discordapp.Discord.desktop".into(), [1, 0, 0, 0, 0])]).unwrap();
+        let n = ix.get("pacman", "discord").unwrap();
+        assert_eq!((n.rating, n.rating_n), (Some(5.0), 10));
+        let f = ix.get("flatpak", "com.discordapp.Discord").unwrap();
+        assert_eq!((f.rating, f.rating_n), (Some(1.0), 10), "el id con más votos gana");
+        // Flatpak acepta otra variante de mayúsculas; la distro no.
+        let fx = AppEntry { source: "flatpak".into(), id: "org.mozilla.firefox".into(), name: "Firefox".into(), desktop: true, ..Default::default() };
+        ix.replace_source("flatpak", &[fx]).unwrap();
+        let mut nf = e("firefox", "Firefox", "web", true);
+        nf.appstream_id = Some("org.mozilla.firefox".into());
+        ix.replace_source("pacman", &[nf]).unwrap();
+        ix.replace_ratings(&[("org.mozilla.Firefox".into(), [0, 0, 0, 2, 0]), ("firefox.desktop".into(), [0, 0, 3, 0, 0])]).unwrap();
+        assert_eq!(ix.get("flatpak", "org.mozilla.firefox").unwrap().rating, Some(4.0));
+        assert_eq!(ix.get("pacman", "firefox").unwrap().rating, Some(3.0));
+        assert_eq!(ix.package_rating("flatpak", "org.mozilla.firefox").unwrap().key, "org.mozilla.Firefox");
+        assert_eq!(rating_keys("flatpak", "org.mozilla.Firefox", None, None, None), vec!["org.mozilla.Firefox", "org.mozilla.Firefox.desktop"]);
+        assert_eq!(
+            rating_keys("pacman", "firefox", Some("org.mozilla.firefox"), Some(r#"{"launchable":"firefox.desktop"}"#), None),
+            vec!["org.mozilla.firefox", "org.mozilla.firefox.desktop", "firefox.desktop"]
+        );
+    }
+
+    #[test]
+    fn mismo_paquete() {
+        assert!(same_package("discord", "com.discordapp.discord"));
+        assert!(same_package("marble-qt", "org.kde.marble"));
+        assert!(same_package("f3d", "io.github.f3d_app.f3d"));
+        assert!(!same_package("pantheon-music", "org.gnome.music"));
+        assert!(!same_package("pantheon-photos", "org.kde.koko"));
+        assert!(!same_package("org", "org.x.y"));
+    }
+
+    #[test]
+    fn agrupa_por_nombre_solo_si_es_unico() {
+        let mut ix = Index::memory();
+        let mut d = e("discord", "Discord", "chat", true);
+        d.appstream_id = Some("discord".into());
+        let mut c = e("gnome-calculator", "Calculator", "calc", true);
+        c.appstream_id = Some("org.gnome.Calculator".into());
+        ix.replace_source("pacman", &[d, c]).unwrap();
+        let fp = |id: &str, name: &str| AppEntry {
+            source: "flatpak".into(),
+            id: id.into(),
+            name: name.into(),
+            desktop: true,
+            appstream_id: Some(id.into()),
+            popularity: 0.7,
+            ..Default::default()
+        };
+        ix.replace_source("flatpak", &[fp("com.discordapp.Discord", "Discord"), fp("org.x.Calculator", "Calculator"), fp("org.y.Calculator", "Calculator")]).unwrap();
+        ix.compute_groups();
+        let g = ix.get("pacman", "discord").unwrap();
+        assert_eq!(g.grp.as_deref(), Some("com.discordapp.discord"));
+        assert_eq!(ix.alternatives("com.discordapp.discord", "pacman:discord").len(), 1);
+        // Nombre ambiguo en Flathub: no se agrupa.
+        assert_eq!(ix.get("pacman", "gnome-calculator").unwrap().grp.as_deref(), Some("org.gnome.calculator"));
+        assert_eq!(ix.browse(None, &[], 10, 0).len(), 4);
+    }
+
+    #[test]
+    fn reconoce_apps_por_su_desktop() {
+        use crate::desktop::DesktopApp;
+        let mut ix = Index::memory();
+        let fp = |id: &str, name: &str| AppEntry {
+            source: "flatpak".into(),
+            id: id.into(),
+            name: name.into(),
+            summary: format!("{name} de Flathub"),
+            icon: Some(format!("https://x/{id}.png")),
+            category: Some("Network".into()),
+            desktop: true,
+            appstream_id: Some(id.into()),
+            ..Default::default()
+        };
+        ix.replace_source(
+            "flatpak",
+            &[fp("com.brave.Browser", "Brave"), fp("sh.ppy.osu", "osu!"), fp("space.bigrat.mocktail", "Mocktail"), fp("org.gnome.Music", "Music")],
+        )
+        .unwrap();
+        // brave-bin: repo de terceros sin AppStream, sale como paquete.
+        ix.replace_source("pacman", &[e("brave-bin", "brave-bin", "binario", false), e("brave-origin-bin", "brave-origin-bin", "b", false)]).unwrap();
+        let d = |id: &str, name: &str| DesktopApp { id: id.into(), name: name.into(), comment: String::new(), icon: None, exec: None };
+        // Mismo id, mismo nombre y nombre que empieza igual.
+        assert_eq!(ix.flathub_match("mocktail-bin", &[d("space.bigrat.mocktail.desktop", "Mocktail")]), Some(("space.bigrat.mocktail".into(), 0)));
+        assert_eq!(ix.flathub_match("brave-bin", &[d("brave-browser.desktop", "Brave")]), Some(("com.brave.browser".into(), 1)));
+        assert_eq!(ix.flathub_match("osu-lazer-bin", &[d("osu-lazer.desktop", "osu!lazer")]), Some(("sh.ppy.osu".into(), 2)));
+        // Mismo nombre pero el paquete no se parece al id: no se enlaza.
+        assert_eq!(ix.flathub_match("pantheon-music", &[d("io.elementary.music.desktop", "Music")]), None);
+
+        let link = |id: &str, grp: Option<&str>, desk: &str, name: &str| Link {
+            id: id.into(),
+            grp: grp.map(String::from),
+            desktop_id: desk.into(),
+            name: name.into(),
+            icon: Some(format!("/usr/share/icons/{id}.png")),
+        };
+        let mut osu = e("osu-lazer-bin", "osu!lazer", "ritmo", true);
+        osu.version = "2026.1".into();
+        osu.icon = Some("/usr/share/icons/osu.png".into());
+        let links = [
+            link("brave-bin", Some("com.brave.browser"), "brave-browser.desktop", "Brave"),
+            link("brave-origin-bin", None, "brave-origin.desktop", "Brave Origin"),
+            link("osu-lazer-bin", Some("sh.ppy.osu"), "osu-lazer.desktop", "osu!lazer"),
+        ];
+        ix.replace_links("pacman", std::slice::from_ref(&osu), &links).unwrap();
+        ix.replace_installed("pacman", &[("brave-bin".into(), "1".into()), ("osu-lazer-bin".into(), "2026.1".into())]).unwrap();
+
+        let b = ix.get("pacman", "brave-bin").unwrap();
+        assert_eq!((b.name.as_str(), b.desktop, b.grp.as_deref()), ("Brave", true, Some("com.brave.browser")));
+        assert_eq!(b.icon.as_deref(), Some("https://x/com.brave.Browser.png"));
+        assert_eq!(b.category.as_deref(), Some("Network"));
+        let o = ix.get("pacman", "brave-origin-bin").unwrap();
+        assert_eq!((o.name.as_str(), o.desktop, o.grp), ("Brave Origin", true, None));
+        // La del AUR: en el índice, instalada y en el grupo de Flathub.
+        let a = ix.get("pacman", "osu-lazer-bin").unwrap();
+        assert_eq!((a.repo.as_deref(), a.installed, a.grp.as_deref()), (Some("local"), true, Some("sh.ppy.osu")));
+        assert_eq!(ix.link_desktop("pacman", "osu-lazer-bin").as_deref(), Some("osu-lazer.desktop"));
+        // Una sola tarjeta por app, la instalada; y se encuentra buscando.
+        let cards = ix.browse(None, &[], 20, 0);
+        let brave: Vec<_> = cards.iter().filter(|c| c.grp.as_deref() == Some("com.brave.browser")).collect();
+        assert_eq!((brave.len(), brave[0].source.as_str()), (1, "pacman"));
+        assert!(merge_duplicates(ix.search("osu", &[], 10)).iter().any(|c| c.id == "osu-lazer-bin" && c.installed));
+        // Recargar el catálogo nativo no pierde los enlaces.
+        ix.replace_source("pacman", &[e("brave-bin", "brave-bin", "binario", false)]).unwrap();
+        assert_eq!(ix.get("pacman", "brave-bin").unwrap().name, "Brave");
+        // Desinstalada del AUR: desaparece.
+        ix.replace_links("pacman", &[], &links[..1]).unwrap();
+        assert!(ix.get("pacman", "osu-lazer-bin").is_none());
+    }
+
+    #[test]
+    fn reemplazo_e_instaladas() {
+        let mut ix = Index::memory();
+        ix.replace_source("pacman", &[e("gimp", "GIMP", "x", true)]).unwrap();
+        ix.replace_installed("pacman", &[("gimp".into(), "3.0".into())]).unwrap();
+        assert!(ix.get("pacman", "gimp").unwrap().installed);
+        ix.replace_source("pacman", &[e("krita", "Krita", "paint", true)]).unwrap();
+        assert!(ix.get("pacman", "gimp").is_none());
+        assert_eq!(ix.search("gimp", &[], 10).len(), 0);
+        assert_eq!(ix.search("krita", &[], 10).len(), 1);
+        assert_eq!(ix.browse(Some("Graphics"), &[], 10, 0).len(), 1);
+        assert_eq!(ix.count("pacman"), 1);
+    }
+}

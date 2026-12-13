@@ -1,0 +1,59 @@
+[package]
+name = "linux-store"
+version = "1.1.1"
+description = "Linux Store: tienda de aplicaciones para las fuentes oficiales de cada distro y Flathub"
+edition = "2021"
+rust-version = "1.83"
+
+[lib]
+name = "linux_store_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Núcleo: ventana + IPC. Sin plugins: no hace falta shell, fs ni http del lado JS.
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Índice local con FTS5. "bundled" garantiza FTS5 en cualquier distro.
+rusqlite = { version = "0.37", features = ["bundled"] }
+# HTTP síncrono con rustls (certificados verificados con webpki-roots).
+ureq = { version = "2.12", features = ["json"] }
+# Lectura de las bases sync de pacman (.db = tar.gz) y AppStream (.xml.gz).
+flate2 = "1"
+# CachyOS y otras derivadas comprimen sus bases con zstd (decodificador en Rust puro).
+ruzstd = "0.9"
+quick-xml = "0.38"
+# Firma OpenPGP de los paquetes (PGPSIG en base64) y huellas de claves v4 (SHA-1).
+base64 = "0.22"
+# Firma de las actualizaciones de la propia app (sin dependencias, sin unsafe).
+minisign-verify = "0.2.5"
+sha1_smol = "1"
+# SHA-256 del AppImage que se va a instalar (ya lo compila Tauri: nada nuevo).
+sha2 = "0.11"
+# Ya vienen con tauri en Linux (no se compila nada nuevo).
+[target.'cfg(target_os = "linux")'.dependencies]
+# Saber cuándo el ratón sale de la ventana.
+gtk = "0.18"
+# Decirle a WebKit que es una app y no un navegador (menos cachés en memoria).
+webkit2gtk = "2.0"
+# malloc_trim: devolver al sistema la memoria de cargar el catálogo.
+libc = "0.2"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

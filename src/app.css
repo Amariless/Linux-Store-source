@@ -1,0 +1,404 @@
+/* Tokens Material 3. Los valores reales llegan del backend (Caelestia o
+   derivados); estos son los de reserva hasta que carga el tema. */
+:root {
+  --primary: #7fbbb3;
+  --on-primary: #2d353b;
+  --primary-container: #475258;
+  --on-primary-container: #a7c080;
+  --secondary: #83c092;
+  --on-secondary: #2d353b;
+  --secondary-container: #475258;
+  --on-secondary-container: #a7c080;
+  --tertiary: #a7c080;
+  --on-tertiary: #2d353b;
+  --tertiary-container: #475258;
+  --on-tertiary-container: #d3c6aa;
+  --error: #e67e80;
+  --on-error: #2d353b;
+  --error-container: #4c3743;
+  --on-error-container: #e67e80;
+  --background: #2d353b;
+  --surface: #343f44;
+  --surface-container-lowest: #1e2326;
+  --surface-container-low: #3b474e;
+  --surface-container: #3d484d;
+  --surface-container-high: #475258;
+  --surface-container-highest: #4c5258;
+  --on-surface: #d3c6aa;
+  --on-surface-variant: #9da9a0;
+  --outline: #859289;
+  --outline-variant: #475258;
+
+  /* Acento como texto: theme.ts lo ajusta para que se lea (4,5:1) sobre
+     las superficies normales; -hi es para capas elevadas (diálogos, avisos). */
+  --primary-text: var(--primary);
+  --secondary-text: var(--secondary);
+  --tertiary-text: var(--tertiary);
+  --primary-badge: var(--primary);
+  --secondary-badge: var(--secondary);
+  --tertiary-badge: var(--tertiary);
+
+  /* Estado seleccionado: se mezcla con primary para que destaque aunque el
+     esquema use el mismo tono para containers y superficies. */
+  --selected: color-mix(in srgb, var(--primary) 24%, var(--surface-container-high));
+  --on-selected: color-mix(in srgb, var(--primary) 55%, var(--on-surface));
+
+  --radius-s: 10px;
+  --radius-m: 16px;
+  --radius-l: 24px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emph: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --t-fast: 140ms;
+  --t-med: 260ms;
+  --titlebar-h: 48px;
+  /* Relieve suave: las tarjetas descansan un poco por encima de la página. */
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.16), 0 3px 10px -4px rgb(0 0 0 / 0.22);
+  --shadow-lift: 0 10px 24px -12px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
+}
+/* Con fondo claro, el negro pesa el doble: la mitad de sombra. */
+html[data-theme="light"] {
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.08), 0 3px 10px -4px rgb(0 0 0 / 0.12);
+  --shadow-lift: 0 10px 24px -12px rgb(0 0 0 / 0.26);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  /* La ventana es transparente: el fondo lo pone .shell, con esquinas
+     redondeadas. */
+  background: transparent;
+  color: var(--on-surface);
+  font-family: "Rubik", "Inter", "Noto Sans", system-ui, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+#app {
+  height: 100%;
+}
+
+::selection {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+/* Capas elevadas (surface-container-high/highest): sus propios tonos de
+   texto, calculados en theme.ts para ese fondo más claro. */
+.elevated {
+  --on-surface-variant: var(--on-surface-variant-hi, var(--on-surface-variant));
+  --primary-text: var(--primary-text-hi, var(--primary));
+  --secondary-text: var(--secondary-text-hi, var(--secondary));
+  --tertiary-text: var(--tertiary-text-hi, var(--tertiary));
+  --primary-badge: var(--primary-badge-hi, var(--primary));
+  --secondary-badge: var(--secondary-badge-hi, var(--secondary));
+  --tertiary-badge: var(--tertiary-badge-hi, var(--tertiary));
+}
+
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Scroll fino con los colores del tema */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--on-surface) 18%, transparent);
+  border-radius: 10px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--on-surface) 32%, transparent);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- Botones ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  position: relative;
+  overflow: hidden;
+  transition:
+    background-color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease),
+    box-shadow var(--t-med) var(--ease);
+  white-space: nowrap;
+}
+.btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+/* Hover solo con el ratón dentro de la ventana (ver main.ts). */
+html.pi .btn:hover::after {
+  opacity: 0.08;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn:active::after {
+  opacity: 0.14;
+}
+.btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.btn.filled {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+html.pi .btn.filled:hover {
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.btn.tonal {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+.btn.outlined {
+  border: 1px solid var(--outline-variant);
+  color: var(--primary-text);
+}
+.btn.text {
+  color: var(--primary-text);
+  padding: 0 12px;
+}
+.btn.danger {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+.btn.small {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--on-surface-variant);
+  transition:
+    background-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+html.pi .icon-btn:hover {
+  background: color-mix(in srgb, var(--on-surface) 9%, transparent);
+  color: var(--on-surface);
+}
+
+/* ---------- Chips ---------- */
+.chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chip {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--outline-variant);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+  transition:
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+html.pi .chip:hover {
+  background: color-mix(in srgb, var(--on-surface) 7%, transparent);
+}
+.chip.on {
+  background: var(--selected);
+  border-color: transparent;
+  color: var(--on-selected);
+}
+.chip svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- Distintivos de fuente ---------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--surface-container-highest);
+  /* El fondo es el más claro de la escala: usa el tono de capa elevada. */
+  color: var(--on-surface-variant-hi, var(--on-surface-variant));
+  white-space: nowrap;
+}
+.badge.flatpak {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary-badge);
+}
+.badge.pacman,
+.badge.apt,
+.badge.dnf {
+  background: color-mix(in srgb, var(--tertiary) 16%, transparent);
+  color: var(--tertiary-badge);
+}
+.badge.ok {
+  background: color-mix(in srgb, var(--secondary) 16%, transparent);
+  color: var(--secondary-badge);
+}
+
+/* ---------- Páginas ---------- */
+.page {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  /* En pantallas anchas el contenido se centra (máx. 1760 px) y la barra de
+     desplazamiento sigue en el borde de la ventana. */
+  padding: 24px max(32px, calc((100% - 1760px) / 2)) 120px;
+}
+.page-title {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.section-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 28px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.muted {
+  color: var(--on-surface-variant);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 80px 20px;
+  color: var(--on-surface-variant);
+}
+.empty svg {
+  width: 56px;
+  height: 56px;
+  opacity: 0.5;
+}
+
+/* ---------- Esqueletos ---------- */
+.skeleton {
+  background: linear-gradient(
+    100deg,
+    var(--surface-container) 30%,
+    var(--surface-container-high) 50%,
+    var(--surface-container) 70%
+  );
+  background-size: 300% 100%;
+  animation: shimmer 1.4s var(--ease) infinite;
+  border-radius: var(--radius-s);
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.card {
+  background: var(--surface-container-low);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-card);
+}
+
+/* Solo para lectores de pantalla. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    /* Una sola vuelta: un bucle infinito de 1 ms parpadearía. Los
+       indicadores de carga quedan quietos pero visibles. */
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

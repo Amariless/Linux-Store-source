@@ -1,0 +1,274 @@
+//! Fuentes de software. Cada una sabe leer su catálogo, comprobar su
+//! configuración de firmas y construir SUS comandos con argumentos fijos.
+
+pub mod apt;
+pub mod dnf;
+pub mod flatpak;
+pub mod pacman;
+
+use crate::appstream::{self, Component};
+use crate::exec::CommandSpec;
+use crate::model::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// Actualizaciones, avisos y lo que hay que descargar en total (si se sabe).
+pub type SizedUpdates = (Vec<UpdateInfo>, Vec<String>, Option<u64>);
+
+pub trait Source: Send + Sync {
+    fn kind(&self) -> SourceKind;
+    /// ¿Está el gestor instalado en este sistema?
+    fn available(&self) -> bool;
+    /// Marca que cambia cuando cambia el catálogo (p. ej. mtime de las bases).
+    /// None = refrescar según antigüedad.
+    fn catalog_stamp(&self) -> Option<String>;
+    fn load_catalog(&self) -> Result<Vec<AppEntry>, String>;
+    /// (id, versión) de lo instalado explícitamente por el usuario.
+    fn installed(&self) -> Result<Vec<InstalledApp>, String>;
+    /// Actualizaciones disponibles + notas para el usuario.
+    fn updates(&self) -> Result<(Vec<UpdateInfo>, Vec<String>), String>;
+    /// Como `updates`, con lo que se descarga en total (dependencias nuevas
+    /// incluidas) si se sabe.
+    fn updates_sized(&self) -> Result<SizedUpdates, String> {
+        let (u, n) = self.updates()?;
+        let total: Option<u64> = u.iter().map(|x| x.size).sum();
+        Ok((u, n, total.filter(|t| *t > 0)))
+    }
+    /// Revisa que la fuente exige firmas. Si `ok` es false, no se instala nada.
+    fn verify(&self) -> VerifyReport;
+    fn detail(&self, entry: &AppEntry) -> Result<AppDetail, String>;
+    fn plan_install(&self, entry: &AppEntry, opts: &ActionOptions) -> Result<InstallPlan, String>;
+    fn install_steps(&self, entry: &AppEntry, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
+    fn remove_steps(&self, id: &str, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
+    /// `id = None` = actualizar todo lo de esta fuente.
+    fn update_steps(&self, id: Option<&str>, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
+    /// Archivos `.desktop` de los paquetes instalados indicados, para
+    /// reconocer apps sin AppStream (repos de terceros, AUR). Por defecto
+    /// ninguno.
+    fn desktop_files(&self, _ids: &[String]) -> HashMap<String, Vec<PathBuf>> {
+        HashMap::new()
+    }
+    /// Solo se puede actualizar todo junto (pacman).
+    fn update_all_only(&self) -> bool {
+        false
+    }
+    /// Seguimiento del progreso de una tarea: por defecto, línea a línea con
+    /// `progress`. Pacman además mide las descargas, que no escriben nada.
+    fn tracker(&self) -> Box<dyn Tracker + '_> {
+        Box::new(Lines(self))
+    }
+    /// Se puede parar una tarea en marcha de esta fuente de forma ordenada,
+    /// sin dejar un paquete a medias.
+    fn can_interrupt(&self) -> bool {
+        false
+    }
+    /// Pide al proceso `pid` (hijo directo de la tienda) que pare de forma
+    /// ordenada.
+    fn interrupt(&self, _pid: u32) -> Result<(), String> {
+        Err(tr!("Esta tarea no se puede parar sin riesgo una vez empezada."))
+    }
+    /// Interpreta una línea de salida del gestor durante una tarea.
+    fn progress(&self, line: &str) -> Progress {
+        (find_fraction(line).map(|(a, b)| a as f32 / b as f32).or_else(|| find_percent(line)), None)
+    }
+}
+
+/// Progreso de una línea de salida: (fracción 0..1 si se conoce, fase legible).
+pub type Progress = (Option<f32>, Option<String>);
+
+/// Progreso de una tarea a partir de su salida y, cada segundo, de otras
+/// señales (p. ej. los archivos ya descargados).
+pub trait Tracker {
+    fn line(&mut self, line: &str) -> Progress;
+    fn tick(&mut self) -> Progress {
+        (None, None)
+    }
+}
+
+struct Lines<'a, S: Source + ?Sized>(&'a S);
+impl<S: Source + ?Sized> Tracker for Lines<'_, S> {
+    fn line(&mut self, line: &str) -> Progress {
+        self.0.progress(line)
+    }
+}
+
+/// Rutas de `.desktop` de menú dentro de una lista de archivos de un paquete
+/// (relativas o absolutas): solo las de primer nivel de las carpetas de apps,
+/// que son las que se pueden abrir por su nombre.
+pub fn desktop_paths<'a>(files: impl Iterator<Item = &'a str>) -> Vec<PathBuf> {
+    files
+        .filter_map(|l| {
+            let rel = l.trim().trim_start_matches('/');
+            let name = rel.strip_prefix("usr/share/applications/")?;
+            (name.ends_with(".desktop") && !name.contains('/') && crate::launch::valid_desktop_id(name)).then(|| PathBuf::from("/").join(rel))
+        })
+        .collect()
+}
+
+/// Busca "n/m" (también "(n/m)" o "[n/m]") en una línea.
+pub fn find_fraction(line: &str) -> Option<(u32, u32)> {
+    for tok in line.split_whitespace() {
+        let t = tok.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | ':' | ',' | '…' | '.'));
+        if let Some((a, b)) = t.split_once('/') {
+            if let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                if b > 0 && a <= b {
+                    return Some((a, b));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Tamaño con unidades SI como lo escribe Flatpak («685.2 MB», «1,1 GB»).
+pub fn parse_si_size(s: &str) -> Option<u64> {
+    let mut it = s.split_whitespace();
+    let n: f64 = it.next()?.replace(',', ".").parse().ok()?;
+    let mul = match it.next()? {
+        "bytes" | "B" => 1.0,
+        "kB" | "KB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        _ => return None,
+    };
+    Some((n * mul) as u64)
+}
+
+/// Busca un porcentaje "42%" o "42.5%" en una línea.
+pub fn find_percent(line: &str) -> Option<f32> {
+    for tok in line.split_whitespace() {
+        if let Some(n) = tok.strip_suffix('%') {
+            if let Ok(v) = n.trim_start_matches('(').parse::<f32>() {
+                if (0.0..=100.0).contains(&v) {
+                    return Some(v / 100.0);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Mapa nombre de paquete -> componente AppStream de los catálogos del sistema
+/// cuyo `origin` pase el filtro.
+pub fn system_appstream(origin_ok: impl Fn(&str) -> bool) -> HashMap<String, Component> {
+    let mut map = HashMap::new();
+    for f in appstream::system_catalog_files() {
+        for c in appstream::parse_file(&f) {
+            if !origin_ok(&c.origin) {
+                continue;
+            }
+            if let Some(p) = c.pkgname.clone() {
+                // Si un paquete tiene varias apps, se queda la primera.
+                map.entry(p).or_insert(c);
+            }
+        }
+    }
+    map
+}
+
+/// Completa una entrada nativa con su ficha AppStream (nombre bonito,
+/// categoría, icono, capturas...).
+pub fn enrich(e: &mut AppEntry, c: &Component) {
+    e.name = c.name.clone();
+    if !c.summary.is_empty() {
+        e.summary = c.summary.clone();
+    }
+    e.desktop = true;
+    e.category = appstream::main_category(&c.categories);
+    e.icon = appstream::resolve_cached_icon(c).or_else(|| c.icon_remote.clone());
+    e.keywords = format!("{} {}", e.id, c.keywords.join(" "));
+    e.appstream_id = Some(c.id.trim_end_matches(".desktop").to_string());
+    let extra = AppstreamExtra {
+        launchable: c.launchable.clone(),
+        description: c.description.clone(),
+        screenshots: c.screenshots.iter().take(6).cloned().collect(),
+        homepage: c.homepage.clone(),
+        license: c.license.clone(),
+        developer: c.developer.clone(),
+    };
+    e.extra = serde_json::to_string(&extra).ok();
+}
+
+/// Ficha básica a partir de lo que hay en el índice (fuentes nativas).
+pub fn native_detail(entry: &AppEntry, label: &str) -> AppDetail {
+    let extra: AppstreamExtra = entry
+        .extra
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default();
+    let mut description = extra.description;
+    if description.is_empty() && !entry.summary.is_empty() {
+        description.push(entry.summary.clone());
+    }
+    AppDetail {
+        entry: AppEntry { extra: None, ..entry.clone() },
+        source_label: label.to_string(),
+        description,
+        screenshots: extra.screenshots.into_iter().map(|u| Shot { thumb: u.clone(), full: u, w: 0, h: 0 }).collect(),
+        homepage: extra.homepage,
+        license: extra.license,
+        developer: extra.developer,
+        ..Default::default()
+    }
+}
+
+/// Lee un archivo de configuración tipo INI: secciones -> (clave -> valor).
+pub fn parse_ini(text: &str) -> Vec<(String, HashMap<String, String>)> {
+    let mut out: Vec<(String, HashMap<String, String>)> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            out.push((line[1..line.len() - 1].trim().to_string(), HashMap::new()));
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if out.is_empty() {
+                out.push((String::new(), HashMap::new()));
+            }
+            out.last_mut().unwrap().1.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    out
+}
+
+pub fn truthy(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "yes" | "true" | "on" => Some(true),
+        "0" | "no" | "false" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fracciones_y_porcentajes() {
+        assert_eq!(find_fraction("(3/7) installing gimp"), Some((3, 7)));
+        assert_eq!(find_fraction("[2/5] Installing foo-1.0"), Some((2, 5)));
+        assert_eq!(find_fraction("  Installing  : foo-1.0.x86_64   4/9"), Some((4, 9)));
+        assert_eq!(find_fraction("lib/x86_64 path"), None);
+        assert_eq!(find_fraction("Installing 1/2… ▌ 45%"), Some((1, 2)));
+        assert_eq!(find_fraction("9/3"), None);
+        assert_eq!(find_percent("Installing 1/2… ████ 42%"), Some(0.42));
+        assert_eq!(find_percent("100%"), Some(1.0));
+        assert_eq!(find_percent("150%"), None);
+    }
+
+    #[test]
+    fn ini() {
+        let v = parse_ini("[main]\ngpgcheck=1\n# c\n[fedora]\nname = Fedora\nenabled=1\n");
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].1["gpgcheck"], "1");
+        assert_eq!(v[1].0, "fedora");
+        assert_eq!(v[1].1["name"], "Fedora");
+        assert_eq!(truthy("True"), Some(true));
+        assert_eq!(truthy("0"), Some(false));
+        assert_eq!(truthy("x"), None);
+    }
+}

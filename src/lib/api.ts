@@ -1,0 +1,348 @@
+// Envoltorio tipado del IPC con el backend. El frontend nunca construye
+// comandos: solo manda fuente + id + ámbito.
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type SourceKind = "pacman" | "apt" | "dnf" | "flatpak";
+export type Scope = "system" | "user";
+
+export interface AppEntry {
+  source: SourceKind;
+  id: string;
+  name: string;
+  summary: string;
+  version: string;
+  category: string | null;
+  icon: string | null;
+  repo: string | null;
+  desktop: boolean;
+  popularity: number;
+  appstream_id: string | null;
+  installed: boolean;
+  /** La misma app en otras fuentes. */
+  also: SourceKind[];
+  /** Media de estrellas (1-5) de este paquete en ODRS y número de votos. */
+  rating: number | null;
+  rating_n: number;
+}
+
+export interface Shot {
+  thumb: string;
+  full: string;
+  /** Tamaño de la miniatura (0 si no se conoce). */
+  w: number;
+  h: number;
+}
+
+export interface Rating {
+  key: string;
+  average: number;
+  total: number;
+  /** Votos de 1 a 5 estrellas. */
+  stars: number[];
+}
+
+export interface Review {
+  id: number;
+  /** Escrita por ti desde Linux Store. */
+  mine: boolean;
+  summary: string;
+  description: string;
+  stars: number;
+  user: string;
+  distro: string;
+  version: string;
+  date: number;
+}
+
+export interface ReviewsReport {
+  enabled: boolean;
+  packages: { source: SourceKind; id: string; current: boolean; rating: Rating | null }[];
+  reviews: Review[];
+  error: string | null;
+  can_review: boolean;
+  installed_version: string | null;
+  submit_id: string | null;
+}
+
+export interface AppDetail {
+  entry: AppEntry;
+  source_label: string;
+  description: string[];
+  screenshots: Shot[];
+  borrowed_from: string | null;
+  /** Instalada y con lanzador: se puede abrir. */
+  can_open: boolean;
+  homepage: string | null;
+  license: string | null;
+  developer: string | null;
+  download_size: number | null;
+  installed_size: number | null;
+  installed_version: string | null;
+  verified_developer: boolean;
+  alternatives: AppEntry[];
+}
+
+/** Secciones de la portada (listas de Flathub). */
+export interface HomeLists {
+  day: AppEntry | null;
+  /** Primera captura de la app del día (url remota, para mediaUrl). */
+  day_shot: string | null;
+  week: AppEntry[];
+  trending: AppEntry[];
+  fresh: AppEntry[];
+}
+
+/** Versión nueva de la propia Linux Store. */
+export interface AppUpdateInfo {
+  current: string;
+  version: string;
+  notes: string;
+}
+
+export type SortOrder = "popular" | "rating" | "name";
+
+export interface InstalledApp {
+  source: SourceKind;
+  id: string;
+  name: string;
+  version: string;
+  size: number | null;
+  scope: Scope | null;
+  icon: string | null;
+  summary: string;
+  can_open: boolean;
+}
+
+export interface UpdateInfo {
+  source: SourceKind;
+  id: string;
+  name: string;
+  current: string;
+  new: string;
+  scope: Scope | null;
+  /** Es una app (con ficha), no un paquete del sistema. */
+  app: boolean;
+  icon: string | null;
+  /** Descarga (si se sabe). */
+  size: number | null;
+}
+
+export interface UpdatesReport {
+  updates: UpdateInfo[];
+  notes: string[];
+  all_only: SourceKind[];
+  /** Descarga total por fuente, con dependencias nuevas. */
+  download: Partial<Record<SourceKind, number>>;
+}
+
+export interface InstallPlan {
+  source: SourceKind;
+  source_label: string;
+  id: string;
+  name: string;
+  version: string;
+  origin: string;
+  origin_url: string | null;
+  signing: { method: string; keys: string[]; detail: string | null };
+  download_size: number | null;
+  installed_size: number | null;
+  packages: { name: string; version: string; size: number | null; repo: string | null }[];
+  permissions: string[];
+  warnings: string[];
+  commands: string[][];
+  needs_root: boolean;
+  scope: Scope | null;
+}
+
+export interface CatalogStatus {
+  state: "" | "idle" | "loading" | "ready" | "error";
+  count: number;
+  error: string | null;
+}
+
+export type Button = "menu" | "minimize" | "maximize" | "close";
+
+export interface EnvInfo {
+  version: string;
+  distro: { id: string; name: string; family: string; version: string | null; desktop: string };
+  sources: { kind: SourceKind; label: string; available: boolean; status: CatalogStatus }[];
+  titlebar: { left: Button[]; right: Button[]; style: "kde" | "gnome" | "generic" };
+  settings: Settings;
+  /** Idioma en uso (el elegido o el del sistema). */
+  language: string;
+}
+
+export interface Settings {
+  flatpak_scope: Scope;
+  /** Valoraciones y reseñas de ODRS. */
+  reviews: boolean;
+  /** Idioma elegido; null = el del sistema. */
+  language: string | null;
+}
+
+export interface Theme {
+  source: string;
+  mode: "dark" | "light";
+  scheme_name: string | null;
+  colors: Record<string, string>;
+}
+
+export interface JobEvent {
+  id: number;
+  kind: "install" | "remove" | "update";
+  source: SourceKind;
+  target: string | null;
+  name: string;
+  state: "queued" | "running" | "done" | "failed" | "cancelled";
+  progress: number | null;
+  phase: string | null;
+  line: string | null;
+  error: string | null;
+  /** Se puede cancelar ahora (en cola, o en marcha si la fuente sabe parar). */
+  cancellable: boolean;
+}
+
+/** Una app tuya: un lanzador de tu carpeta que abre un programa de tu
+ *  carpeta personal (AppImage, algo que compilaste…). */
+export interface LocalApp {
+  desktop_id: string;
+  name: string;
+  summary: string;
+  icon: string | null;
+  path: string;
+  kind: "appimage" | "program";
+  size: number | null;
+  /** Necesita FUSE 2 para abrirse y no está instalado. */
+  needs_fuse2: boolean;
+}
+
+/** Lanzador que apunta a un AppImage que ya no existe. */
+export interface Orphan {
+  desktop_id: string;
+  name: string;
+  missing: string;
+}
+
+/** Paquete descargado (.flatpakref, .pkg.tar.zst, .rpm, .deb). */
+export interface LocalPackage {
+  path: string;
+  file_name: string;
+  kind: "flatpakref" | "pacman" | "rpm" | "deb" | "flatpak-bundle";
+  source: SourceKind | null;
+  id: string;
+  name: string;
+  version: string;
+  summary: string;
+  size: number;
+  installed_size: number | null;
+  origin: string | null;
+  keys: string[];
+  signing: string;
+  flathub_id: string | null;
+  problem: string | null;
+}
+
+/** Un AppImage revisado antes de instalarlo. */
+export interface AppImageInfo {
+  path: string;
+  file_name: string;
+  size: number;
+  sha256: string;
+  name: string;
+  summary: string;
+  version: string | null;
+  icon: string | null;
+  origin: string | null;
+  signed: boolean;
+  dest: string;
+  /** [lanzador, ruta] de la versión que ya tienes. */
+  replaces: [string, string] | null;
+  installed_as: string | null;
+  /** Necesita FUSE 2 y no está: [fuente, paquete] para instalarlo ("" si no se sabe). */
+  fuse2: [string, string] | null;
+}
+
+export interface RemovalItem {
+  path: string;
+  kind: "program" | "folder" | "launcher" | "icon" | "config" | "cache" | "state" | "data";
+  size: number;
+  required: boolean;
+  checked: boolean;
+  note: string | null;
+}
+export interface RemovalPlan {
+  name: string;
+  items: RemovalItem[];
+  running: boolean;
+}
+
+export interface VerifyReport {
+  ok: boolean;
+  problems: string[];
+  notes: string[];
+}
+
+export const api = {
+  env: () => invoke<EnvInfo>("get_env"),
+  theme: (mode: string) => invoke<Theme>("get_theme", { mode }),
+  search: (query: string, sources: SourceKind[]) => invoke<AppEntry[]>("search", { query, sources }),
+  browse: (category: string | null, sources: SourceKind[], offset = 0, limit = 48, order: SortOrder = "popular") =>
+    invoke<AppEntry[]>("browse", { category, sources, offset, limit, order }),
+  home: (sources: SourceKind[]) => invoke<HomeLists>("home", { sources }),
+  appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
+  /** "restart", o el comando para terminar si la carpeta no es del usuario. */
+  appUpdateInstall: () => invoke<"restart" | { command: string }>("app_update_install"),
+  appRestart: () => invoke<void>("app_restart"),
+  launch: (source: SourceKind, id: string) => invoke<void>("launch_app", { source, id }),
+  canLaunch: (source: SourceKind, id: string) => invoke<boolean>("can_launch", { source, id }),
+  localApps: () => invoke<LocalApp[]>("list_local_apps"),
+  launchLocal: (desktopId: string) => invoke<void>("launch_local", { desktopId }),
+  pickAppImage: () => invoke<string | null>("pick_appimage"),
+  inspectAppImage: (path: string) => invoke<AppImageInfo>("inspect_appimage", { path }),
+  installAppImage: (path: string, sha256: string, replace: boolean) => invoke<string>("install_appimage", { path, sha256, replace }),
+  inspectPackage: (path: string) => invoke<LocalPackage>("inspect_package", { path }),
+  installPackage: (path: string, scope: Scope | null) => invoke<number>("install_package", { path, scope }),
+  orphans: () => invoke<Orphan[]>("list_orphans"),
+  fuse2Package: () => invoke<[SourceKind, string] | null>("fuse2_package_cmd"),
+  localRemovalPlan: (desktopId: string) => invoke<RemovalPlan>("local_removal_plan", { desktopId }),
+  localRemove: (desktopId: string, paths: string[]) =>
+    invoke<{ trashed: number; freed: number; failed: string[] }>("local_remove", { desktopId, paths }),
+  cancelJob: (id: number) => invoke<void>("cancel_job", { id }),
+  detail: (source: SourceKind, id: string) => invoke<AppDetail>("app_detail", { source, id }),
+  prefetchDetail: (source: SourceKind, id: string) => invoke<void>("prefetch_detail", { source, id }),
+  reviews: (source: SourceKind, id: string) => invoke<ReviewsReport>("app_reviews", { source, id }),
+  reviewSubmit: (source: SourceKind, id: string, stars: number, summary: string, description: string, userDisplay: string) =>
+    invoke<number>("review_submit", { source, id, stars, summary, description, userDisplay }),
+  reviewRemove: (reviewId: number) => invoke<void>("review_remove", { reviewId }),
+  plan: (source: SourceKind, id: string, scope: Scope | null) => invoke<InstallPlan>("plan_install", { source, id, scope }),
+  install: (source: SourceKind, id: string, scope: Scope | null) => invoke<number>("install", { source, id, scope }),
+  remove: (source: SourceKind, id: string, scope: Scope | null) => invoke<number>("remove", { source, id, scope }),
+  update: (source: SourceKind, id: string | null, scope: Scope | null) => invoke<number>("update", { source, id, scope }),
+  installed: () => invoke<InstalledApp[]>("list_installed"),
+  updates: () => invoke<UpdatesReport>("list_updates"),
+  verify: () => invoke<Record<string, VerifyReport>>("verify_sources"),
+  refresh: (force: boolean) => invoke<void>("refresh_catalog", { force }),
+  /** Guarda los ajustes y devuelve el idioma que queda en uso. */
+  setSettings: (settings: Settings) => invoke<string>("set_settings", { settings }),
+};
+
+export function on<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => cb(e.payload));
+}
+
+/** base64url de un texto UTF-8. */
+function b64url(s: string): string {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Toda imagen pasa por el protocolo media:// del backend (sin peticiones directas a terceros). */
+export function mediaUrl(src: string | null | undefined): string | null {
+  if (!src) return null;
+  if (src.startsWith("https://")) return `media://localhost/u/${b64url(src)}`;
+  if (src.startsWith("/")) return `media://localhost/f/${b64url(src)}`;
+  return null;
+}

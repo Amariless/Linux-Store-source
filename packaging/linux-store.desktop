@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Store
+GenericName=Tienda de aplicaciones
+Comment=Busca, instala y actualiza apps de los repositorios oficiales y Flathub
+Exec=linux-store
+Icon=linux-store
+Terminal=false
+Categories=System;PackageManager;Settings;
+Keywords=apps;store;tienda;flatpak;flathub;pacman;apt;dnf;paquetes;
+StartupWMClass=linux-store

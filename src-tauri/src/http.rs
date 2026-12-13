@@ -1,0 +1,155 @@
+//! Cliente HTTPS. Solo https, certificados verificados (rustls + webpki-roots),
+//! sin cookies, sin telemetría, y solo hacia hosts permitidos.
+
+use std::io::Read;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+/// Hosts a los que la app habla para metadatos (API): Flathub y ODRS
+/// (reseñas, el mismo servicio que usan GNOME Software y KDE Discover).
+pub const API_HOSTS: &[&str] = &["flathub.org", "dl.flathub.org", "odrs.gnome.org"];
+
+const MAX_JSON: u64 = 32 * 1024 * 1024;
+pub const MAX_IMAGE: u64 = 12 * 1024 * 1024;
+
+fn agent() -> &'static ureq::Agent {
+    static A: OnceLock<ureq::Agent> = OnceLock::new();
+    A.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .https_only(true)
+            .redirects(3)
+            .timeout_connect(Duration::from_secs(10))
+            .timeout(Duration::from_secs(60))
+            .user_agent(concat!("LinuxStore/", env!("CARGO_PKG_VERSION")))
+            .build()
+    })
+}
+
+/// Host de una URL https://host[:puerto]/... (en minúsculas). None si no es https.
+pub fn https_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if authority.contains('@') || authority.is_empty() {
+        return None; // nada de user:pass@host
+    }
+    let host = authority.split(':').next()?.to_ascii_lowercase();
+    if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
+        return None;
+    }
+    Some(host)
+}
+
+pub fn host_allowed(url: &str, allow: &[&str]) -> bool {
+    https_host(url).is_some_and(|h| allow.iter().any(|a| *a == h))
+}
+
+pub fn get_json(url: &str) -> Result<serde_json::Value, String> {
+    if !host_allowed(url, API_HOSTS) {
+        return Err(tr!("URL no permitida: {url}", url = url));
+    }
+    let resp = agent().get(url).call().map_err(|e| tr!("Error de red: {e}", e = e))?;
+    let mut s = String::new();
+    resp.into_reader()
+        .take(MAX_JSON)
+        .read_to_string(&mut s)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&s).map_err(|e| tr!("Respuesta inválida: {e}", e = e))
+}
+
+pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if !host_allowed(url, API_HOSTS) {
+        return Err(tr!("URL no permitida: {url}", url = url));
+    }
+    let resp = agent()
+        .post(url)
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+        .map_err(|e| tr!("Error de red: {e}", e = e))?;
+    let mut s = String::new();
+    resp.into_reader()
+        .take(MAX_JSON)
+        .read_to_string(&mut s)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&s).map_err(|e| tr!("Respuesta inválida: {e}", e = e))
+}
+
+/// Como post_json, pero si el servidor responde con un error 4xx que trae
+/// JSON (ODRS: {"success": false, "msg": "..."}), devuelve ese JSON para que
+/// se pueda mostrar el motivo.
+pub fn post_json_with_errors(url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if !host_allowed(url, API_HOSTS) {
+        return Err(tr!("URL no permitida: {url}", url = url));
+    }
+    let resp = match agent().post(url).set("Content-Type", "application/json").send_string(&body.to_string()) {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, r)) if (400..500).contains(&code) => r,
+        Err(e) => return Err(tr!("Error de red: {e}", e = e)),
+    };
+    let mut s = String::new();
+    resp.into_reader().take(MAX_JSON).read_to_string(&mut s).map_err(|e| e.to_string())?;
+    serde_json::from_str(&s).map_err(|e| tr!("Respuesta inválida: {e}", e = e))
+}
+
+/// Descarga un archivo cuya dirección empieza por `base`. GitHub redirige sus
+/// archivos a otro servidor: lo que se baja así debe ir firmado.
+pub fn get_bytes_from(url: &str, base: &str, max: u64) -> Result<Vec<u8>, String> {
+    if !url.starts_with(base) || https_host(url).is_none() {
+        return Err(tr!("URL no permitida: {url}", url = url));
+    }
+    let resp = agent().get(url).timeout(Duration::from_secs(600)).call().map_err(|e| tr!("Error de red: {e}", e = e))?;
+    let mut buf = Vec::new();
+    resp.into_reader().take(max + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    if buf.len() as u64 > max {
+        return Err(tr!("El archivo es demasiado grande"));
+    }
+    Ok(buf)
+}
+
+/// Descarga una imagen. El llamador decide si la URL es de confianza.
+pub fn get_image(url: &str) -> Result<(Vec<u8>, String), String> {
+    if https_host(url).is_none() {
+        return Err(tr!("Solo https"));
+    }
+    let resp = agent().get(url).call().map_err(|e| tr!("Error de red: {e}", e = e))?;
+    let ct = resp.content_type().to_ascii_lowercase();
+    if !ct.starts_with("image/") {
+        return Err(tr!("No es una imagen ({ct})", ct = ct));
+    }
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(MAX_IMAGE + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() as u64 > MAX_IMAGE {
+        return Err(tr!("Imagen demasiado grande"));
+    }
+    Ok((buf, ct))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solo_https_y_hosts_permitidos() {
+        assert!(host_allowed("https://flathub.org/api/v2/search", API_HOSTS));
+        assert!(host_allowed("https://dl.flathub.org/media/x.png", API_HOSTS));
+        assert!(host_allowed("https://FLATHUB.org:443/api", API_HOSTS));
+        assert!(!host_allowed("http://flathub.org/api", API_HOSTS));
+        assert!(!host_allowed("https://flathub.org.evil.com/api", API_HOSTS));
+        assert!(!host_allowed("https://evil.com/flathub.org", API_HOSTS));
+        assert!(!host_allowed("https://flathub.org@evil.com/", API_HOSTS));
+        assert!(!host_allowed("https://user:pw@flathub.org/", API_HOSTS));
+        assert!(!host_allowed("ftp://flathub.org/", API_HOSTS));
+        assert!(!host_allowed("https://", API_HOSTS));
+        assert!(!host_allowed("https://fla thub.org/", API_HOSTS));
+    }
+
+    #[test]
+    fn host_parse() {
+        assert_eq!(https_host("https://a.b.c/x?y#z").as_deref(), Some("a.b.c"));
+        assert_eq!(https_host("https://a.b.c?y").as_deref(), Some("a.b.c"));
+        assert_eq!(https_host("http://a.b.c"), None);
+    }
+}

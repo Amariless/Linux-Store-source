@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { t, tn } from "../lib/i18n.svelte";
+  import { api, type AppEntry } from "../lib/api";
+  import { store } from "../lib/store.svelte";
+  import CardGrid from "../components/CardGrid.svelte";
+  import Icon from "../components/Icon.svelte";
+  import SourceFilter from "../components/SourceFilter.svelte";
+
+  let results = $state<AppEntry[]>([]);
+  let searched = $state("");
+  let onlyApps = $state(true);
+  let seq = 0;
+
+  $effect(() => {
+    const q = store.query.trim();
+    const srcs = $state.snapshot(store.sources);
+    store.catalogTick;
+    store.installedTick;
+    const my = ++seq;
+    if (!q) {
+      results = [];
+      searched = "";
+      return;
+    }
+    // El índice es local: sin red ni espera real; solo un respiro al teclear.
+    const t = setTimeout(async () => {
+      const r = await api.search(q, srcs);
+      if (my === seq) {
+        results = r;
+        searched = q;
+      }
+    }, 40);
+    return () => clearTimeout(t);
+  });
+
+  const shown = $derived(onlyApps ? results.filter((r) => r.desktop) : results);
+  const hidden = $derived(results.length - shown.length);
+</script>
+
+<!-- Resultados dentro de Explorar: aparece mientras haya texto en la barra. -->
+<div class="page results">
+  <div class="head">
+    <h1 class="page-title">{t("Resultados")}</h1>
+    <div class="filters">
+      <SourceFilter />
+      <button class="chip" class:on={onlyApps} aria-pressed={onlyApps} onclick={() => (onlyApps = !onlyApps)}><Icon name="monitor" size={16} />{t("Solo apps")}</button>
+    </div>
+  </div>
+
+  {#if !searched}
+    <!-- La búsqueda local tarda milisegundos: no hace falta un aviso. -->
+  {:else if shown.length === 0}
+    <div class="empty">
+      <Icon name="box" />
+      <p>{t("Sin resultados para «{query}».", { query: searched })}</p>
+      {#if hidden > 0}<button class="btn tonal" onclick={() => (onlyApps = false)}>{tn(hidden, "Ver {n} paquete que no es una app", "Ver {n} paquetes que no son apps")}</button>{/if}
+    </div>
+  {:else}
+    <p class="muted count">{tn(shown.length, "{n} resultado para «{query}»", "{n} resultados para «{query}»", { query: searched })}{#if hidden > 0} · <button class="link" onclick={() => (onlyApps = false)}>{tn(hidden, "{n} paquete más", "{n} paquetes más")}</button>{/if}</p>
+    <CardGrid items={shown} />
+  {/if}
+</div>
+
+<style>
+  .results {
+    animation: in 200ms var(--ease) backwards;
+  }
+  @keyframes in {
+    from {
+      opacity: 0;
+    }
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .filters {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .count {
+    margin-bottom: 12px;
+  }
+  .link {
+    color: var(--primary-text);
+    padding: 0;
+  }
+  :global(html.pi) .link:hover {
+    text-decoration: underline;
+  }
+</style>

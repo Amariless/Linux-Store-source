@@ -1,0 +1,754 @@
+//! Flathub. Metadatos desde la API pública (https://flathub.org/api/v2);
+//! la instalación siempre con `flatpak` y el remoto `flathub` con su
+//! verificación GPG. Funciona igual en cualquier distro.
+
+use super::*;
+use crate::exec::{run_capture, system_bin, valid_flatpak_id, CommandSpec};
+use crate::{http, pgp};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+pub const REMOTE: &str = "flathub";
+pub const REMOTE_URL: &str = "https://dl.flathub.org/repo/";
+const API: &str = "https://flathub.org/api/v2";
+
+pub struct Flatpak {
+    bin: Option<String>,
+    details: Mutex<HashMap<String, (Value, Value)>>,
+}
+
+fn repo_dir(scope: FlatpakScope) -> PathBuf {
+    match scope {
+        FlatpakScope::System => std::env::var_os("FLATPAK_SYSTEM_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/flatpak"))
+            .join("repo"),
+        FlatpakScope::User => std::env::var_os("FLATPAK_USER_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::paths::data_home().join("flatpak"))
+            .join("repo"),
+    }
+}
+
+/// Comprueba la sección `[remote "flathub"]` del config de un repo OSTree.
+/// Devuelve Err(motivo) si no se puede instalar con seguridad.
+pub fn check_remote_config(config: &str) -> Result<(), String> {
+    let sections = parse_ini(config);
+    let Some((_, kv)) = sections.iter().find(|(s, _)| s == &format!("remote \"{REMOTE}\"")) else {
+        return Err(tr!("El remoto «flathub» no está configurado en esta instalación."));
+    };
+    let url = kv.get("url").map(|s| s.trim_end_matches('/')).unwrap_or("");
+    if url != REMOTE_URL.trim_end_matches('/') {
+        return Err(tr!("El remoto «flathub» apunta a «{url}» en vez de {REMOTE_URL}.", url = url, REMOTE_URL = REMOTE_URL));
+    }
+    for key in ["gpg-verify", "gpg-verify-summary"] {
+        if kv.get(key).and_then(|v| truthy(v)) == Some(false) {
+            return Err(tr!("El remoto «flathub» tiene {key}=false: no se verificarían las firmas.", key = key));
+        }
+    }
+    if kv.get("xa.disable").and_then(|v| truthy(v)) == Some(true) {
+        return Err(tr!("El remoto «flathub» está desactivado."));
+    }
+    Ok(())
+}
+
+/// HTML sencillo de AppStream (<p>, <ul><li>) a párrafos de texto plano.
+pub fn html_to_paragraphs(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = html.chars().peekable();
+    let flush = |cur: &mut String, out: &mut Vec<String>| {
+        let t = cur.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() && t != "•" {
+            out.push(t);
+        }
+        cur.clear();
+    };
+    while let Some(c) = chars.next() {
+        if c == '<' {
+            let mut tag = String::new();
+            for t in chars.by_ref() {
+                if t == '>' {
+                    break;
+                }
+                tag.push(t);
+            }
+            let name = tag.trim_start_matches('/').split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+            match name.as_str() {
+                "p" | "ul" | "ol" | "br" | "br/" => flush(&mut cur, &mut out),
+                "li" => {
+                    flush(&mut cur, &mut out);
+                    if !tag.starts_with('/') {
+                        cur.push_str("• ");
+                    }
+                }
+                _ => {}
+            }
+        } else if c == '&' {
+            let mut ent = String::new();
+            while let Some(&n) = chars.peek() {
+                if n == ';' || ent.len() > 8 {
+                    break;
+                }
+                ent.push(n);
+                chars.next();
+            }
+            if chars.peek() == Some(&';') {
+                chars.next();
+            }
+            cur.push(match ent.as_str() {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" | "#39" => '\'',
+                "nbsp" => ' ',
+                _ => ' ',
+            });
+        } else {
+            cur.push(c);
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+/// Resumen legible de los permisos de una app (metadata.permissions).
+pub fn permissions_summary(perm: &Value) -> (Vec<String>, Vec<String>) {
+    let mut list = vec![];
+    let mut warn = vec![];
+    let arr = |k: &str| -> Vec<String> {
+        perm.get(k)
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default()
+    };
+    for s in arr("shared") {
+        if s == "network" {
+            list.push(tr!("Acceso a la red"));
+        }
+    }
+    for s in arr("sockets") {
+        list.push(match s.as_str() {
+            "x11" | "fallback-x11" => tr!("Ventanas X11"),
+            "wayland" => tr!("Ventanas Wayland"),
+            "pulseaudio" => tr!("Sonido"),
+            "system-bus" => {
+                warn.push(tr!("Acceso completo al bus de sistema D-Bus."));
+                tr!("Bus de sistema D-Bus")
+            }
+            "session-bus" => {
+                warn.push(tr!("Acceso completo al bus de sesión D-Bus."));
+                tr!("Bus de sesión D-Bus")
+            }
+            "ssh-auth" => tr!("Agente SSH"),
+            "cups" => tr!("Impresión"),
+            "pcsc" => tr!("Tarjetas inteligentes"),
+            other => tr!("Socket: {other}", other = other),
+        });
+    }
+    for d in arr("devices") {
+        if d == "all" {
+            warn.push(tr!("Acceso a todos los dispositivos (cámara, USB...)."));
+        }
+        list.push(tr!("Dispositivos: {d}", d = d));
+    }
+    for f in arr("filesystems") {
+        let base = f.split(':').next().unwrap_or("");
+        if matches!(base, "host" | "host-os" | "host-etc" | "home" | "~") {
+            warn.push(tr!("Acceso a archivos: {f}", f = f));
+        }
+        list.push(tr!("Archivos: {f}", f = f));
+    }
+    (list, warn)
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+/// Capturas de Flathub: miniatura (~752 px de ancho) para el carrusel y la
+/// versión grande (~1920 px) para ampliar. Flathub las sirve redimensionadas
+/// desde su CDN, mucho más rápido que el original del autor.
+pub fn pick_shots(app: &Value) -> Vec<Shot> {
+    let mut out = vec![];
+    let Some(arr) = app.get("screenshots").and_then(|x| x.as_array()) else { return out };
+    for sc in arr.iter().take(8) {
+        let sizes: Vec<(i64, i64, String)> = sc
+            .get("sizes")
+            .and_then(|x| x.as_array())
+            .map(|v| {
+                v.iter()
+                    .map(|z| (s(z, "width").parse().unwrap_or(0), s(z, "height").parse().unwrap_or(0), s(z, "src")))
+                    .filter(|(_, _, u)| http::host_allowed(u, http::API_HOSTS))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let near = |target: i64| sizes.iter().min_by_key(|(w, _, _)| (w - target).abs()).cloned();
+        if let (Some((w, h, thumb)), Some((_, _, full))) = (near(752), near(1920)) {
+            out.push(Shot { thumb, full, w: w.max(0) as u32, h: h.max(0) as u32 });
+        }
+    }
+    out
+}
+
+/// `?locale=es`: Flathub devuelve nombre, resumen y descripción traducidos
+/// cuando los hay (y en inglés si no).
+fn locale_query() -> String {
+    crate::paths::lang().map(|l| format!("?locale={l}")).unwrap_or_default()
+}
+
+/// Mapea un resultado de la API de búsqueda a una entrada del índice.
+pub fn hit_to_entry(h: &Value) -> Option<AppEntry> {
+    let id = s(h, "app_id");
+    if !valid_flatpak_id(&id) {
+        return None;
+    }
+    let installs = h.get("installs_last_month").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let cat = h.get("main_categories").and_then(|c| match c {
+        Value::String(s) => Some(vec![s.clone()]),
+        Value::Array(a) => Some(a.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
+        _ => None,
+    });
+    // Palabras clave originales y traducidas: se encuentra en los dos idiomas.
+    let keywords = ["keywords", "localized_keywords"]
+        .iter()
+        .filter_map(|k| h.get(*k).and_then(|k| k.as_array()))
+        .flatten()
+        .filter_map(|x| x.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let icon = Some(s(h, "icon")).filter(|i| http::host_allowed(i, http::API_HOSTS));
+    Some(AppEntry {
+        source: "flatpak".into(),
+        name: Some(s(h, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
+        summary: s(h, "summary"),
+        version: String::new(),
+        category: cat.and_then(|c| crate::appstream::main_category(&c)),
+        icon,
+        repo: Some(REMOTE.into()),
+        desktop: s(h, "type") != "console-application",
+        popularity: ((installs + 1.0).log10() / 6.0).clamp(0.0, 1.0),
+        keywords: format!("{id} {keywords} {}", s(h, "developer_name")),
+        appstream_id: Some(id.clone()),
+        extra: None,
+        installed: false,
+        also: vec![],
+        grp: None,
+        rating: None,
+        rating_n: 0,
+        id,
+    })
+}
+
+// Sin --noninteractive: esa opción usa la transacción "silenciosa" de flatpak,
+// que no informa del progreso. Con -y y la salida en una tubería, flatpak
+// imprime una línea por cada cambio ("Installing 1/2… ███ 45%").
+pub fn build_install(bin: &str, scope: FlatpakScope, id: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["install", scope.flag(), "-y", "--", REMOTE, id])
+}
+/// Instalar desde un .flatpakref: flatpak añade su repositorio con la clave
+/// GPG que trae y verifica todo con ella.
+pub fn build_install_ref(bin: &str, scope: FlatpakScope, path: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["install", scope.flag(), "-y", "--noninteractive", "--from", path])
+}
+
+impl Flatpak {
+    pub fn install_ref_step(&self, scope: FlatpakScope, path: &str) -> Result<CommandSpec, String> {
+        Ok(build_install_ref(&self.bin()?, scope, path))
+    }
+}
+
+pub fn build_remove(bin: &str, scope: FlatpakScope, id: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["uninstall", scope.flag(), "-y", "--", id])
+}
+pub fn build_update(bin: &str, scope: FlatpakScope, id: Option<&str>) -> CommandSpec {
+    let mut c = CommandSpec::new(bin, &["update", scope.flag(), "-y"]);
+    if let Some(id) = id {
+        c = c.arg("--").arg(id);
+    }
+    c
+}
+
+impl Default for Flatpak {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Flatpak {
+    pub fn new() -> Self {
+        Flatpak { bin: system_bin("flatpak"), details: Mutex::new(HashMap::new()) }
+    }
+
+    fn bin(&self) -> Result<String, String> {
+        self.bin.clone().ok_or_else(|| tr!("flatpak no está instalado"))
+    }
+
+    pub fn verify_scope(&self, scope: FlatpakScope) -> Result<Vec<String>, String> {
+        let dir = repo_dir(scope);
+        let cfg = std::fs::read_to_string(dir.join("config"))
+            .map_err(|_| tr!("No hay instalación Flatpak de {a} configurada.", a = if scope == FlatpakScope::System { "sistema" } else { "usuario" }))?;
+        check_remote_config(&cfg)?;
+        let keyring = std::fs::read(dir.join(format!("{REMOTE}.trustedkeys.gpg"))).unwrap_or_default();
+        let keys = pgp::key_fingerprints(&keyring);
+        if keys.is_empty() {
+            return Err(tr!("No se encontró la clave GPG de Flathub para esta instalación: no se puede verificar."));
+        }
+        Ok(keys)
+    }
+
+    fn fetch_detail(&self, id: &str) -> Result<(Value, Value), String> {
+        if !valid_flatpak_id(id) {
+            return Err(tr!("App-id no válido"));
+        }
+        if let Some(d) = self.details.lock().unwrap().get(id) {
+            return Ok(d.clone());
+        }
+        let app = http::get_json(&format!("{API}/appstream/{id}{}", locale_query()))?;
+        let summary = http::get_json(&format!("{API}/summary/{id}")).unwrap_or(Value::Null);
+        let pair = (app, summary);
+        self.details.lock().unwrap().insert(id.to_string(), pair.clone());
+        Ok(pair)
+    }
+
+    fn installed_scope(&self, id: &str) -> Option<FlatpakScope> {
+        self.installed().ok()?.into_iter().find(|a| a.id == id).and_then(|a| a.scope.as_deref().and_then(FlatpakScope::parse))
+    }
+}
+
+impl Source for Flatpak {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Flatpak
+    }
+
+    fn available(&self) -> bool {
+        self.bin.is_some()
+    }
+
+    fn catalog_stamp(&self) -> Option<String> {
+        None
+    }
+
+    fn load_catalog(&self) -> Result<Vec<AppEntry>, String> {
+        let arch = std::env::consts::ARCH;
+        let mut out = Vec::new();
+        let mut page = 1;
+        loop {
+            let body = serde_json::json!({ "query": "", "hits_per_page": 250, "page": page });
+            let v = http::post_json(&format!("{API}/search{}", locale_query()), &body)?;
+            let empty = vec![];
+            let hits = v.get("hits").and_then(|h| h.as_array()).unwrap_or(&empty);
+            for h in hits {
+                let ok_arch = h
+                    .get("arches")
+                    .and_then(|a| a.as_array())
+                    .map(|a| a.iter().any(|x| x.as_str() == Some(arch)))
+                    .unwrap_or(true);
+                if ok_arch {
+                    if let Some(e) = hit_to_entry(h) {
+                        out.push(e);
+                    }
+                }
+            }
+            let total = v.get("totalPages").and_then(|t| t.as_u64()).unwrap_or(1);
+            if hits.is_empty() || page as u64 >= total || page >= 60 {
+                break;
+            }
+            page += 1;
+        }
+        if out.is_empty() {
+            return Err(tr!("Flathub no devolvió aplicaciones"));
+        }
+        Ok(out)
+    }
+
+    fn installed(&self) -> Result<Vec<InstalledApp>, String> {
+        let (code, out, err) = run_capture(&CommandSpec::new(
+            self.bin()?,
+            &["list", "--app", "--columns=application,name,version,installation,origin,size"],
+        ))?;
+        if code != 0 {
+            return Err(err);
+        }
+        Ok(parse_list(&out))
+    }
+
+    fn updates(&self) -> Result<(Vec<UpdateInfo>, Vec<String>), String> {
+        let installed = self.installed()?;
+        let mut ups = vec![];
+        let mut notes = vec![];
+        for scope in [FlatpakScope::System, FlatpakScope::User] {
+            if !installed.iter().any(|a| a.scope.as_deref() == Some(scope.as_str())) {
+                continue;
+            }
+            let spec = CommandSpec::new(
+                self.bin()?,
+                &["remote-ls", scope.flag(), "--updates", "--app", "--columns=application,version,download-size", REMOTE],
+            );
+            match run_capture(&spec) {
+                Ok((0, out, _)) => {
+                    for l in out.lines() {
+                        let t: Vec<&str> = l.split('\t').collect();
+                        let id = t.first().copied().unwrap_or("").trim();
+                        if !valid_flatpak_id(id) {
+                            continue;
+                        }
+                        let cur = installed.iter().find(|a| a.id == id && a.scope.as_deref() == Some(scope.as_str()));
+                        ups.push(UpdateInfo {
+                            source: "flatpak".into(),
+                            id: id.into(),
+                            name: cur.map(|c| c.name.clone()).unwrap_or_else(|| id.into()),
+                            current: cur.map(|c| c.version.clone()).unwrap_or_default(),
+                            new: t.get(1).map(|s| s.trim().to_string()).unwrap_or_default(),
+                            scope: Some(scope.as_str().into()),
+                            size: t.get(2).and_then(|s| super::parse_si_size(s.trim())),
+                            ..Default::default()
+                        });
+                    }
+                }
+                Ok((_, _, err)) => notes.push(format!("Flatpak ({}): {}", scope.as_str(), err.trim())),
+                Err(e) => notes.push(e),
+            }
+        }
+        Ok((ups, notes))
+    }
+
+    fn verify(&self) -> VerifyReport {
+        let mut problems = vec![];
+        let mut notes = vec![];
+        let mut any = false;
+        for scope in [FlatpakScope::System, FlatpakScope::User] {
+            match self.verify_scope(scope) {
+                Ok(_) => any = true,
+                Err(e) => notes.push(format!("{}: {e}", scope.as_str())),
+            }
+        }
+        if !any {
+            problems.push(tr!("Ninguna instalación de Flatpak tiene el remoto Flathub verificado."));
+        }
+        VerifyReport::from_problems(problems, notes)
+    }
+
+    fn detail(&self, entry: &AppEntry) -> Result<AppDetail, String> {
+        let (app, summary) = self.fetch_detail(&entry.id)?;
+        let shots = pick_shots(&app);
+        let version = app
+            .get("releases")
+            .and_then(|r| r.as_array())
+            .and_then(|r| r.first())
+            .map(|r| s(r, "version"))
+            .unwrap_or_default();
+        let branch = summary.get("branches").and_then(|b| b.get("stable"));
+        let installed = self.installed().unwrap_or_default();
+        let mut e = entry.clone();
+        if !version.is_empty() {
+            e.version = version;
+        }
+        Ok(AppDetail {
+            source_label: SourceKind::Flatpak.label(),
+            description: html_to_paragraphs(&s(&app, "description")),
+            screenshots: shots,
+            homepage: app.get("urls").map(|u| s(u, "homepage")).filter(|h| h.starts_with("https://")),
+            license: Some(s(&app, "project_license")).filter(|x| !x.is_empty()),
+            developer: Some(s(&app, "developer_name")).filter(|x| !x.is_empty()),
+            download_size: branch.and_then(|b| b.get("download_size")).and_then(|x| x.as_u64()),
+            installed_size: branch.and_then(|b| b.get("installed_size")).and_then(|x| x.as_u64()),
+            installed_version: installed.iter().find(|a| a.id == entry.id).map(|a| a.version.clone()),
+            verified_developer: app
+                .get("metadata")
+                .and_then(|m| m.get("flathub::verification::verified"))
+                .is_some_and(|v| v.as_bool() == Some(true) || v.as_str() == Some("true")),
+            entry: e,
+            alternatives: vec![],
+            borrowed_from: None,
+            can_open: false,
+        })
+    }
+
+    fn plan_install(&self, entry: &AppEntry, opts: &ActionOptions) -> Result<InstallPlan, String> {
+        let scope = opts.scope.unwrap_or(FlatpakScope::System);
+        let keys = self.verify_scope(scope)?;
+        let d = self.detail(entry)?;
+        let (_, summary) = self.fetch_detail(&entry.id)?;
+        let meta = summary.get("metadata").cloned().unwrap_or(Value::Null);
+        let (permissions, mut warnings) = permissions_summary(meta.get("permissions").unwrap_or(&Value::Null));
+        if !d.verified_developer {
+            warnings.push(tr!("El desarrollador no está verificado en Flathub (la app puede estar empaquetada por terceros)."));
+        }
+        let runtime = s(&meta, "runtime");
+        let mut packages = vec![PlanPackage { name: entry.id.clone(), version: d.entry.version.clone(), size: d.download_size, repo: Some(REMOTE.into()) }];
+        if !runtime.is_empty() {
+            packages.push(PlanPackage { name: tr!("{runtime} (runtime, si no está ya)", runtime = runtime), version: String::new(), size: None, repo: Some(REMOTE.into()) });
+        }
+        Ok(InstallPlan {
+            source: "flatpak".into(),
+            source_label: SourceKind::Flatpak.label(),
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            version: d.entry.version.clone(),
+            origin: if scope == FlatpakScope::System { tr!("Remoto «{remote}» (sistema)", remote = REMOTE) } else { tr!("Remoto «{remote}» (usuario)", remote = REMOTE) },
+            origin_url: Some(REMOTE_URL.into()),
+            signing: SigningInfo {
+                method: tr!("Commit OSTree firmado con GPG (verificado por flatpak)"),
+                keys: keys.iter().map(|k| pgp::pretty(k)).collect(),
+                detail: Some(format!("Keyring: {}", repo_dir(scope).join(format!("{REMOTE}.trustedkeys.gpg")).display())),
+            },
+            download_size: d.download_size,
+            installed_size: d.installed_size,
+            packages,
+            permissions,
+            warnings,
+            commands: self.install_steps(entry, opts)?.iter().map(|c| c.argv()).collect(),
+            // En sistema, flatpak pide la autorización con su propio polkit.
+            needs_root: scope == FlatpakScope::System,
+            scope: Some(scope.as_str().into()),
+        })
+    }
+
+    fn install_steps(&self, entry: &AppEntry, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
+        if !valid_flatpak_id(&entry.id) {
+            return Err(tr!("App-id no válido: {a}", a = entry.id));
+        }
+        let scope = opts.scope.unwrap_or(FlatpakScope::System);
+        Ok(vec![build_install(&self.bin()?, scope, &entry.id)])
+    }
+
+    fn remove_steps(&self, id: &str, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
+        if !valid_flatpak_id(id) {
+            return Err(tr!("App-id no válido: {id}", id = id));
+        }
+        let scope = opts.scope.or_else(|| self.installed_scope(id)).unwrap_or(FlatpakScope::System);
+        Ok(vec![build_remove(&self.bin()?, scope, id)])
+    }
+
+    fn update_steps(&self, id: Option<&str>, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
+        let bin = self.bin()?;
+        match id {
+            Some(id) => {
+                if !valid_flatpak_id(id) {
+                    return Err(tr!("App-id no válido: {id}", id = id));
+                }
+                let scope = opts.scope.or_else(|| self.installed_scope(id)).unwrap_or(FlatpakScope::System);
+                Ok(vec![build_update(&bin, scope, Some(id))])
+            }
+            None => {
+                let inst = self.installed().unwrap_or_default();
+                let mut v = vec![];
+                for scope in [FlatpakScope::System, FlatpakScope::User] {
+                    if inst.iter().any(|a| a.scope.as_deref() == Some(scope.as_str())) {
+                        v.push(build_update(&bin, scope, None));
+                    }
+                }
+                Ok(v)
+            }
+        }
+    }
+
+    fn can_interrupt(&self) -> bool {
+        true
+    }
+
+    /// flatpak corre como tu usuario (el sistema lo toca su ayudante con
+    /// polkit), así que se le puede pedir que pare sin contraseña. Cada app se
+    /// despliega de forma atómica (OSTree): lo terminado se queda y lo que
+    /// estaba a medias no llega a aplicarse.
+    fn interrupt(&self, pid: u32) -> Result<(), String> {
+        if !crate::exec::own_child_named(pid, "flatpak") {
+            return Err(tr!("No se encontró el proceso de flatpak de esta tarea."));
+        }
+        let kill = crate::exec::system_bin("kill").ok_or_else(|| tr!("No se encontró /usr/bin/kill."))?;
+        let (code, _, err) = crate::exec::run_capture(&crate::exec::CommandSpec::new(kill, &["-s", "INT", &pid.to_string()]))?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(tr!("No se pudo parar flatpak: {a}", a = err.trim()))
+        }
+    }
+
+    fn progress(&self, line: &str) -> Progress {
+        let l = line.trim();
+        let pct = find_percent(l);
+        let frac = find_fraction(l);
+        let phase = ["Installing", "Updating", "Uninstalling", "Downloading"]
+            .iter()
+            .find(|k| l.starts_with(*k))
+            .map(|k| match *k {
+                "Installing" => tr!("Instalando"),
+                "Updating" => tr!("Actualizando"),
+                "Uninstalling" => tr!("Desinstalando"),
+                _ => tr!("Descargando"),
+            });
+        // «0/2» también es una fracción válida: sin restar por debajo de cero.
+        let p = match (frac, pct) {
+            (Some((a, b)), Some(p)) => Some((a.saturating_sub(1) as f32 + p) / b as f32),
+            (Some((a, b)), None) => Some(a.saturating_sub(1) as f32 / b as f32),
+            (None, p) => p,
+        };
+        (p, phase.map(|ph| match frac {
+            Some((a, b)) => tr!("{phase} {a} de {b}", phase = ph, a = a, b = b),
+            None => ph,
+        }))
+    }
+}
+
+pub fn parse_list(out: &str) -> Vec<InstalledApp> {
+    out.lines()
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split('\t').map(|x| x.trim()).collect();
+            if t.len() < 4 || !valid_flatpak_id(t[0]) {
+                return None;
+            }
+            Some(InstalledApp {
+                source: "flatpak".into(),
+                id: t[0].into(),
+                name: if t[1].is_empty() { t[0].into() } else { t[1].into() },
+                version: t[2].into(),
+                size: t.get(5).and_then(|s| super::parse_si_size(s)),
+                scope: FlatpakScope::parse(t[3]).map(|s| s.as_str().into()),
+                icon: None,
+                summary: String::new(),
+                can_open: false,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OK: &str = "[core]\nrepo_version=1\n\n[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\ngpg-verify=true\ngpg-verify-summary=true\n";
+
+    #[test]
+    fn config_remoto() {
+        assert!(check_remote_config(OK).is_ok());
+        // Sin claves gpg-verify explícitas: por defecto flatpak verifica.
+        assert!(check_remote_config("[remote \"flathub\"]\nurl=https://dl.flathub.org/repo\n").is_ok());
+        assert!(check_remote_config(&OK.replace("gpg-verify=true", "gpg-verify=false")).is_err());
+        assert!(check_remote_config(&OK.replace("gpg-verify-summary=true", "gpg-verify-summary=false")).is_err());
+        assert!(check_remote_config(&OK.replace("https://dl.flathub.org/repo/", "http://dl.flathub.org/repo/")).is_err());
+        assert!(check_remote_config(&OK.replace("https://dl.flathub.org/repo/", "https://evil.example/repo/")).is_err());
+        assert!(check_remote_config("[core]\nrepo_version=1\n").is_err());
+        assert!(check_remote_config(&format!("{OK}xa.disable=true\n")).is_err());
+    }
+
+    #[test]
+    fn comandos_fijos() {
+        assert_eq!(
+            build_install("/usr/bin/flatpak", FlatpakScope::System, "org.gimp.GIMP").argv(),
+            vec!["/usr/bin/flatpak", "install", "--system", "-y", "--", "flathub", "org.gimp.GIMP"]
+        );
+        assert_eq!(
+            build_remove("/usr/bin/flatpak", FlatpakScope::User, "org.gimp.GIMP").argv(),
+            vec!["/usr/bin/flatpak", "uninstall", "--user", "-y", "--", "org.gimp.GIMP"]
+        );
+        assert_eq!(
+            build_update("/usr/bin/flatpak", FlatpakScope::System, None).argv(),
+            vec!["/usr/bin/flatpak", "update", "--system", "-y"]
+        );
+        // Flatpak gestiona su propio polkit: nunca pasa por pkexec.
+        assert!(!build_install("/usr/bin/flatpak", FlatpakScope::System, "org.a.B").privileged);
+    }
+
+    #[test]
+    fn rechaza_ids_maliciosos() {
+        let f = Flatpak { bin: Some("/usr/bin/flatpak".into()), details: Default::default() };
+        let mk = |id: &str| AppEntry { id: id.into(), ..Default::default() };
+        let o = ActionOptions { scope: Some(FlatpakScope::User) };
+        assert!(f.install_steps(&mk("org.gimp.GIMP"), &o).is_ok());
+        for bad in ["--from=https://evil/x.flatpakref", "org.gimp.GIMP;rm", "org gimp GIMP", "app/org.gimp.GIMP/x86_64/stable", "http://x.y.z"] {
+            assert!(f.install_steps(&mk(bad), &o).is_err(), "{bad}");
+            assert!(f.remove_steps(bad, &o).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hits_de_la_api() {
+        let h = serde_json::json!({
+            "app_id": "org.mozilla.firefox", "name": "Firefox", "summary": "Browser",
+            "icon": "https://dl.flathub.org/media/icons/128x128/org.mozilla.firefox.png",
+            "main_categories": "network", "installs_last_month": 210416, "type": "desktop-application",
+            "keywords": ["Browser"]
+        });
+        let e = hit_to_entry(&h).unwrap();
+        assert_eq!(e.category.as_deref(), Some("Network"));
+        assert!(e.icon.is_some());
+        assert!(e.popularity > 0.8);
+        // Icono fuera de Flathub o id inválido.
+        let bad = serde_json::json!({"app_id": "org.x.Y", "icon": "https://tracker.example/i.png"});
+        assert!(hit_to_entry(&bad).unwrap().icon.is_none());
+        assert!(hit_to_entry(&serde_json::json!({"app_id": "--help"})).is_none());
+    }
+
+    #[test]
+    fn progreso_flatpak() {
+        let f = Flatpak { bin: None, details: Default::default() };
+        let (p, ph) = f.progress("Installing 2/4… ████▌               45%  1.2 MB/s  00:03");
+        assert!((p.unwrap() - (1.45 / 4.0)).abs() < 0.001);
+        assert_eq!(ph.unwrap(), "Instalando 2 de 4");
+        let (p, _) = f.progress("Updating… ██████ 100%");
+        assert_eq!(p, Some(1.0));
+        // Antes «0/2» desbordaba (y en depuración, se caía).
+        let (p, _) = f.progress("Installing 0/2… 50%");
+        assert_eq!(p, Some(0.25));
+    }
+
+    #[test]
+    fn html_a_texto() {
+        let p = html_to_paragraphs("<p>Hola &amp; <b>adiós</b></p><ul><li>Uno</li><li>Dos</li></ul><p>&lt;script&gt;</p>");
+        assert_eq!(p, vec!["Hola & adiós", "• Uno", "• Dos", "<script>"]);
+    }
+
+    #[test]
+    fn permisos() {
+        let perm = serde_json::json!({"shared": ["network"], "filesystems": ["home", "xdg-download"], "devices": ["all"], "sockets": ["wayland"]});
+        let (list, warn) = permissions_summary(&perm);
+        assert!(list.contains(&"Acceso a la red".to_string()));
+        assert_eq!(warn.len(), 2);
+    }
+
+    #[test]
+    fn lista_instaladas() {
+        let v = parse_list("app.zen_browser.zen\tZen\t1.24\tsystem\tflathub\t440,7\u{a0}MB\nbasura\n");
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].size, Some(440_700_000));
+        assert_eq!(v[0].scope.as_deref(), Some("system"));
+    }
+
+    #[test]
+    fn clave_real_de_flathub_si_existe() {
+        // En un sistema con Flathub, el keyring debe dar exactamente una huella de 40 hex.
+        if let Ok(data) = std::fs::read("/var/lib/flatpak/repo/flathub.trustedkeys.gpg") {
+            let k = pgp::key_fingerprints(&data);
+            assert_eq!(k.len(), 1);
+            assert_eq!(k[0].len(), 40);
+        }
+    }
+}
+
+#[cfg(test)]
+mod system_tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn sistema_real() {
+        let f = Flatpak::new();
+        if !f.available() {
+            return;
+        }
+        println!("verify: {:?}", f.verify());
+        println!("claves system: {:?}", f.verify_scope(FlatpakScope::System).map(|k| k.iter().map(|x| pgp::pretty(x)).collect::<Vec<_>>()));
+        let t = std::time::Instant::now();
+        let cat = f.load_catalog().unwrap();
+        println!("catálogo Flathub: {} apps en {:?}", cat.len(), t.elapsed());
+        let e = cat.iter().find(|e| e.id == "org.gimp.GIMP").unwrap();
+        let plan = f.plan_install(e, &ActionOptions { scope: Some(FlatpakScope::User) }).unwrap();
+        println!("plan: {} v{} {:?} desc={:?} inst={:?}", plan.origin, plan.version, plan.signing.keys, plan.download_size, plan.installed_size);
+        println!("permisos: {:?}\navisos: {:?}", plan.permissions, plan.warnings);
+        println!("instaladas: {}", f.installed().unwrap().len());
+    }
+}

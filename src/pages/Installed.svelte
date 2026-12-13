@@ -1,0 +1,402 @@
+<script lang="ts">
+  import { t, tn } from "../lib/i18n.svelte";
+  import { api, type InstalledApp, type LocalApp, type Orphan } from "../lib/api";
+  import { bytes, SOURCE_SHORT } from "../lib/format";
+  import { store } from "../lib/store.svelte";
+  import AppIcon from "../components/AppIcon.svelte";
+  import Icon from "../components/Icon.svelte";
+  import LocalRemoveDialog from "../components/LocalRemoveDialog.svelte";
+  import SourceFilter from "../components/SourceFilter.svelte";
+
+  let apps = $state<InstalledApp[] | null>(null);
+  let local = $state<LocalApp[]>([]);
+  /** Restos de AppImages que ya no están. */
+  let orphans = $state<Orphan[]>([]);
+  /** AppImage (o restos) que se va a eliminar: diálogo abierto. */
+  let removing = $state<{ desktop_id: string; name: string } | null>(null);
+  let filter = $state("");
+  let onlyApps = $state(true);
+  let order = $state<"name" | "size">(localStorage.getItem("installed-order") === "size" ? "size" : "name");
+  $effect(() => localStorage.setItem("installed-order", order));
+
+  $effect(() => {
+    store.installedTick;
+    store.catalogTick;
+    api.installed().then((a) => (apps = a));
+    api.localApps().then((l) => (local = l), () => (local = []));
+    api.orphans().then((o) => (orphans = o), () => (orphans = []));
+  });
+
+  // Para marcar las que tienen actualización (si ya se ha comprobado).
+  const pending = $derived(new Set((store.updates?.updates ?? []).map((u) => `${u.source}:${u.id}`)));
+  const match = (name: string, id: string) => !filter || name.toLowerCase().includes(filter.toLowerCase()) || id.toLowerCase().includes(filter.toLowerCase());
+
+  const shown = $derived.by(() => {
+    const v = (apps ?? []).filter(
+      (a) => (store.sources.length === 0 || store.sources.includes(a.source)) && (!onlyApps || a.icon || a.source === "flatpak") && match(a.name, a.id),
+    );
+    return order === "size" ? v.sort((a, b) => (b.size ?? 0) - (a.size ?? 0)) : v;
+  });
+  // Tus apps no son de ninguna fuente: se ocultan si se filtra por una.
+  const mine = $derived(store.sources.length ? [] : local.filter((a) => match(a.name, a.path)));
+
+  async function openLocal(a: LocalApp) {
+    try {
+      await api.launchLocal(a.desktop_id);
+      store.showToast(t("Abriendo {name}…", { name: a.name }));
+    } catch (e) {
+      store.showToast(String(e), "error");
+    }
+  }
+  const home = (p: string) => p.replace(/^\/home\/[^/]+/, "~");
+
+  // Con muchos paquetes (sin «Solo apps») se pintan por tandas.
+  let limit = $state(40);
+  $effect(() => {
+    shown;
+    limit = 40;
+    let raf = 0;
+    const grow = () => {
+      if (limit < shown.length) {
+        limit += 60;
+        raf = requestAnimationFrame(grow);
+      }
+    };
+    raf = requestAnimationFrame(grow);
+    return () => cancelAnimationFrame(raf);
+  });
+  const visible = $derived(shown.length > limit ? shown.slice(0, limit) : shown);
+</script>
+
+{#if removing}
+  <LocalRemoveDialog app={removing} onclose={() => (removing = null)} />
+{/if}
+
+<div class="page">
+  <div class="head">
+    <div>
+      <h1 class="page-title">{t("Instaladas")}</h1>
+      {#if apps}<p class="muted">{t("{shown} de {total} instaladas", { shown: shown.length, total: apps.length })}{local.length ? ` · ${tn(local.length, "{n} tuya", "{n} tuyas")}` : ""}</p>{/if}
+    </div>
+    <div class="filters">
+      <SourceFilter />
+      <button class="chip" class:on={onlyApps} aria-pressed={onlyApps} onclick={() => (onlyApps = !onlyApps)}><Icon name="monitor" size={16} />{t("Solo apps")}</button>
+      <div class="seg" role="group" aria-label={t("Ordenar")}>
+        <button class:on={order === "name"} aria-pressed={order === "name"} onclick={() => (order = "name")}>{t("Nombre")}</button>
+        <button class:on={order === "size"} aria-pressed={order === "size"} onclick={() => (order = "size")}>{t("Tamaño")}</button>
+      </div>
+      <button class="btn small tonal" title={t("AppImage, .flatpakref o paquete de tu distro (también puedes arrastrarlo a la ventana)")} onclick={() => store.pickFile()}>
+        <Icon name="download" size={16} />{t("Instalar desde archivo")}
+      </button>
+      <label class="filter">
+        <Icon name="search" size={16} />
+        <input bind:value={filter} placeholder={t("Filtrar")} aria-label={t("Filtrar")} spellcheck="false" />
+      </label>
+    </div>
+  </div>
+
+  {#if apps === null}
+    <div class="list">
+      {#each Array(8) as _}<div class="row card"><div class="skeleton" style="width:44px;height:44px;border-radius:12px"></div><div class="skeleton" style="height:14px;width:30%"></div></div>{/each}
+    </div>
+  {:else if shown.length === 0 && mine.length === 0}
+    <div class="empty"><Icon name="grid" /><p>{t("Nada que mostrar con estos filtros.")}</p></div>
+  {:else}
+    {#if mine.length}
+      <section class="mine">
+        <h2>{t("Tus apps")}</h2>
+        <p class="muted small">{t("AppImages y programas de tu carpeta personal con su propio lanzador. Para añadir uno, arrástralo a la ventana o usa «Instalar desde archivo».")}</p>
+        <div class="list">
+          {#each mine as a, i (a.desktop_id)}
+            <div class="row card" style="--i:{Math.min(i, 30)}">
+              <div class="main static">
+                <AppIcon src={a.icon} name={a.name} size={44} />
+                <div class="meta">
+                  <div class="name">{a.name}</div>
+                  <div class="muted small selectable" title={a.path}>{a.summary || home(a.path)}</div>
+                </div>
+              </div>
+              <div class="info">
+                {#if a.needs_fuse2}
+                  <button class="fuse" title={t("Este AppImage no abre sin FUSE 2: instálalo")} onclick={() => store.installFuse2()}><Icon name="warn" size={14} />{t("Necesita FUSE 2")}</button>
+                {/if}
+                <span class="badge local">{a.kind === "appimage" ? "AppImage" : t("Programa")}</span>
+                <span class="muted small size">{a.size ? bytes(a.size) : ""}</span>
+              </div>
+              <button class="btn small tonal" title={t("Abrir {name}", { name: a.name })} onclick={() => openLocal(a)}><Icon name="external" size={16} />{t("Abrir")}</button>
+              {#if a.kind === "appimage"}
+                <button class="icon-btn remove" title={t("Eliminar {name}", { name: a.name })} aria-label={t("Eliminar {name}", { name: a.name })} onclick={() => (removing = a)}><Icon name="trash" size={18} /></button>
+              {:else}
+                <span class="remove-gap"></span>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </section>
+      {#if shown.length}<h2 class="sub-h">{t("De la tienda")}</h2>{/if}
+    {/if}
+    {#if orphans.length && !store.sources.length}
+      <details class="orphans">
+        <summary>{tn(orphans.length, "Quedan restos de {n} app que ya no está", "Quedan restos de {n} apps que ya no están")}</summary>
+        <p class="muted small">{t("Su AppImage se borró o se movió a mano, pero su lanzador e iconos siguen en tu carpeta.")}</p>
+        {#each orphans as o (o.desktop_id)}
+          <div class="orphan">
+            <span class="what"><span class="name">{o.name}</span><span class="muted small selectable" title={o.missing}>{t("Ya no existe: {path}", { path: home(o.missing) })}</span></span>
+            <button class="btn small tonal" onclick={() => (removing = { desktop_id: o.desktop_id, name: o.name })}><Icon name="trash" size={16} />{t("Limpiar")}</button>
+          </div>
+        {/each}
+      </details>
+    {/if}
+    <div class="list">
+      {#each visible as a, i (a.source + a.id + a.scope)}
+        {@const job = store.busy[`${a.source}:${a.id}`]}
+        <div class="row card" style="--i:{Math.min(i, 30)}">
+          <button class="main" onclick={() => store.openDetail(a)}>
+            <AppIcon src={a.icon} name={a.name} size={44} />
+            <div class="meta">
+              <div class="name">{a.name}</div>
+              <div class="muted small">{a.summary || a.id}</div>
+            </div>
+          </button>
+          <div class="info">
+            {#if pending.has(`${a.source}:${a.id}`)}
+              <button class="upd" title={t("Hay una versión nueva: ver actualizaciones")} onclick={() => (store.tab = "updates")}><Icon name="download" size={14} />{t("Actualización")}</button>
+            {/if}
+            <span class="badge {a.source}">{SOURCE_SHORT[a.source]}{a.scope ? ` · ${a.scope === "user" ? t("usuario") : t("sistema")}` : ""}</span>
+            <span class="muted small ver selectable">{a.version}</span>
+            <span class="muted small size">{a.size ? bytes(a.size) : ""}</span>
+          </div>
+          {#if job}
+            <div class="prog"><div style="transform:scaleX({job.progress ?? 0})"></div></div>
+          {:else}
+            {#if a.can_open}
+              <button class="btn small tonal" title={t("Abrir {name}", { name: a.name })} onclick={() => store.launch(a)}><Icon name="external" size={16} />{t("Abrir")}</button>
+            {/if}
+            <button
+              class="icon-btn remove"
+              title={t("Desinstalar {name}", { name: a.name })}
+              aria-label={t("Desinstalar {name}", { name: a.name })}
+              onclick={() => (store.removeTarget = { source: a.source, id: a.id, name: a.name, scope: a.scope })}
+            >
+              <Icon name="trash" size={18} />
+            </button>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .filters {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .filter {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid var(--outline-variant);
+    color: var(--on-surface-variant);
+  }
+  .filter input {
+    border: 0;
+    background: none;
+    outline: none;
+    width: 120px;
+    color: var(--on-surface);
+  }
+  .seg {
+    display: flex;
+    height: 32px;
+    border: 1px solid var(--outline-variant);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .seg button {
+    padding: 0 12px;
+    font-size: 13px;
+    color: var(--on-surface-variant);
+  }
+  .seg button + button {
+    border-left: 1px solid var(--outline-variant);
+  }
+  .seg button.on {
+    background: var(--selected);
+    color: var(--on-selected);
+    font-weight: 500;
+  }
+  .mine {
+    margin-bottom: 22px;
+  }
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .mine > .small {
+    margin-bottom: 12px;
+    white-space: normal;
+  }
+  .sub-h {
+    margin-bottom: 12px;
+  }
+  .fuse {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--error-container);
+    color: var(--on-error-container);
+  }
+  .orphans {
+    margin: -8px 0 22px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: var(--surface-container);
+  }
+  .orphans summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--on-surface-variant);
+  }
+  .orphans > .small {
+    margin: 8px 0 4px;
+    white-space: normal;
+  }
+  .orphan {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-top: 1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent);
+  }
+  .orphan .what {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  .remove-gap {
+    width: 34px;
+    flex: none;
+  }
+  .main.static {
+    cursor: default;
+  }
+  .badge.local {
+    background: var(--surface-container-highest);
+    color: var(--on-surface-variant-hi, var(--on-surface-variant));
+  }
+  .upd {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+  }
+  /* Discreto hasta que se apunta: no compite con «Abrir». */
+  .remove {
+    width: 34px;
+    height: 34px;
+    color: var(--on-surface-variant);
+  }
+  :global(html.pi) .remove:hover {
+    background: var(--error-container);
+    color: var(--on-error-container);
+  }
+  .list {
+    display: grid;
+    /* Sin el mínimo automático: un resumen largo ensanchaba la página. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 14px 8px 8px;
+    transition: background-color var(--t-fast) var(--ease);
+    animation: in 360ms var(--ease-emph) backwards;
+    animation-delay: calc(var(--i, 0) * 12ms);
+  }
+  @keyframes in {
+    from {
+      opacity: 0;
+      transform: translateX(-8px);
+    }
+  }
+  :global(html.pi) .row:hover {
+    background: var(--surface-container);
+  }
+  .main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    padding: 4px;
+    border-radius: 12px;
+  }
+  .meta {
+    min-width: 0;
+  }
+  .name {
+    font-weight: 600;
+  }
+  .small {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .ver {
+    width: 130px;
+    text-align: right;
+  }
+  .size {
+    width: 64px;
+    text-align: right;
+  }
+  .prog {
+    width: 120px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--surface-container-highest);
+    overflow: hidden;
+  }
+  .prog div {
+    height: 100%;
+    background: var(--primary);
+    transform-origin: left;
+    transition: transform 300ms var(--ease);
+  }
+</style>

@@ -1,0 +1,285 @@
+<script lang="ts">
+  import { t } from "../lib/i18n.svelte";
+  import { api, mediaUrl, type AppEntry, type HomeLists } from "../lib/api";
+  import { categoryLabel } from "../lib/format";
+  import { store } from "../lib/store.svelte";
+  import AppIcon from "../components/AppIcon.svelte";
+  import Icon from "../components/Icon.svelte";
+  import Shelf from "../components/Shelf.svelte";
+  import SkeletonGrid from "../components/SkeletonGrid.svelte";
+
+  /** Categorías con estantería propia; las demás, en los chips de arriba. */
+  const FEATURED = ["Game", "AudioVideo", "Graphics", "Development"];
+  const SHELF = 16;
+
+  let lists = $state<HomeLists | null>(null);
+  let popular = $state<AppEntry[]>([]);
+  let rated = $state<AppEntry[]>([]);
+  let cats = $state<{ id: string; items: AppEntry[] }[]>([]);
+  let shot = $state<string | null>(null);
+  let failed = $state<string | null>(null);
+  let retry = $state(0);
+  let seq = 0;
+
+  /** Captura de la app del día, ya descargada y decodificada: así aparece
+   *  entera con la portada en vez de saltar un momento después. */
+  /** La captura entra con un fundido, también si ya estaba en caché. */
+  function reveal(img: HTMLImageElement) {
+    const show = () => requestAnimationFrame(() => img.classList.add("on"));
+    if (img.complete && img.naturalWidth > 0) show();
+    else img.addEventListener("load", show, { once: true });
+  }
+
+  async function preload(src: string | null): Promise<string | null> {
+    const url = mediaUrl(src);
+    if (!url) return null;
+    const img = new Image();
+    img.src = url;
+    return img.decode().then(
+      () => url,
+      () => null,
+    );
+  }
+
+  async function load() {
+    const srcs = $state.snapshot(store.sources);
+    const my = ++seq;
+    let l: HomeLists, p: AppEntry[];
+    let shotP: Promise<string | null> = Promise.resolve(null);
+    try {
+      const homeP = api.home(srcs);
+      const browseP = api.browse(null, srcs, 0, 24);
+      browseP.catch(() => {});
+      l = await homeP;
+      // La captura se baja ya, a la vez que termina el resto de la portada.
+      shotP = preload(l.day_shot);
+      p = await browseP;
+    } catch (e) {
+      if (my === seq) failed = String(e);
+      store.booted = true;
+      return;
+    }
+    if (my !== seq) return;
+    failed = null;
+    const sameDay = l.day?.id === lists?.day?.id;
+    if (!sameDay) shot = null;
+    const pending = l.day && !sameDay ? shotP.then((u) => void (my === seq && (shot = u))) : Promise.resolve();
+    // La pantalla de carga espera a la captura (como mucho 4 s).
+    if (!store.booted) await Promise.race([pending, new Promise((r) => setTimeout(r, 4000))]);
+    if (my !== seq) return;
+    lists = l;
+    popular = p;
+    store.booted = true;
+    const [r, ...c] = await Promise.all([api.browse(null, srcs, 0, 80, "rating"), ...FEATURED.map((id) => api.browse(id, srcs, 0, 60))]);
+    if (my !== seq) return;
+    // Cada app, una sola vez en toda la portada: hay más que descubrir.
+    const key = (a: AppEntry) => a.appstream_id?.toLowerCase() ?? a.source + a.id;
+    const seen = new Set([...p, ...l.week, ...(l.day ? [l.day] : [])].map(key));
+    const take = (items: AppEntry[]) => items.filter((a) => !seen.has(key(a)) && seen.add(key(a))).slice(0, SHELF);
+    lists = { ...l, trending: take(l.trending), fresh: take(l.fresh) };
+    rated = take(r);
+    cats = FEATURED.map((id, i) => ({ id, items: take(c[i]) }));
+  }
+  $effect(() => {
+    store.catalogTick;
+    store.installedTick;
+    store.homeTick;
+    store.sources;
+    retry;
+    load();
+  });
+  const week = $derived((lists?.week ?? []).slice(0, 5));
+</script>
+
+{#if failed && !lists}
+  <div class="empty">
+    <Icon name="warn" />
+    <p>{t("No se pudo cargar la portada.")}</p>
+    <p class="muted small">{failed}</p>
+    <button class="btn tonal" onclick={() => retry++}><Icon name="refresh" size={18} />{t("Reintentar")}</button>
+  </div>
+{:else if !lists || (popular.length === 0 && store.catalogLoading)}
+  <div class="wait"><SkeletonGrid count={12} /></div>
+{:else if popular.length === 0}
+  <div class="empty">
+    <Icon name="box" />
+    <p>{t("No hay apps en el catálogo todavía.")}</p>
+    <button class="btn tonal" onclick={() => api.refresh(true)}>{t("Reintentar")}</button>
+  </div>
+{:else}
+  {#if lists.day || week.length}
+    <div class="picks" class:both={lists.day && week.length}>
+      {#if lists.day}
+        {@const day = lists.day}
+        <section>
+          <h2 class="section-title">{t("App del día")}</h2>
+          <button class="day" onclick={() => store.openDetail(day)} onmouseenter={() => store.prefetch(day)}>
+            <span class="about">
+              <AppIcon src={day.icon} name={day.name} size={72} eager />
+              <span class="name">{day.name}</span>
+              <span class="summary">{day.summary}</span>
+            </span>
+            {#if shot}<img src={shot} alt="" draggable="false" use:reveal onerror={() => (shot = null)} />{/if}
+          </button>
+        </section>
+      {/if}
+      {#if week.length}
+        <section>
+          <h2 class="section-title">{t("Selección de la semana")}</h2>
+          <div class="week">
+            {#each week as a (a.source + a.id)}
+              <button onclick={() => store.openDetail(a)} onmouseenter={() => store.prefetch(a)}>
+                <AppIcon src={a.icon} name={a.name} size={36} eager />
+                <span class="two"><span class="name">{a.name}</span><span class="summary">{a.summary}</span></span>
+              </button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+    </div>
+  {/if}
+
+  <Shelf title={t("Populares")} items={popular} rows={2} onmore={() => (store.category = "all")} />
+  <Shelf title={t("En tendencia")} items={lists.trending} />
+  <Shelf title={t("Novedades")} items={lists.fresh} />
+  {#if store.reviews}
+    <Shelf
+      title={t("Mejor valoradas")}
+      items={rated}
+      onmore={() => {
+        store.order = "rating";
+        store.category = "all";
+      }}
+    />
+  {/if}
+  {#each cats as c (c.id)}
+    <Shelf title={categoryLabel(c.id)} items={c.items} onmore={() => (store.category = c.id)} />
+  {/each}
+  <div class="end"><button class="btn tonal" onclick={() => (store.category = "all")}><Icon name="grid" />{t("Ver todas las apps")}</button></div>
+{/if}
+
+<style>
+  .wait {
+    margin-top: 28px;
+  }
+  .picks.both {
+    display: grid;
+    grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+    gap: 14px;
+  }
+  .picks .section-title {
+    margin: 24px 0 12px;
+  }
+  .day {
+    position: relative;
+    display: flex;
+    width: 100%;
+    height: 276px;
+    padding: 0;
+    overflow: hidden;
+    text-align: left;
+    border-radius: var(--radius-l);
+    background: var(--surface-container);
+    box-shadow: var(--shadow-card);
+    transition: background-color var(--t-fast) var(--ease);
+  }
+  :global(html.pi) .day:hover {
+    background: var(--surface-container-high);
+  }
+  .about {
+    flex: none;
+    width: 44%;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+  }
+  .day .name {
+    margin-top: 8px;
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .day .summary {
+    color: var(--on-surface-variant);
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  /* La captura asoma por la esquina, apoyada en la tarjeta. */
+  .day img {
+    position: absolute;
+    left: 44%;
+    top: 32px;
+    width: 72%;
+    height: 320px;
+    object-fit: cover;
+    object-position: left top;
+    border-radius: 12px 0 0 0;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.28);
+    opacity: 0;
+    transition:
+      opacity 240ms var(--ease),
+      transform 320ms var(--ease-emph);
+  }
+  .day img:global(.on) {
+    opacity: 1;
+  }
+  :global(html.pi) .day:hover img {
+    transform: translate(-6px, -6px);
+  }
+  .week {
+    display: grid;
+    grid-auto-rows: 1fr;
+    height: 276px;
+    padding: 6px;
+    border-radius: var(--radius-l);
+    background: var(--surface-container-low);
+    box-shadow: var(--shadow-card);
+  }
+  .week button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 0 12px;
+    text-align: left;
+    border-radius: 18px;
+    transition: background-color var(--t-fast) var(--ease);
+  }
+  :global(html.pi) .week button:hover {
+    background: var(--surface-container-high);
+  }
+  .two {
+    min-width: 0;
+    display: grid;
+  }
+  .two .name {
+    font-weight: 600;
+  }
+  .two .summary {
+    font-size: 12px;
+    color: var(--on-surface-variant);
+  }
+  .two span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .end {
+    display: grid;
+    place-items: center;
+    margin-top: 40px;
+  }
+  @media (max-width: 900px) {
+    .picks.both {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

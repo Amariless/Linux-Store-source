@@ -1,0 +1,1072 @@
+//! Comandos que expone el backend al frontend. El frontend solo manda
+//! (fuente, id, ámbito); todo lo demás se decide aquí.
+
+use crate::distro::DistroInfo;
+use crate::index::Index;
+use crate::jobs::{Job, JobKind, Jobs};
+use crate::model::*;
+use crate::settings::Settings;
+use crate::sources::Source;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct CatalogStatus {
+    /// idle | loading | ready | error
+    pub state: String,
+    pub count: i64,
+    pub error: Option<String>,
+}
+
+pub struct AppState {
+    pub distro: DistroInfo,
+    pub sources: Vec<Arc<dyn Source>>,
+    pub index: Mutex<Index>,
+    pub jobs: Jobs,
+    pub allowed_media: Mutex<HashSet<String>>,
+    pub status: Mutex<HashMap<String, CatalogStatus>>,
+    pub settings: Mutex<Settings>,
+    /// Fichas ya calculadas (uid -> ficha). Se vacía al cambiar lo instalado.
+    pub details: Mutex<HashMap<String, AppDetail>>,
+    /// Reseñas ya descargadas (uid -> informe).
+    pub reviews: Mutex<HashMap<String, ReviewsReport>>,
+    /// Hay una recarga del catálogo en marcha.
+    pub refreshing: std::sync::atomic::AtomicBool,
+}
+
+impl AppState {
+    pub fn source(&self, s: &str) -> Result<Arc<dyn Source>, String> {
+        let kind = SourceKind::parse(s).ok_or_else(|| tr!("Fuente desconocida: {s}", s = s))?;
+        self.sources
+            .iter()
+            .find(|x| x.kind() == kind && x.available())
+            .cloned()
+            .ok_or_else(|| tr!("La fuente {a} no está disponible en este sistema", a = kind.label()))
+    }
+
+    fn entry(&self, source: &str, id: &str) -> Result<AppEntry, String> {
+        self.index.lock().unwrap().get(source, id).ok_or_else(|| tr!("«{id}» no está en el catálogo de {source}", id = id, source = source))
+    }
+
+    /// Como `entry`, pero un paquete instalado que no está en el catálogo
+    /// (del AUR sin lanzador, o de otro remoto de Flatpak) también vale, con
+    /// lo que se sabe de él: así su ficha se puede abrir desde Instaladas.
+    /// Devuelve también si es uno de esos.
+    fn entry_or_installed(&self, src: &Arc<dyn Source>, id: &str) -> Result<(AppEntry, bool), String> {
+        let source = src.kind().as_str();
+        match self.entry(source, id) {
+            Ok(e) => Ok((e, false)),
+            Err(err) => {
+                let a = src.installed().ok().and_then(|l| l.into_iter().find(|a| a.id == id)).ok_or(err)?;
+                let e = AppEntry {
+                    source: source.into(),
+                    id: a.id,
+                    name: a.name,
+                    summary: a.summary,
+                    version: a.version,
+                    repo: Some("local".into()),
+                    installed: true,
+                    ..Default::default()
+                };
+                Ok((e, true))
+            }
+        }
+    }
+
+    pub fn media_allowed(&self, url: &str) -> bool {
+        crate::http::host_allowed(url, crate::http::API_HOSTS)
+            || self.allowed_media.lock().unwrap().contains(url)
+            || self.index.lock().unwrap().has_icon(url)
+    }
+}
+
+type St<'a> = State<'a, Arc<AppState>>;
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+fn require_verified(src: &Arc<dyn Source>) -> Result<(), String> {
+    let r = src.verify();
+    if r.ok {
+        Ok(())
+    } else {
+        Err(tr!("No se instala nada desde {a}: la verificación de firmas no está garantizada.\n• {b}", a = src.kind().label(), b = r.problems.join("\n• ")))
+    }
+}
+
+#[derive(Serialize)]
+pub struct SourceInfo {
+    kind: SourceKind,
+    label: String,
+    available: bool,
+    status: CatalogStatus,
+}
+
+#[derive(Serialize)]
+pub struct EnvInfo {
+    version: &'static str,
+    distro: DistroInfo,
+    sources: Vec<SourceInfo>,
+    titlebar: crate::titlebar::Layout,
+    settings: Settings,
+    /// Idioma en uso (el elegido o el del sistema).
+    language: &'static str,
+}
+
+#[tauri::command]
+pub async fn get_env(state: St<'_>) -> Result<EnvInfo, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let status = st.status.lock().unwrap().clone();
+        Ok(EnvInfo {
+            version: env!("CARGO_PKG_VERSION"),
+            distro: st.distro.clone(),
+            sources: st
+                .sources
+                .iter()
+                .map(|s| SourceInfo {
+                    kind: s.kind(),
+                    label: s.kind().label(),
+                    available: s.available(),
+                    status: status.get(s.kind().as_str()).cloned().unwrap_or_default(),
+                })
+                .collect(),
+            titlebar: crate::titlebar::detect(),
+            settings: st.settings.lock().unwrap().clone(),
+            language: crate::i18n::current(),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_theme(mode: String) -> Result<crate::theme::Theme, String> {
+    blocking(move || Ok(crate::theme::load(&mode))).await
+}
+
+#[tauri::command]
+pub async fn search(state: St<'_>, query: String, sources: Vec<String>) -> Result<Vec<AppEntry>, String> {
+    let st = state.inner().clone();
+    blocking(move || Ok(st.index.lock().unwrap().search(&query, &sources, 80))).await
+}
+
+#[tauri::command]
+pub async fn browse(
+    state: St<'_>,
+    category: Option<String>,
+    sources: Vec<String>,
+    offset: usize,
+    limit: usize,
+    order: Option<String>,
+) -> Result<Vec<AppEntry>, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let order = order.as_deref().unwrap_or("popular");
+        Ok(st.index.lock().unwrap().browse_sorted(category.as_deref(), &sources, limit.min(120), offset, order))
+    })
+    .await
+}
+
+/// Secciones de la portada. Vacías mientras no se hayan bajado las listas.
+#[derive(Serialize)]
+pub struct Home {
+    day: Option<AppEntry>,
+    /// Primera captura de la app del día (ya permitida para media://): la
+    /// portada la baja a la vez que se pide todo lo demás.
+    day_shot: Option<String>,
+    week: Vec<AppEntry>,
+    trending: Vec<AppEntry>,
+    fresh: Vec<AppEntry>,
+}
+
+#[tauri::command]
+pub async fn home(app: AppHandle, state: St<'_>, sources: Vec<String>) -> Result<Home, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        // Si las listas de hoy aún no han llegado, no se enseñan las de ayer:
+        // la app del día aparecería y se cambiaría por otra al llegar la real.
+        let pending = home_for_today(&app, &st);
+        let l: crate::home::Lists = st.index.lock().unwrap().meta("home").and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+        let day_shot = if pending { None } else { l.day.first().and_then(|id| day_shot(&st, id)) };
+        let ix = st.index.lock().unwrap();
+        Ok(Home {
+            day: if pending { None } else { ix.by_flathub_ids(&l.day, &sources).into_iter().next() },
+            day_shot,
+            week: if pending { vec![] } else { ix.by_flathub_ids(&l.week, &sources) },
+            // La lista de Flathub mide cuánto suben las instalaciones, no si la app
+            // gusta: las mal valoradas no se ponen en el escaparate.
+            trending: ix.by_flathub_ids(&l.trending, &sources).into_iter().filter(|a| !crate::index::poorly_rated(a)).collect(),
+            fresh: ix.by_flathub_ids(&l.fresh, &sources),
+        })
+    })
+    .await
+}
+
+/// ¿Hay una versión nueva de Linux Store?
+#[tauri::command]
+pub async fn app_update_check() -> Result<Option<crate::selfupdate::AppUpdate>, String> {
+    blocking(|| {
+        Ok(crate::selfupdate::check()?.map(|r| crate::selfupdate::AppUpdate { current: env!("CARGO_PKG_VERSION"), version: r.version, notes: r.notes }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn app_update_install() -> Result<crate::selfupdate::Installed, String> {
+    blocking(crate::selfupdate::install).await
+}
+
+#[tauri::command]
+pub fn app_restart(app: AppHandle) {
+    app.restart();
+}
+
+/// Calcula la ficha (o la saca de la caché). Si la app nativa no trae
+/// capturas, o la misma app está en Flathub con capturas redimensionadas
+/// (más rápidas), se usan esas; la descripción se toma de Flathub solo si
+/// falta. Deja las imágenes permitidas y empieza a precargarlas.
+fn compute_detail(st: &AppState, source: &str, id: &str) -> Result<AppDetail, String> {
+    let key = crate::index::uid(source, id);
+    if let Some(d) = st.details.lock().unwrap().get(&key) {
+        return Ok(d.clone());
+    }
+    let src = st.source(source)?;
+    let (entry, outside) = st.entry_or_installed(&src, id)?;
+    let mut d = match src.detail(&entry) {
+        Ok(d) => d,
+        // Fuera del catálogo, Flathub puede no conocerla: basta con lo local.
+        Err(_) if outside => AppDetail {
+            installed_version: Some(entry.version.clone()),
+            ..crate::sources::native_detail(&entry, &src.kind().label())
+        },
+        Err(e) => return Err(e),
+    };
+    d.entry.installed = entry.installed || d.installed_version.is_some();
+    if let Some(grp) = &entry.grp {
+        d.alternatives = st.index.lock().unwrap().alternatives(grp, &key);
+    }
+    if source != "flatpak" {
+        let fp = d.alternatives.iter().find(|a| a.source == "flatpak").cloned();
+        if let (Some(fp), Ok(fsrc)) = (fp, st.source("flatpak")) {
+            if let Ok(fd) = fsrc.detail(&fp) {
+                let mut used = false;
+                if !fd.screenshots.is_empty() {
+                    d.screenshots = fd.screenshots;
+                    used = true;
+                }
+                if d.description.len() <= 1 && fd.description.len() > 1 {
+                    d.description = fd.description;
+                    used = true;
+                }
+                if used {
+                    d.borrowed_from = Some("Flathub".into());
+                }
+                d.homepage = d.homepage.or(fd.homepage);
+                d.developer = d.developer.or(fd.developer);
+            }
+        }
+    }
+    d.can_open = d.entry.installed && launch_target(st, source, id).is_some();
+    {
+        let mut allow = st.allowed_media.lock().unwrap();
+        for s in &d.screenshots {
+            allow.insert(s.thumb.clone());
+            allow.insert(s.full.clone());
+        }
+    }
+    crate::media::prefetch(d.screenshots.iter().rev().map(|s| s.thumb.clone()).collect());
+    st.details.lock().unwrap().insert(key, d.clone());
+    Ok(d)
+}
+
+/// Lanzador de un paquete instalado.
+fn launch_target(st: &AppState, source: &str, id: &str) -> Option<crate::launch::Target> {
+    let ix = st.index.lock().unwrap();
+    let e = ix.get(source, id)?;
+    let launchable = e
+        .extra
+        .as_deref()
+        .and_then(|x| serde_json::from_str::<AppstreamExtra>(x).ok())
+        .and_then(|x| x.launchable)
+        .or_else(|| ix.link_desktop(source, id));
+    drop(ix);
+    crate::launch::resolve(source, id, launchable.as_deref())
+}
+
+/// Abre una app instalada.
+#[tauri::command]
+pub async fn launch_app(state: St<'_>, source: String, id: String) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        st.source(&source)?;
+        if st.index.lock().unwrap().installed_version(&source, &id).is_none() {
+            return Err(tr!("Esta app no está instalada."));
+        }
+        let t = launch_target(&st, &source, &id).ok_or_else(|| tr!("Esta app no tiene un lanzador que abrir."))?;
+        crate::launch::launch(&t)
+    })
+    .await
+}
+
+/// ¿Tiene lanzador? (para ofrecer «Abrir» al terminar de instalar).
+#[tauri::command]
+pub async fn can_launch(state: St<'_>, source: String, id: String) -> Result<bool, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        st.source(&source)?;
+        Ok(launch_target(&st, &source, &id).is_some())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn app_detail(state: St<'_>, source: String, id: String) -> Result<AppDetail, String> {
+    let st = state.inner().clone();
+    blocking(move || compute_detail(&st, &source, &id)).await
+}
+
+/// Al pasar el ratón por una tarjeta: prepara la ficha y sus capturas para
+/// que al abrirla ya esté todo.
+#[tauri::command]
+pub async fn prefetch_detail(state: St<'_>, source: String, id: String) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || compute_detail(&st, &source, &id).map(|_| ())).await
+}
+
+/// Valoración de cada paquete de la app (para comparar fuentes) y reseñas
+/// del paquete abierto, desde ODRS.
+#[tauri::command]
+pub async fn app_reviews(state: St<'_>, source: String, id: String) -> Result<ReviewsReport, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        if !st.settings.lock().unwrap().reviews {
+            return Ok(ReviewsReport::default());
+        }
+        let key = crate::index::uid(&source, &id);
+        if let Some(r) = st.reviews.lock().unwrap().get(&key) {
+            return Ok(r.clone());
+        }
+        let (entry, _) = st.entry_or_installed(&st.source(&source)?, &id)?;
+        let (packages, keys) = {
+            let ix = st.index.lock().unwrap();
+            let mut members = vec![entry.clone()];
+            if let Some(g) = &entry.grp {
+                members.extend(ix.alternatives(g, &key));
+            }
+            let packages: Vec<PackageRating> = members
+                .iter()
+                .map(|m| PackageRating {
+                    source: m.source.clone(),
+                    id: m.id.clone(),
+                    current: m.source == source && m.id == id,
+                    rating: ix.package_rating(&m.source, &m.id),
+                })
+                .collect();
+            // Reseñas del id del que sale la valoración primero; después, los
+            // otros ids posibles de este mismo paquete.
+            let link = ix.link_desktop(&entry.source, &entry.id);
+            let mut keys = crate::index::rating_keys(&entry.source, &entry.id, entry.appstream_id.as_deref(), entry.extra.as_deref(), link.as_deref());
+            if let Some(r) = ix.package_rating(&source, &id) {
+                keys.retain(|k| *k != r.key);
+                keys.insert(0, r.key);
+            }
+            (packages, keys)
+        };
+        let (reviews, error) = match crate::reviews::fetch_reviews(&keys, &st.distro.name) {
+            Ok(r) => (r, None),
+            Err(e) => (vec![], Some(e)),
+        };
+        let (installed_version, submit_id) = {
+            let ix = st.index.lock().unwrap();
+            (ix.installed_version(&source, &id), submit_id(&ix, &entry))
+        };
+        let can_review = installed_version.is_some() && !reviews.iter().any(|r| r.mine) && error.is_none();
+        let report = ReviewsReport { enabled: true, packages, reviews, error, can_review, installed_version, submit_id: Some(submit_id) };
+        if report.error.is_none() {
+            st.reviews.lock().unwrap().insert(key, report.clone());
+        }
+        Ok(report)
+    })
+    .await
+}
+
+/// Id de ODRS con el que se publica una reseña de este paquete: el que ya
+/// tiene sus votos; si no tiene ninguno, el app-id de Flatpak o el .desktop
+/// del paquete de la distro (para no mezclarse con el de Flatpak).
+fn submit_id(ix: &Index, e: &AppEntry) -> String {
+    if let Some(r) = ix.package_rating(&e.source, &e.id) {
+        return r.key;
+    }
+    let link = ix.link_desktop(&e.source, &e.id);
+    let keys = crate::index::rating_keys(&e.source, &e.id, e.appstream_id.as_deref(), e.extra.as_deref(), link.as_deref());
+    if e.source == "flatpak" {
+        return e.id.clone();
+    }
+    keys.into_iter().find(|k| k.ends_with(".desktop") && Some(k.trim_end_matches(".desktop")) != e.appstream_id.as_deref()).unwrap_or_else(|| format!("{}.desktop", e.id))
+}
+
+/// Publica una reseña del paquete abierto (debe estar instalado).
+#[tauri::command]
+pub async fn review_submit(
+    state: St<'_>,
+    source: String,
+    id: String,
+    stars: u8,
+    summary: String,
+    description: String,
+    user_display: String,
+) -> Result<i64, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        if !st.settings.lock().unwrap().reviews {
+            return Err(tr!("Las reseñas están desactivadas en los ajustes."));
+        }
+        let (entry, _) = st.entry_or_installed(&st.source(&source)?, &id)?;
+        let (version, app_id) = {
+            let ix = st.index.lock().unwrap();
+            let v = ix.installed_version(&source, &id).ok_or_else(|| tr!("Solo se pueden reseñar apps instaladas."))?;
+            (v, submit_id(&ix, &entry))
+        };
+        let r = crate::reviews::submit(&crate::reviews::NewReview {
+            app_id: &app_id,
+            stars,
+            summary: &summary,
+            description: &description,
+            user_display: &user_display,
+            version: &version,
+            distro: &st.distro.name,
+        })?;
+        st.reviews.lock().unwrap().clear();
+        Ok(r)
+    })
+    .await
+}
+
+/// Borra una reseña tuya publicada desde Linux Store.
+#[tauri::command]
+pub async fn review_remove(state: St<'_>, review_id: i64) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        crate::reviews::remove(review_id)?;
+        st.reviews.lock().unwrap().clear();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plan_install(state: St<'_>, source: String, id: String, scope: Option<FlatpakScope>) -> Result<InstallPlan, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let src = st.source(&source)?;
+        require_verified(&src)?;
+        let entry = st.entry(&source, &id)?;
+        src.plan_install(&entry, &ActionOptions { scope })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn install(state: St<'_>, source: String, id: String, scope: Option<FlatpakScope>) -> Result<u64, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let src = st.source(&source)?;
+        // Se vuelve a verificar justo antes de instalar: la config pudo cambiar.
+        require_verified(&src)?;
+        // Sin ámbito explícito, el predeterminado de los ajustes.
+        let scope = if source == "flatpak" { Some(scope.unwrap_or(st.settings.lock().unwrap().flatpak_scope)) } else { None };
+        let opts = ActionOptions { scope };
+        if let Some(sc) = scope {
+            crate::sources::flatpak::Flatpak::new().verify_scope(sc)?;
+        }
+        let entry = st.entry(&source, &id)?;
+        let steps = src.install_steps(&entry, &opts)?;
+        st.jobs.enqueue(Job { kind: JobKind::Install, source: src, target: Some(id), name: entry.name, steps })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove(state: St<'_>, source: String, id: String, scope: Option<FlatpakScope>) -> Result<u64, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let src = st.source(&source)?;
+        let installed = src.installed()?;
+        let Some(app) = installed.into_iter().find(|a| a.id == id) else {
+            return Err(tr!("«{id}» no figura como instalado.", id = id));
+        };
+        let scope = scope.or_else(|| app.scope.as_deref().and_then(FlatpakScope::parse));
+        let steps = src.remove_steps(&id, &ActionOptions { scope })?;
+        let name = st.index.lock().unwrap().display(&source, &id).map(|d| d.0).unwrap_or(app.name);
+        st.jobs.enqueue(Job { kind: JobKind::Remove, source: src, target: Some(id), name, steps })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn update(state: St<'_>, source: String, id: Option<String>, scope: Option<FlatpakScope>) -> Result<u64, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let src = st.source(&source)?;
+        require_verified(&src)?;
+        let steps = src.update_steps(id.as_deref(), &ActionOptions { scope })?;
+        let name = match &id {
+            Some(i) => st.index.lock().unwrap().display(&source, i).map(|d| d.0).unwrap_or_else(|| i.clone()),
+            None => format!("Todo ({})", src.kind().label()),
+        };
+        st.jobs.enqueue(Job { kind: JobKind::Update, source: src, target: id, name, steps })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_installed(state: St<'_>) -> Result<Vec<InstalledApp>, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let mut all = vec![];
+        for s in st.sources.iter().filter(|s| s.available()) {
+            match s.installed() {
+                Ok(list) => {
+                    let ix = st.index.lock().unwrap();
+                    let src = s.kind().as_str();
+                    for mut a in list {
+                        let launchable = ix
+                            .get(src, &a.id)
+                            .and_then(|e| e.extra)
+                            .and_then(|x| serde_json::from_str::<AppstreamExtra>(&x).ok())
+                            .and_then(|x| x.launchable)
+                            .or_else(|| ix.link_desktop(src, &a.id));
+                        a.can_open = crate::launch::resolve(src, &a.id, launchable.as_deref()).is_some();
+                        if let Some((name, icon, summary)) = ix.display(s.kind().as_str(), &a.id) {
+                            a.name = name;
+                            a.icon = icon;
+                            if a.summary.is_empty() {
+                                a.summary = summary;
+                            }
+                        }
+                        all.push(a);
+                    }
+                }
+                Err(e) => eprintln!("[{}] instaladas: {e}", s.kind().as_str()),
+            }
+        }
+        // Primero las que tienen icono (apps de escritorio), luego por nombre.
+        all.sort_by(|a, b| b.icon.is_some().cmp(&a.icon.is_some()).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        Ok(all)
+    })
+    .await
+}
+
+/// Tus propias apps (AppImages, programas en tu carpeta). Sus iconos quedan
+/// permitidos para media://.
+#[tauri::command]
+pub async fn list_local_apps() -> Result<Vec<crate::local::LocalApp>, String> {
+    blocking(|| {
+        let apps = crate::local::scan();
+        crate::media::allow_files(apps.iter().filter_map(|a| a.icon.clone()));
+        Ok(apps)
+    })
+    .await
+}
+
+/// Selector de archivos del sistema para elegir un AppImage (en KDE, el de
+/// KDE a través del portal). None si se cancela.
+#[tauri::command]
+pub async fn pick_appimage(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        thread_local! {
+            // El diálogo vive hasta que responde.
+            static PICKER: std::cell::RefCell<Option<gtk::FileChooserNative>> = const { std::cell::RefCell::new(None) };
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+        let w = window.clone();
+        // Tipos que se ofrecen: los que esta distro puede instalar.
+        let mut patterns = vec!["*.AppImage", "*.appimage", "*.flatpakref"];
+        if crate::exec::system_bin("pacman").is_some() {
+            patterns.extend(["*.pkg.tar.zst", "*.pkg.tar.xz"]);
+        }
+        if crate::exec::system_bin("rpm").is_some() {
+            patterns.push("*.rpm");
+        }
+        window
+            .run_on_main_thread(move || {
+                use gtk::prelude::*;
+                let parent = w.gtk_window().ok();
+                let (title, accept, cancel) = (tr!("Elige una app para instalar"), tr!("Elegir"), tr!("Cancelar"));
+        let d = gtk::FileChooserNative::new(Some(&title), parent.as_ref(), gtk::FileChooserAction::Open, Some(&accept), Some(&cancel));
+                let f = gtk::FileFilter::new();
+                f.set_name(Some(&tr!("Apps y paquetes")));
+                for p in &patterns {
+                    f.add_pattern(p);
+                }
+                d.add_filter(f);
+                d.set_modal(true);
+                if let Some(dl) = gtk::glib::user_special_dir(gtk::glib::UserDirectory::Downloads) {
+                    let _ = d.set_current_folder(dl);
+                }
+                d.connect_response(move |dlg, resp| {
+                    let path = if resp == gtk::ResponseType::Accept { dlg.filename().map(|p| p.to_string_lossy().into_owned()) } else { None };
+                    let _ = tx.send(path);
+                    PICKER.with(|p| p.borrow_mut().take());
+                });
+                d.show();
+                PICKER.with(|p| *p.borrow_mut() = Some(d));
+            })
+            .map_err(|e| e.to_string())?;
+        blocking(move || Ok(rx.recv().unwrap_or(None))).await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Ok(None)
+    }
+}
+
+/// Revisa un AppImage antes de instalarlo: nombre, versión, origen, firma,
+/// tamaño y SHA-256 (no cambia nada).
+#[tauri::command]
+pub async fn inspect_appimage(state: St<'_>, path: String) -> Result<crate::appimage::AppImageInfo, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let mut info = crate::appimage::inspect(&path)?;
+        if info.fuse2.is_some() {
+            info.fuse2 = Some(fuse2_package(&st).unwrap_or_default());
+        }
+        Ok(info)
+    })
+    .await
+}
+
+/// El paquete de FUSE 2 de esta distro, si está en el catálogo.
+fn fuse2_package(st: &AppState) -> Option<(String, String)> {
+    let ix = st.index.lock().unwrap();
+    crate::appimage::FUSE2_PACKAGES.iter().find(|(s, id)| ix.get(s, id).is_some()).map(|(s, id)| (s.to_string(), id.to_string()))
+}
+
+/// Paquete con el que instalar FUSE 2 (para los AppImages que lo piden).
+#[tauri::command]
+pub async fn fuse2_package_cmd(state: St<'_>) -> Result<Option<(String, String)>, String> {
+    let st = state.inner().clone();
+    blocking(move || Ok(fuse2_package(&st))).await
+}
+
+/// Revisa un paquete descargado (.flatpakref, .pkg.tar.zst, .rpm…).
+#[tauri::command]
+pub async fn inspect_package(state: St<'_>, path: String) -> Result<crate::localpkg::LocalPackage, String> {
+    let st = state.inner().clone();
+    blocking(move || crate::localpkg::inspect(&path, |id| st.index.lock().unwrap().get("flatpak", id).is_some())).await
+}
+
+/// Instala un paquete descargado con el gestor de la distro, como una tarea
+/// más (con su progreso y su registro).
+#[tauri::command]
+pub async fn install_package(state: St<'_>, path: String, scope: Option<FlatpakScope>) -> Result<u64, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        // Se revisa otra vez justo antes: el archivo pudo cambiar.
+        let p = crate::localpkg::inspect(&path, |_| false)?;
+        let source = p.source.clone().ok_or_else(|| tr!("Este paquete no se puede instalar."))?;
+        let src = st.source(&source)?;
+        require_verified(&src)?;
+        let scope = scope.unwrap_or(st.settings.lock().unwrap().flatpak_scope);
+        if p.kind == "flatpakref" {
+            crate::sources::flatpak::Flatpak::new().verify_scope(scope)?;
+        }
+        let steps = crate::localpkg::install_steps(&p, scope)?;
+        st.jobs.enqueue(Job { kind: JobKind::Install, source: src, target: Some(p.id.clone()), name: p.name.clone(), steps })
+    })
+    .await
+}
+
+/// Instala el AppImage revisado (solo si sigue siendo el mismo archivo).
+#[tauri::command]
+pub async fn install_appimage(path: String, sha256: String, replace: bool) -> Result<String, String> {
+    blocking(move || crate::appimage::install(&path, &sha256, replace)).await
+}
+
+/// Restos de AppImages que ya no están (lanzadores que apuntan a nada).
+#[tauri::command]
+pub async fn list_orphans() -> Result<Vec<crate::local::Orphan>, String> {
+    blocking(|| Ok(crate::local::orphans())).await
+}
+
+/// Qué se iría al eliminar una de tus AppImages (nada se borra aún).
+#[tauri::command]
+pub async fn local_removal_plan(desktop_id: String) -> Result<crate::local::RemovalPlan, String> {
+    blocking(move || crate::local::removal_plan(&desktop_id)).await
+}
+
+/// La elimina: a la papelera, lo obligatorio y lo marcado.
+#[tauri::command]
+pub async fn local_remove(desktop_id: String, paths: Vec<String>) -> Result<crate::local::RemovalReport, String> {
+    blocking(move || crate::local::remove(&desktop_id, &paths)).await
+}
+
+#[tauri::command]
+pub async fn launch_local(desktop_id: String) -> Result<(), String> {
+    blocking(move || {
+        let t = crate::local::target(&desktop_id).ok_or_else(|| tr!("Esa app ya no está en tu carpeta de lanzadores."))?;
+        crate::launch::launch(&t)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_updates(state: St<'_>) -> Result<UpdatesReport, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let mut rep = UpdatesReport { updates: vec![], notes: vec![], all_only: vec![], download: HashMap::new() };
+        for s in st.sources.iter().filter(|s| s.available()) {
+            if s.update_all_only() {
+                rep.all_only.push(s.kind().as_str().into());
+            }
+            match s.updates_sized() {
+                Ok((u, n, total)) => {
+                    rep.updates.extend(u);
+                    rep.notes.extend(n);
+                    if let Some(t) = total {
+                        rep.download.insert(s.kind().as_str().into(), t);
+                    }
+                }
+                Err(e) => rep.notes.push(format!("{}: {e}", s.kind().label())),
+            }
+        }
+        // Las apps (con ficha en el catálogo) se ven con su nombre e icono.
+        let ix = st.index.lock().unwrap();
+        for u in rep.updates.iter_mut() {
+            if let Some(e) = ix.get(&u.source, &u.id).filter(|e| e.desktop) {
+                u.app = true;
+                u.name = e.name;
+                u.icon = e.icon;
+            }
+        }
+        Ok(rep)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn verify_sources(state: St<'_>) -> Result<HashMap<String, VerifyReport>, String> {
+    let st = state.inner().clone();
+    blocking(move || Ok(st.sources.iter().filter(|s| s.available()).map(|s| (s.kind().as_str().to_string(), s.verify())).collect())).await
+}
+
+#[tauri::command]
+pub async fn refresh_catalog(app: AppHandle, state: St<'_>, force: bool) -> Result<(), String> {
+    let st = state.inner().clone();
+    std::thread::spawn(move || refresh_all(&app, &st, force));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_job(state: St<'_>, id: u64) -> Result<(), String> {
+    state.jobs.cancel(id)
+}
+
+#[tauri::command]
+pub fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> Result<String, String> {
+    crate::settings::save(&settings)?;
+    let language = crate::i18n::set(settings.language.as_deref()).to_string();
+    // Las fichas en caché llevan textos en el idioma anterior.
+    state.details.lock().unwrap().clear();
+    let turned_on = settings.reviews && !state.settings.lock().unwrap().reviews;
+    *state.settings.lock().unwrap() = settings;
+    if turned_on {
+        // Al activar las reseñas, las valoraciones se descargan ya.
+        let st = state.inner().clone();
+        std::thread::spawn(move || {
+            refresh_ratings(&st, false);
+            crate::release_memory();
+            let _ = app.emit("catalog-done", ());
+        });
+    }
+    Ok(language)
+}
+
+// ---------------------------------------------------------------------------
+// Carga del catálogo en segundo plano
+// ---------------------------------------------------------------------------
+
+const FLATHUB_TTL_SECS: u64 = 24 * 3600;
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn set_status(app: &AppHandle, st: &AppState, src: &str, s: CatalogStatus) {
+    st.status.lock().unwrap().insert(src.into(), s.clone());
+    let _ = app.emit("catalog", serde_json::json!({ "source": src, "status": s }));
+}
+
+pub fn refresh_installed(app: &AppHandle, st: &AppState, src: &Arc<dyn Source>) {
+    if let Ok(list) = src.installed() {
+        if src.kind() != SourceKind::Flatpak {
+            link_desktop_apps(&st.index, src.as_ref(), &list);
+        }
+        let items: Vec<(String, String)> = list.into_iter().map(|a| (a.id, a.version)).collect();
+        let _ = st.index.lock().unwrap().replace_installed(src.kind().as_str(), &items);
+        st.details.lock().unwrap().clear();
+        let _ = app.emit("installed-changed", src.kind().as_str());
+    }
+}
+
+/// Reconoce apps instaladas que no traen AppStream por sus `.desktop`:
+/// paquetes de repos de terceros (`brave-bin`) se unen a su app de Flathub, y
+/// los instalados fuera de los repositorios (AUR) se añaden al índice como
+/// instalados, para que la tienda sepa que ya los tienes.
+pub fn link_desktop_apps(index: &Mutex<Index>, src: &dyn Source, list: &[InstalledApp]) {
+    let name = src.kind().as_str();
+    // Qué paquetes hay que mirar (sin tener el índice bloqueado mientras se
+    // leen archivos): los que no tienen AppStream o no están en el catálogo.
+    let todo: Vec<(&InstalledApp, bool)> = {
+        let ix = index.lock().unwrap();
+        list.iter()
+            .filter_map(|a| match ix.get(name, &a.id) {
+                None => Some((a, true)),
+                Some(e) if e.repo.as_deref() == Some("local") => Some((a, true)),
+                Some(e) if e.appstream_id.is_none() => Some((a, false)),
+                Some(_) => None,
+            })
+            .collect()
+    };
+    let ids: Vec<String> = todo.iter().map(|(a, _)| a.id.clone()).collect();
+    let files = src.desktop_files(&ids);
+    let mut local = vec![];
+    // (enlace, rango)
+    let mut found: Vec<(crate::index::Link, u8)> = vec![];
+    {
+        let ix = index.lock().unwrap();
+        for (a, outside) in todo {
+            let Some(paths) = files.get(&a.id) else { continue };
+            let apps: Vec<_> = paths.iter().filter_map(|p| crate::desktop::read(p)).collect();
+            let Some(main) = apps.first() else { continue };
+            let m = ix.flathub_match(&a.id, &apps);
+            let icon = main.icon.as_deref().and_then(crate::desktop::icon_path);
+            if outside {
+                local.push(AppEntry {
+                    source: name.into(),
+                    id: a.id.clone(),
+                    name: main.name.clone(),
+                    summary: if main.comment.is_empty() { a.summary.clone() } else { main.comment.clone() },
+                    version: a.version.clone(),
+                    icon: icon.clone(),
+                    ..Default::default()
+                });
+            }
+            let (grp, rank) = m.map(|(g, r)| (Some(g), r)).unwrap_or((None, u8::MAX));
+            found.push((crate::index::Link { id: a.id.clone(), grp, desktop_id: main.id.clone(), name: main.name.clone(), icon }, rank));
+        }
+    }
+    // Una app de Flathub, un paquete: si dos se parecen (brave-bin y
+    // brave-origin-bin), se queda la coincidencia más fuerte.
+    let mut best: HashMap<String, u8> = HashMap::new();
+    for (l, r) in &found {
+        if let Some(g) = &l.grp {
+            let e = best.entry(g.clone()).or_insert(*r);
+            *e = (*e).min(*r);
+        }
+    }
+    let links: Vec<crate::index::Link> = found
+        .into_iter()
+        .map(|(mut l, r)| {
+            l.grp = l.grp.filter(|g| best.get(g) == Some(&r));
+            l
+        })
+        .collect();
+    let mut ix = index.lock().unwrap();
+    if let Err(e) = ix.replace_links(name, &local, &links) {
+        eprintln!("[{name}] enlaces .desktop: {e}");
+    }
+}
+
+/// Si las listas guardadas son de otro día, la portada abriría con la app del
+/// día de ayer y cambiaría al llegar la de hoy. Se piden ya y se espera (la
+/// pantalla de carga lo tapa); todas las llamadas simultáneas esperan a la
+/// misma descarga. Devuelve `true` si, pasado el plazo, siguen siendo las de
+/// ayer (la portada no las enseña); sin red, se usan las guardadas.
+fn home_for_today(app: &AppHandle, st: &Arc<AppState>) -> bool {
+    use std::sync::Condvar;
+    use std::time::Duration;
+    static GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+    let is_fresh = || {
+        let today = crate::home::date(now());
+        st.index.lock().unwrap().meta("fetched:home").is_some_and(|s| s.starts_with(&format!("{today}/")))
+    };
+    if is_fresh() || !st.sources.iter().any(|s| s.kind() == SourceKind::Flatpak && s.available()) {
+        return false;
+    }
+    let (lock, cv) = &GATE;
+    let mut busy = lock.lock().unwrap();
+    if !*busy {
+        *busy = true;
+        let (app, st) = (app.clone(), st.clone());
+        std::thread::spawn(move || {
+            refresh_home(&app, &st, true);
+            *GATE.0.lock().unwrap() = false;
+            GATE.1.notify_all();
+        });
+    }
+    let (busy, _) = cv.wait_timeout_while(busy, Duration::from_secs(6), |b| *b).unwrap();
+    // Aún descargando: lo guardado es de otro día. Si terminó sin conseguirlo
+    // (sin red), vale lo guardado.
+    *busy
+}
+
+/// Primera captura de la app del día. Se guarda con el id de la app para no
+/// pedir la ficha cada vez que se abre, y se deja permitida para media://.
+fn day_shot(st: &AppState, id: &str) -> Option<String> {
+    let saved = st.index.lock().unwrap().meta("home_shot");
+    let url = match saved.as_deref().and_then(|s| s.split_once('\t')) {
+        Some((sid, url)) if sid == id => url.to_string(),
+        _ => {
+            let d = compute_detail(st, "flatpak", id).ok()?;
+            let url = d.screenshots.first()?.full.clone();
+            st.index.lock().unwrap().set_meta("home_shot", &format!("{id}\t{url}"));
+            url
+        }
+    };
+    st.allowed_media.lock().unwrap().insert(url.clone());
+    Some(url)
+}
+
+/// Listas de la portada (Flathub), cada 6 horas o al cambiar de día.
+fn refresh_home(app: &AppHandle, st: &AppState, force: bool) {
+    const TTL: u64 = 6 * 3600;
+    let today = crate::home::date(now());
+    let stamp = format!("{today}/{}", now() / TTL);
+    if !force && st.index.lock().unwrap().meta("fetched:home").as_deref() == Some(stamp.as_str()) {
+        return;
+    }
+    match crate::home::fetch(&today) {
+        Ok(l) => {
+            let ix = st.index.lock().unwrap();
+            ix.set_meta("home", &serde_json::to_string(&l).unwrap_or_default());
+            ix.set_meta("fetched:home", &stamp);
+            drop(ix);
+            // La captura se pide ya, antes de avisar a la interfaz, y se baja a la caché.
+            if let Some(url) = l.day.first().and_then(|id| day_shot(st, id)) {
+                crate::media::prefetch(vec![url]);
+            }
+            let _ = app.emit("home-changed", ());
+        }
+        Err(e) => eprintln!("[portada] {e}"),
+    }
+}
+
+/// Valoraciones de ODRS, como mucho una vez al día.
+fn refresh_ratings(st: &AppState, force: bool) {
+    if !st.settings.lock().unwrap().reviews {
+        return;
+    }
+    let fetched = st.index.lock().unwrap().meta("fetched:odrs").and_then(|v| v.parse::<u64>().ok());
+    if !force && fetched.is_some_and(|t| now().saturating_sub(t) < FLATHUB_TTL_SECS) {
+        return;
+    }
+    match crate::reviews::fetch_ratings() {
+        Ok(items) => {
+            let mut ix = st.index.lock().unwrap();
+            if ix.replace_ratings(&items).is_ok() {
+                ix.set_meta("fetched:odrs", &now().to_string());
+                eprintln!("[catálogo] odrs: {} valoraciones", items.len());
+            }
+        }
+        Err(e) => eprintln!("[catálogo] odrs: {e}"),
+    }
+}
+
+pub fn refresh_all(app: &AppHandle, st: &Arc<AppState>, force: bool) {
+    // Una sola recarga a la vez (la del arranque y la del botón, por ejemplo).
+    if st.refreshing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // Se suelta también si algo falla a medias: si no, no se podría volver a recargar.
+    struct Release<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _release = Release(&st.refreshing);
+    refresh_all_inner(app, st, force);
+    crate::release_memory();
+}
+
+fn refresh_all_inner(app: &AppHandle, st: &Arc<AppState>, force: bool) {
+    // Nativas primero (locales, rápidas); Flathub después (red).
+    let mut order: Vec<Arc<dyn Source>> = st.sources.iter().filter(|s| s.available()).cloned().collect();
+    order.sort_by_key(|s| s.kind() == SourceKind::Flatpak);
+    for src in order {
+        let name = src.kind().as_str();
+        let (count, stamp_meta, fetched) = {
+            let ix = st.index.lock().unwrap();
+            (ix.count(name), ix.meta(&format!("stamp:{name}")), ix.meta(&format!("fetched:{name}")).and_then(|v| v.parse::<u64>().ok()))
+        };
+        let stamp = src.catalog_stamp();
+        let lang = crate::paths::lang().unwrap_or_default();
+        let same_lang = st.index.lock().unwrap().meta(&format!("lang:{name}")).unwrap_or_default() == lang;
+        let fresh = count > 0
+            && same_lang
+            && match &stamp {
+                Some(s) => stamp_meta.as_deref() == Some(s.as_str()),
+                None => fetched.is_some_and(|t| now().saturating_sub(t) < FLATHUB_TTL_SECS),
+            };
+        if fresh && !force {
+            set_status(app, st, name, CatalogStatus { state: "ready".into(), count, error: None });
+        } else {
+            set_status(app, st, name, CatalogStatus { state: "loading".into(), count, error: None });
+            let t0 = std::time::Instant::now();
+            match src.load_catalog() {
+                Ok(entries) => {
+                    let mut ix = st.index.lock().unwrap();
+                    match ix.replace_source(name, &entries) {
+                        Ok(()) => {
+                            if let Some(s) = &stamp {
+                                ix.set_meta(&format!("stamp:{name}"), s);
+                            }
+                            ix.set_meta(&format!("fetched:{name}"), &now().to_string());
+                            ix.set_meta(&format!("lang:{name}"), &lang);
+                            let n = ix.count(name);
+                            drop(ix);
+                            eprintln!("[catálogo] {name}: {n} entradas en {:?}", t0.elapsed());
+                            set_status(app, st, name, CatalogStatus { state: "ready".into(), count: n, error: None });
+                        }
+                        Err(e) => {
+                            drop(ix);
+                            set_status(app, st, name, CatalogStatus { state: "error".into(), count, error: Some(e.to_string()) });
+                        }
+                    }
+                }
+                Err(e) => {
+                    // Si ya había catálogo se sigue usando el anterior.
+                    set_status(app, st, name, CatalogStatus { state: if count > 0 { "ready" } else { "error" }.into(), count, error: Some(e) });
+                }
+            }
+        }
+        let reloaded = !(fresh && !force);
+        refresh_installed(app, st, &src);
+        // Con Flathub recién cargado (p. ej. la primera vez) se vuelven a
+        // buscar las apps de Flathub de los paquetes reconocidos por .desktop.
+        if reloaded && src.kind() == SourceKind::Flatpak {
+            for n in st.sources.iter().filter(|s| s.kind() != SourceKind::Flatpak && s.available()) {
+                if let Ok(list) = n.installed() {
+                    link_desktop_apps(&st.index, n.as_ref(), &list);
+                }
+            }
+        }
+    }
+    st.index.lock().unwrap().compute_groups();
+    refresh_ratings(st, force);
+    st.details.lock().unwrap().clear();
+    let _ = app.emit("catalog-done", ());
+    if st.sources.iter().any(|s| s.kind() == SourceKind::Flatpak && s.available()) {
+        refresh_home(app, st, force);
+    }
+    // Iconos de las apps más populares a la caché, para que la portada
+    // aparezca completa al instante la próxima vez.
+    let icons: Vec<String> = st.index.lock().unwrap().browse(None, &[], 96, 0).into_iter().rev().filter_map(|e| e.icon).filter(|i| i.starts_with("https://")).collect();
+    crate::media::prefetch(icons);
+}

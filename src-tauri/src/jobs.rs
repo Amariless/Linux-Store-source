@@ -1,0 +1,285 @@
+//! Cola de tareas (instalar, desinstalar, actualizar). Una a la vez: los
+//! gestores de paquetes bloquean su base de datos. El progreso se emite en
+//! vivo al frontend.
+
+use crate::exec::{pkexec_error, run_streaming_pid, CommandSpec};
+use crate::model::SourceKind;
+use crate::sources::Source;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum JobKind {
+    Install,
+    Remove,
+    Update,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct JobEvent {
+    pub id: u64,
+    pub kind: JobKind,
+    pub source: String,
+    pub target: Option<String>,
+    pub name: String,
+    /// queued | running | done | failed | cancelled
+    pub state: String,
+    pub progress: Option<f32>,
+    pub phase: Option<String>,
+    /// Líneas nuevas del registro desde el evento anterior (separadas por '\n').
+    pub line: Option<String>,
+    pub error: Option<String>,
+    /// Se puede cancelar ahora (en cola, o en marcha si la fuente sabe parar
+    /// de forma ordenada).
+    pub cancellable: bool,
+}
+
+pub struct Job {
+    pub kind: JobKind,
+    pub source: Arc<dyn Source>,
+    pub target: Option<String>,
+    pub name: String,
+    pub steps: Vec<CommandSpec>,
+}
+
+type Emit = Arc<dyn Fn(&JobEvent) + Send + Sync>;
+type Done = Arc<dyn Fn(SourceKind, bool) + Send + Sync>;
+/// Tareas en cola o en marcha: (id, fuente, objetivo, tipo).
+type Active = Arc<Mutex<Vec<(u64, String, Option<String>, JobKind)>>>;
+
+pub struct Jobs {
+    tx: Mutex<Sender<(u64, Job)>>,
+    next: AtomicU64,
+    emit: Emit,
+    active: Active,
+    /// Tareas en cola que se han cancelado antes de empezar.
+    cancelled: Arc<Mutex<HashSet<u64>>>,
+    /// Id de la tarea en marcha (0 = ninguna).
+    running: Arc<AtomicU64>,
+    /// La tarea en marcha: su fuente, el PID de su proceso y si se le ha
+    /// pedido que pare.
+    current: Arc<Mutex<Option<Arc<dyn Source>>>>,
+    pid: Arc<AtomicU32>,
+    interrupted: Arc<AtomicBool>,
+}
+
+impl Jobs {
+    pub fn new(emit: Emit, on_done: Done) -> Self {
+        let (tx, rx) = channel::<(u64, Job)>();
+        let emit2 = emit.clone();
+        let active: Active = Default::default();
+        let cancelled: Arc<Mutex<HashSet<u64>>> = Default::default();
+        let running = Arc::new(AtomicU64::new(0));
+        let current: Arc<Mutex<Option<Arc<dyn Source>>>> = Default::default();
+        let pid = Arc::new(AtomicU32::new(0));
+        let interrupted = Arc::new(AtomicBool::new(false));
+        let (a2, c2, r2) = (active.clone(), cancelled.clone(), running.clone());
+        let (cur2, pid2, int2) = (current.clone(), pid.clone(), interrupted.clone());
+        std::thread::Builder::new()
+            .name("jobs".into())
+            .spawn(move || {
+                for (id, job) in rx {
+                    if c2.lock().unwrap().remove(&id) {
+                        a2.lock().unwrap().retain(|a| a.0 != id);
+                        emit2(&event(id, &job, "cancelled", None, None, None, None));
+                        continue;
+                    }
+                    int2.store(false, Ordering::SeqCst);
+                    *cur2.lock().unwrap() = Some(job.source.clone());
+                    r2.store(id, Ordering::SeqCst);
+                    let ok = run_job(id, &job, &emit2, &pid2, &int2);
+                    r2.store(0, Ordering::SeqCst);
+                    *cur2.lock().unwrap() = None;
+                    a2.lock().unwrap().retain(|a| a.0 != id);
+                    on_done(job.source.kind(), ok);
+                }
+            })
+            .expect("hilo de tareas");
+        Jobs { tx: Mutex::new(tx), next: AtomicU64::new(1), emit, active, cancelled, running, current, pid, interrupted }
+    }
+
+    pub fn enqueue(&self, job: Job) -> Result<u64, String> {
+        if job.steps.is_empty() {
+            return Err(tr!("No hay nada que hacer."));
+        }
+        let src = job.source.kind().as_str().to_string();
+        {
+            let mut active = self.active.lock().unwrap();
+            // La misma tarea dos veces (doble clic, dos ventanas...) no tiene sentido.
+            if active.iter().any(|a| a.1 == src && a.2 == job.target && a.3 == job.kind) {
+                return Err(tr!("«{a}» ya está en la cola.", a = job.name));
+            }
+            let id = self.next.fetch_add(1, Ordering::Relaxed);
+            active.push((id, src, job.target.clone(), job.kind));
+            drop(active);
+            (self.emit)(&event(id, &job, "queued", None, None, None, None));
+            self.tx.lock().unwrap().send((id, job)).map_err(|_| tr!("La cola de tareas no responde"))?;
+            Ok(id)
+        }
+    }
+
+    /// Cancela una tarea. En cola: no llega a empezar. En marcha: solo si su
+    /// fuente sabe parar de forma ordenada (pacman con Ctrl+C termina el
+    /// paquete en curso; flatpak despliega cada app de forma atómica). Nunca
+    /// se mata un proceso a la fuerza.
+    pub fn cancel(&self, id: u64) -> Result<(), String> {
+        if self.running.load(Ordering::SeqCst) == id {
+            let src = self.current.lock().unwrap().clone().ok_or_else(|| tr!("La tarea acaba de terminar."))?;
+            if !src.can_interrupt() {
+                return Err(tr!("Esta tarea ya ha empezado y no se puede parar sin riesgo."));
+            }
+            let pid = self.pid.load(Ordering::SeqCst);
+            if pid == 0 {
+                return Err(tr!("La tarea está entre dos pasos; inténtalo otra vez en un momento."));
+            }
+            self.interrupted.store(true, Ordering::SeqCst);
+            if let Err(e) = src.interrupt(pid) {
+                self.interrupted.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+            return Ok(());
+        }
+        if !self.active.lock().unwrap().iter().any(|a| a.0 == id) {
+            return Err(tr!("Esa tarea ya no está en la cola."));
+        }
+        self.cancelled.lock().unwrap().insert(id);
+        Ok(())
+    }
+}
+
+fn event(id: u64, j: &Job, state: &str, progress: Option<f32>, phase: Option<String>, line: Option<String>, error: Option<String>) -> JobEvent {
+    JobEvent {
+        id,
+        kind: j.kind,
+        source: j.source.kind().as_str().into(),
+        target: j.target.clone(),
+        name: j.name.clone(),
+        state: state.into(),
+        progress,
+        phase,
+        line,
+        error,
+        cancellable: state == "queued" || (state == "running" && j.source.can_interrupt()),
+    }
+}
+
+/// Aplica un progreso nuevo (que nunca retrocede dentro de un paso) y una
+/// fase. Devuelve si la fase ha cambiado.
+fn apply(step: usize, steps: f32, p: Option<f32>, ph: Option<String>, progress: &mut f32, phase: &mut Option<String>) -> bool {
+    if let Some(p) = p {
+        *progress = progress.max((step as f32 + p.clamp(0.0, 1.0)) / steps);
+    }
+    let changed = ph.is_some() && ph != *phase;
+    if ph.is_some() {
+        *phase = ph;
+    }
+    changed
+}
+
+fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &AtomicBool) -> bool {
+    use std::cell::RefCell;
+    let n = job.steps.len() as f32;
+    // (progreso, fase), compartidos entre las líneas y los ticks.
+    let state = RefCell::new((0.0f32, Some(tr!("Esperando autorización"))));
+    emit(&event(id, job, "running", Some(0.0), state.borrow().1.clone(), None, None));
+    let tracker = RefCell::new(job.source.tracker());
+    for (i, step) in job.steps.iter().enumerate() {
+        let mut tail: Vec<String> = Vec::new();
+        // Líneas del registro aún no enviadas: se mandan juntas en el
+        // siguiente evento, así no se pierde ninguna por limitar la frecuencia.
+        let pending: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let snapshot = || {
+            let s = state.borrow();
+            (Some(s.0), s.1.clone())
+        };
+        let res = run_streaming_pid(
+            step,
+            pid,
+            |line, is_err| {
+                let (p, ph) = tracker.borrow_mut().line(line);
+                let phase_changed = {
+                    let mut s = state.borrow_mut();
+                    let (pr, phase) = &mut *s;
+                    apply(i, n, p, ph, pr, phase)
+                };
+                // Ruido para el registro: las líneas de estado de APT y las
+                // barras de progreso (ya se ven en la barra y el porcentaje).
+                let bar = p.is_some() && line.contains('%');
+                let visible = !(line.starts_with("pmstatus:") || line.starts_with("dlstatus:") || bar);
+                if is_err || visible {
+                    tail.push(line.to_string());
+                    if tail.len() > 6 {
+                        tail.remove(0);
+                    }
+                    let mut pend = pending.borrow_mut();
+                    if pend.len() < 400 {
+                        pend.push(line.to_string());
+                    }
+                }
+                if phase_changed || last_emit.elapsed() > Duration::from_millis(80) || is_err {
+                    last_emit = Instant::now();
+                    let lines = {
+                        let mut pend = pending.borrow_mut();
+                        (!pend.is_empty()).then(|| std::mem::take(&mut *pend).join("\n"))
+                    };
+                    let (pr, ph) = snapshot();
+                    emit(&event(id, job, "running", pr, ph, lines, None));
+                }
+            },
+            || {
+                // Cada segundo: progreso que no sale de las líneas (descargas).
+                let (p, ph) = tracker.borrow_mut().tick();
+                if p.is_none() && ph.is_none() {
+                    return;
+                }
+                {
+                    let mut s = state.borrow_mut();
+                    let (pr, phase) = &mut *s;
+                    apply(i, n, p, ph, pr, phase);
+                }
+                let (pr, ph) = snapshot();
+                emit(&event(id, job, "running", pr, ph, None, None));
+            },
+        );
+        let rest = pending.into_inner();
+        if !rest.is_empty() {
+            let (pr, ph) = snapshot();
+            emit(&event(id, job, "running", pr, ph, Some(rest.join("\n")), None));
+        }
+        let (pr, ph) = snapshot();
+        // Se pidió parar: lo que ya estaba hecho se queda y no se sigue.
+        if interrupted.load(Ordering::SeqCst) {
+            let msg = tr!("Cancelada. Lo que ya se había completado se queda; lo que faltaba no se ha aplicado.");
+            emit(&event(id, job, "cancelled", pr, ph, None, Some(msg)));
+            return false;
+        }
+        let code = match res {
+            Ok(c) => c,
+            Err(e) => {
+                emit(&event(id, job, "failed", pr, ph, None, Some(e)));
+                return false;
+            }
+        };
+        if code != 0 {
+            let msg = if step.privileged { pkexec_error(code) } else { None }.unwrap_or_else(|| {
+                let t = tail.join("\n");
+                if t.is_empty() {
+                    tr!("El proceso terminó con código {code}.", code = code)
+                } else {
+                    t
+                }
+            });
+            emit(&event(id, job, "failed", pr, ph, None, Some(msg)));
+            return false;
+        }
+        state.borrow_mut().0 = (i as f32 + 1.0) / n;
+    }
+    emit(&event(id, job, "done", Some(1.0), Some(tr!("Completado")), None, None));
+    true
+}
