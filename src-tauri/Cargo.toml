@@ -1,6 +1,6 @@
 [package]
 name = "linux-store"
-version = "1.1.1"
+version = "1.2.0"
 description = "Linux Store: tienda de aplicaciones para las fuentes oficiales de cada distro y Flathub"
 edition = "2021"
 rust-version = "1.83"
