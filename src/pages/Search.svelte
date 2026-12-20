@@ -66,6 +66,7 @@
       <Icon name="box" />
       <p>{t("Sin resultados para «{query}».", { query: searched })}</p>
       {#if hidden > 0}<button class="btn tonal" onclick={() => (onlyApps = false)}>{tn(hidden, "Ver {n} paquete que no es una app", "Ver {n} paquetes que no son apps")}</button>{/if}
+      <button class="btn text" onclick={() => store.searchGithub(searched)}><Icon name="branch" size={18} />{t("Buscarlo en GitHub")}</button>
     </div>
   {:else}
     <p class="muted count">{tn(shown.length, "{n} resultado para «{query}»", "{n} resultados para «{query}»", { query: searched })}{#if hidden > 0} · <button class="link" onclick={() => (onlyApps = false)}>{tn(hidden, "{n} paquete más", "{n} paquetes más")}</button>{/if}</p>

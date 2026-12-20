@@ -32,5 +32,6 @@ export const ICONS: Record<string, string> = {
   chevron: "M9 6l6 6-6 6",
   terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5",
   user: "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0",
+  branch: "M6 8v8M6 8a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5zM6 21a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5zM18 8a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5zM18 8c0 5-5 5-9.8 8.3",
   monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
 };

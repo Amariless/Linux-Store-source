@@ -19,11 +19,13 @@
   import RemoveDialog from "./components/RemoveDialog.svelte";
   import SettingsDialog from "./components/SettingsDialog.svelte";
   import TitleBar from "./components/TitleBar.svelte";
+  import DownloadDialog from "./components/DownloadDialog.svelte";
+  import Github from "./pages/Github.svelte";
   import Explore from "./pages/Explore.svelte";
   import Installed from "./pages/Installed.svelte";
   import Updates from "./pages/Updates.svelte";
 
-  const order: Tab[] = ["explore", "installed", "updates"];
+  const order: Tab[] = ["explore", "github", "installed", "updates"];
   // Cada pestaña se monta la primera vez que se abre y después se queda viva
   // (oculta): volver a ella es instantáneo y conserva el scroll.
   let visited = $state<Record<string, boolean>>({ explore: true });
@@ -150,6 +152,7 @@
       {#if visited[t]}
         <div class="view" bind:this={viewEl[t]} class:active={store.tab === t} class:leaving={leaving === t && store.tab !== t} class:idle={store.tab !== t && leaving !== t} class:enter={t === "explore" && entering} class:first={firstEnter} inert={store.tab !== t}>
           {#if t === "explore"}<Explore />
+          {:else if t === "github"}<Github />
           {:else if t === "installed"}<Installed />
           {:else}<Updates />{/if}
         </div>
@@ -172,6 +175,7 @@
   {#if store.localFile}
     {#if isAppImage(store.localFile)}<AppImageDialog path={store.localFile} />{:else}<PackageFileDialog path={store.localFile} />{/if}
   {/if}
+  {#if store.ghFile}{#key store.ghFile}<DownloadDialog url={store.ghFile} />{/key}{/if}
   {#if dropping}
     <div class="drop" class:other={dropping === "other"} transition:fade={{ duration: 140 }}>
       <div class="drop-box elevated">

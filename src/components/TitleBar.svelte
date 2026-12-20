@@ -23,6 +23,7 @@
   const layout = $derived(store.env?.titlebar ?? fallback);
   const tabs: { id: Tab; label: string; icon: string }[] = [
     { id: "explore", label: tk("Explorar"), icon: "compass" },
+    { id: "github", label: "GitHub", icon: "branch" },
     { id: "installed", label: tk("Instaladas"), icon: "grid" },
     { id: "updates", label: tk("Actualizaciones"), icon: "refresh" },
   ];
@@ -74,15 +75,21 @@
     else store.settingsOpen = true;
   }
 
+  // En la pestaña GitHub, el mismo campo busca allí, y solo al pulsar Intro.
+  const gh = $derived(store.tab === "github" && !store.detail);
+
   // Buscar no es una pestaña: Explorar muestra los resultados mientras haya texto.
   function onSearchInput() {
+    if (gh) return;
     if (!store.query.trim()) return;
     store.tab = "explore";
     store.detail = null;
   }
   function onSearchKey(e: KeyboardEvent) {
+    if (gh && e.key === "Enter") store.searchGithub(store.ghInput);
     if (e.key === "Escape") {
-      store.query = "";
+      if (gh) store.ghInput = store.ghQuery;
+      else store.query = "";
       searchEl?.blur();
     }
   }
@@ -140,6 +147,8 @@
         aria-label={tab.id === "updates" && store.updatesCount ? `${t(tab.label)}: ${store.updatesCount}` : t(tab.label)}
         aria-current={store.tab === tab.id && !store.detail ? "page" : undefined}
         onclick={() => {
+          // Pulsar GitHub estando en un proyecto vuelve a la lista.
+          if (tab.id === "github" && store.tab === "github" && !store.detail) store.repo = null;
           store.tab = tab.id;
           store.detail = null;
         }}
@@ -163,9 +172,9 @@
     {/each}
   </nav>
 
-  <label class="search no-drag" class:active={!!store.query.trim()}>
+  <label class="search no-drag" class:active={!!(gh ? store.ghInput : store.query).trim()}>
     <Icon name="search" size={17} />
-    <input bind:this={searchEl} bind:value={store.query} oninput={onSearchInput} onfocus={onSearchInput} onkeydown={onSearchKey} placeholder={t("Buscar apps…")} aria-label={t("Buscar apps")} spellcheck="false" />
+    <input bind:this={searchEl} bind:value={() => (gh ? store.ghInput : store.query), (v) => (gh ? (store.ghInput = v) : (store.query = v))} oninput={onSearchInput} onfocus={onSearchInput} onkeydown={onSearchKey} placeholder={gh ? t("Buscar en GitHub…") : t("Buscar apps…")} aria-label={gh ? t("Buscar en GitHub…") : t("Buscar apps")} spellcheck="false" />
   </label>
 
   <div class="side right">
@@ -317,7 +326,7 @@
     opacity: 0;
     transform: scale(0.4);
   }
-  @media (max-width: 980px) {
+  @media (max-width: 1120px) {
     .tab > span:not(.count) {
       display: none;
     }

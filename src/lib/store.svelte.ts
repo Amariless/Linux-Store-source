@@ -1,7 +1,7 @@
 import { t } from "./i18n.svelte";
 import { api, on, type AppEntry, type EnvInfo, type JobEvent, type Scope, type SortOrder, type SourceKind, type UpdatesReport } from "./api";
 
-export type Tab = "explore" | "installed" | "updates";
+export type Tab = "explore" | "github" | "installed" | "updates";
 
 export interface JobView extends JobEvent {
   startedAt: number;
@@ -13,6 +13,9 @@ interface Place {
   detail: { source: SourceKind; id: string } | null;
   category: string | null;
   query: string;
+  /** Búsqueda y proyecto abiertos en la pestaña GitHub. */
+  gh: string;
+  repo: string | null;
 }
 
 class Store {
@@ -30,6 +33,37 @@ class Store {
   /** Fuentes activas en los filtros (vacío = todas). */
   sources = $state<SourceKind[]>([]);
   detail = $state<{ source: SourceKind; id: string } | null>(null);
+  /** Pestaña GitHub: lo que se escribe, lo que se ha buscado (al pulsar
+   *  Intro) y el proyecto abierto. */
+  ghInput = $state("");
+  ghQuery = $state("");
+  repo = $state<string | null>(null);
+  /** Descarga de GitHub que se está revisando. */
+  ghFile = $state<string | null>(null);
+
+  /** Busca en GitHub. Una dirección o «dueño/nombre» abre ese proyecto. */
+  searchGithub(q: string) {
+    q = q.trim();
+    this.tab = "github";
+    this.detail = null;
+    const m = q.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)/i) ?? q.match(/^([\w.-]+\/[\w.-]+)$/);
+    this.repo = m ? m[1] : null;
+    if (!m) this.ghInput = this.ghQuery = q;
+  }
+  closeRepo() {
+    const last = this.#back[this.#back.length - 1];
+    if (last && last.tab === "github" && !last.repo) this.go(-1);
+    else this.repo = null;
+  }
+
+  /** Abre una página en el navegador. */
+  async openLink(url: string) {
+    try {
+      await api.openLink(url);
+    } catch (e) {
+      this.showToast(String(e), "error");
+    }
+  }
   installTarget = $state<AppEntry | null>(null);
   repairTarget = $state<{ source: SourceKind; id: string; name: string; scope: Scope | null } | null>(null);
   resetTarget = $state<{ source: SourceKind; id: string; name: string } | null>(null);
@@ -183,7 +217,7 @@ class Store {
   // ---------- Atrás y adelante ----------
   #back: Place[] = [];
   #forward: Place[] = [];
-  #here: Place = { tab: "explore", detail: null, category: null, query: "" };
+  #here: Place = { tab: "explore", detail: null, category: null, query: "", gh: "", repo: null };
   #replace = false;
   /** Lo que hay abierto encima (diálogos, captura en grande): «atrás» lo
    *  cierra antes de cambiar de sitio. */
@@ -197,7 +231,7 @@ class Store {
   }
 
   get place(): Place {
-    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim() };
+    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim(), gh: this.ghQuery, repo: this.repo };
   }
 
   /** Se llama con cada cambio de sitio (App.svelte). */
@@ -226,6 +260,8 @@ class Store {
     this.tab = p.tab;
     this.category = p.category;
     this.query = p.query;
+    if (p.gh !== this.ghQuery) this.ghInput = this.ghQuery = p.gh;
+    this.repo = p.repo;
     if (JSON.stringify(p.detail) !== JSON.stringify(this.detail)) {
       if (p.detail) this.detailKey++;
       this.detail = p.detail;
@@ -328,7 +364,7 @@ class Store {
   async installFuse2() {
     const p = await api.fuse2Package().catch(() => null);
     if (p) {
-      this.localFile = null;
+      this.localFile = this.ghFile = null;
       this.openDetail({ source: p[0], id: p[1] });
     } else this.showToast(t("Instala FUSE 2 (fuse2, libfuse2 o fuse-libs, según tu distro) con el gestor de paquetes."), "error");
   }

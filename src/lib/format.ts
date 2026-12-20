@@ -1,4 +1,4 @@
-import { t, tk, tn } from "./i18n.svelte";
+import { i18n, t, tk, tn } from "./i18n.svelte";
 import type { SourceKind } from "./api";
 
 export const CATEGORIES: { id: string; label: string; icon: string }[] = [
@@ -36,6 +36,12 @@ export function bytes(n: number | null | undefined): string {
     i++;
   }
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
+}
+
+/** «12 dic 2026», o nada si la fecha no se entiende. */
+export function date(s: string | null | undefined): string {
+  const d = new Date(s ?? "");
+  return isNaN(+d) ? "" : new Intl.DateTimeFormat(i18n.locale, { dateStyle: "medium" }).format(d);
 }
 
 /** Tiempo que queda, redondeado: más precisión sería inventada. */

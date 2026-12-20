@@ -1,0 +1,416 @@
+<script lang="ts">
+  import { i18n, t, tn, tk } from "../lib/i18n.svelte";
+  import { fade, fly } from "svelte/transition";
+  import { api, type GhAsset, type GhKind, type GhLink, type GhProject, type GhSignal } from "../lib/api";
+  import { bytes, date } from "../lib/format";
+  import { store } from "../lib/store.svelte";
+  import AppIcon from "./AppIcon.svelte";
+  import Icon from "./Icon.svelte";
+  import Readme from "./Readme.svelte";
+
+  let { name }: { name: string } = $props();
+  let p = $state.raw<GhProject | null>(null);
+  let error = $state<string | null>(null);
+  let others = $state.raw<GhSignal[] | null>(null);
+  let tag = $state("");
+  let releasesEl = $state<HTMLElement>();
+
+  async function load() {
+    error = null;
+    try {
+      p = await api.ghProject(name);
+      tag = best(p)?.tag ?? "";
+      const ids = links(p).flatMap((l) => (l.id ? [l.id] : []));
+      others = await api.ghSafety(p.repo.full_name, ids).catch(() => []);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+  load();
+
+  const fits = (a: GhAsset) => !a.why;
+  /** La última estable con algo para este equipo; si no hay, la última. */
+  function best(p: GhProject) {
+    const stable = p.releases.filter((r) => !r.prerelease);
+    return stable.find((r) => r.assets.some(fits)) ?? stable[0] ?? p.releases[0];
+  }
+  const release = $derived(p?.releases.find((r) => r.tag === tag));
+  const latest = $derived(p?.releases.find((r) => !r.prerelease) ?? p?.releases[0]);
+  const good = $derived(release?.assets.filter(fits) ?? []);
+  const rest = $derived(release?.assets.filter((a) => !fits(a)) ?? []);
+  const signals = $derived([...(p?.signals ?? []), ...(others ?? [])]);
+  const distro = $derived(store.env?.distro.name ?? "Linux");
+
+  const KIND: Partial<Record<GhKind, string>> = { appimage: "AppImage", deb: ".deb", rpm: ".rpm", pacman: "pacman", bundle: "Flatpak", windows: "Windows", mac: "macOS", android: "Android", archive: tk("Comprimido"), other: tk("Otro") };
+  const label = (k: GhKind) => t(KIND[k] ?? k);
+  const brings = $derived([...new Set(rest.map((a) => label(a.kind)))].join(", "));
+
+  /** Enlaces del README que llevan a una descarga, sin repetir. */
+  function links(p: GhProject): (GhLink & { text: string })[] {
+    const seen = new Map<string, GhLink & { text: string }>();
+    for (const b of p.readme)
+      for (const s of [...b.spans, ...(b.rows ?? []).flat(2)])
+        if (s.link && s.link.kind !== "web" && s.link.kind !== "releases" && !seen.has(s.link.url)) seen.set(s.link.url, { ...s.link, text: s.text.trim() });
+    return [...seen.values()];
+  }
+  /** Los que no son ya un archivo de la lista de arriba. */
+  const found = $derived.by(() => {
+    const listed = new Set(p?.releases.flatMap((r) => r.assets.map((a) => a.url)));
+    return p ? links(p).filter((l) => !listed.has(l.url)).slice(0, 8) : [];
+  });
+  const linkName = (l: { text: string; url: string }) => (l.text && !l.text.startsWith("http") ? l.text : decodeURI(l.url.split(/[?#]/)[0].split("/").pop() || l.url));
+
+  function follow(l: GhLink) {
+    if (l.kind === "releases" && p?.releases.length) releasesEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+    else if (l.kind === "flathub" && l.id) openFlathub(l.id, l.url);
+    else if (l.kind === "file" || l.kind === "maybe") store.ghFile = l.url;
+    else store.openLink(l.url);
+  }
+  async function openFlathub(id: string, url: string) {
+    // Si el catálogo no la tiene, su página.
+    const known = await api.detail("flatpak", id).then(
+      () => true,
+      () => false,
+    );
+    if (known) store.openDetail({ source: "flatpak", id });
+    else store.openLink(url);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && store.tab === "github" && !store.detail && !store.ghFile && !store.settingsOpen && !(e.target as HTMLElement)?.closest("input, select")) store.closeRepo();
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+{#snippet file(a: GhAsset)}
+  <li>
+    <span class="badge" class:ok={fits(a)}>{label(a.kind)}</span>
+    <span class="fname">
+      <span class="selectable">{a.name}</span>
+      <span class="muted">{bytes(a.size)} · {[date(a.updated), a.why].filter(Boolean).join(" · ")}</span>
+    </span>
+    <button class="btn small {fits(a) ? 'filled' : 'text'}" aria-label="{t('Descargar')}: {a.name}" onclick={() => (store.ghFile = a.url)}><Icon name="download" size={16} />{t("Descargar")}</button>
+  </li>
+{/snippet}
+
+<div class="detail" in:fly={{ x: 18, duration: 220, opacity: 0 }} out:fade={{ duration: 130 }}>
+  <div class="scroll">
+    <button class="btn text back" onclick={() => store.closeRepo()}><Icon name="back" size={18} />{t("Volver")}</button>
+
+    {#if error}
+      <div class="empty">
+        <Icon name="warn" />
+        <p class="selectable">{error}</p>
+        <button class="btn tonal" onclick={load}>{t("Reintentar")}</button>
+      </div>
+    {:else if !p}
+      <div class="header">
+        <div class="skeleton" style="width:80px;height:80px;border-radius:20px"></div>
+        <div style="flex:1;display:grid;gap:10px">
+          <div class="skeleton" style="height:26px;width:30%"></div>
+          <div class="skeleton" style="height:14px;width:60%"></div>
+        </div>
+      </div>
+      <div class="skeleton" style="height:220px;margin-top:24px"></div>
+    {:else}
+      <div class="header">
+        <AppIcon src={p.repo.avatar} name={p.repo.name} size={80} />
+        <div class="titles">
+          <h1 class="selectable">{p.repo.name}</h1>
+          <p class="muted selectable">{p.repo.description}</p>
+          <p class="muted small">{t("de {owner}", { owner: p.repo.owner })} · {tn(p.repo.stars, "{n} estrella", "{n} estrellas", { n: p.repo.stars.toLocaleString(i18n.locale) })}</p>
+        </div>
+        <button class="btn outlined" onclick={() => p && store.openLink(p.repo.url)}><Icon name="external" />{t("Ver en GitHub")}</button>
+      </div>
+
+      <div class="body">
+        <div class="main">
+          <section class="card box" bind:this={releasesEl}>
+            <div class="top">
+              <h2>{t("Descargas")}</h2>
+              {#if p.releases.length > 1}
+                <select bind:value={tag} aria-label={t("Versión")}>
+                  {#each p.releases as r (r.tag)}<option value={r.tag}>{r.name}{r.prerelease ? ` (${t("de prueba")})` : ""}</option>{/each}
+                </select>
+              {:else if release}<span class="muted">{release.name}</span>{/if}
+            </div>
+            {#if p.releases_error}
+              <p class="muted">{p.releases_error}</p>
+            {:else if !release}
+              <p class="none"><Icon name="info" size={18} />{t("Este proyecto no publica versiones en GitHub. Mira si su README dice cómo descargarlo.")}</p>
+            {:else}
+              {#if good.length}
+                {#if latest && latest.tag !== release.tag && !latest.assets.some(fits)}
+                  <p class="muted small">{t("La última versión, {tag}, no trae nada para tu equipo. Esta es la más nueva que sí.", { tag: latest.name })}</p>
+                {/if}
+                <ul>{#each good as a (a.url)}{@render file(a)}{/each}</ul>
+              {:else}
+                <p class="none">
+                  <Icon name="info" size={18} />
+                  <span>
+                    {t("Esta versión no trae nada que se pueda instalar en {distro}.", { distro })}
+                    {#if rest.length}<span class="muted">{t("Lo que trae es: {list}.", { list: brings })}</span>{/if}
+                  </span>
+                </p>
+              {/if}
+              {#if rest.length}
+                <details>
+                  <summary>{tn(rest.length, "{n} archivo que no se puede instalar aquí", "{n} archivos que no se pueden instalar aquí")}</summary>
+                  <ul>{#each rest as a (a.url)}{@render file(a)}{/each}</ul>
+                </details>
+              {/if}
+            {/if}
+            {#if found.length}
+              <div class="found">
+                <h3>{t("Enlaces de descarga en el README")}</h3>
+                <div class="chips">
+                  {#each found as l (l.url)}
+                    <button class="chip" title={l.url} onclick={() => follow(l)}><Icon name={l.kind === "flathub" ? "shield" : "download"} size={16} />{linkName(l)}</button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+          </section>
+
+          <h2 class="sub">README</h2>
+          {#if p.readme.length}<Readme blocks={p.readme} onlink={follow} />{:else}<p class="muted">{p.readme_error ?? t("Sin descripción.")}</p>{/if}
+        </div>
+
+        <aside class="card box">
+          <h2>{t("Seguridad")}</h2>
+          <div class="signals">
+            {#each signals as s}
+              <div class="signal {s.level}">
+                <Icon name={s.level === "ok" ? "check" : s.level === "warn" ? "warn" : "info"} size={18} />
+                <div>
+                  <p>{s.text}</p>
+                  {#if s.detail}<p class="muted">{s.detail}</p>{/if}
+                  {#if s.flathub}<button class="btn tonal small" onclick={() => s.flathub && openFlathub(s.flathub, `https://flathub.org/apps/${s.flathub}`)}>{t("Ver en Flathub")}</button>{/if}
+                </div>
+              </div>
+            {/each}
+            {#if !others}<div class="skeleton" style="height:34px"></div>{/if}
+          </div>
+          <dl class="selectable">
+            <dt>{t("Creado")}</dt><dd>{date(p.repo.created)}</dd>
+            <dt>{t("Último cambio")}</dt><dd>{date(p.repo.pushed)}</dd>
+            <dt>{t("Licencia")}</dt><dd>{p.repo.license ?? t("No la indica")}</dd>
+            {#if p.repo.homepage}<dt>{t("Web")}</dt><dd><button class="link" onclick={() => p?.repo.homepage && store.openLink(p.repo.homepage)}>{p.repo.homepage.replace(/^https:\/\/(www\.)?/, "").replace(/\/$/, "")}</button></dd>{/if}
+          </dl>
+        </aside>
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .detail {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    background: var(--background);
+  }
+  .scroll {
+    height: 100%;
+    overflow-y: auto;
+    padding: 14px max(32px, calc((100% - 1440px) / 2)) 120px;
+  }
+  .back {
+    margin-left: -12px;
+    margin-bottom: 8px;
+  }
+  .header {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+  .header :global(img) {
+    border-radius: 20px;
+  }
+  .titles {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 5px;
+  }
+  h1 {
+    font-size: 28px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    font-size: 17px;
+    font-weight: 600;
+  }
+  h3 {
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .small {
+    font-size: 12.5px;
+  }
+  .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 24px;
+    align-items: start;
+    margin-top: 24px;
+  }
+  @media (max-width: 900px) {
+    .body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    aside {
+      grid-row: 1;
+    }
+  }
+  .box {
+    padding: 18px;
+  }
+  .main > .box {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .sub {
+    margin: 28px 0 12px;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 34px;
+  }
+  select {
+    height: 34px;
+    max-width: 60%;
+    padding: 0 10px;
+    border: 1px solid var(--outline-variant);
+    border-radius: 10px;
+    background: var(--surface-container);
+    color: var(--on-surface);
+    font: inherit;
+    font-size: 13px;
+  }
+  ul {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    padding: 8px 0;
+  }
+  li .badge {
+    justify-self: start;
+  }
+  .fname {
+    display: grid;
+    gap: 2px;
+    overflow-wrap: anywhere;
+    font-size: 13.5px;
+  }
+  .fname .muted {
+    font-size: 12px;
+  }
+  .none {
+    display: flex;
+    gap: 10px;
+    align-items: start;
+    padding: 12px 14px;
+    border-radius: var(--radius-s);
+    background: var(--surface-container);
+    line-height: 1.45;
+  }
+  .none :global(svg) {
+    flex: none;
+    margin-top: 1px;
+  }
+  .none .muted {
+    display: block;
+    font-size: 13px;
+  }
+  summary {
+    width: fit-content;
+    padding: 4px 0;
+    font-size: 13px;
+    color: var(--primary-text);
+    cursor: pointer;
+  }
+  .found {
+    padding-top: 12px;
+    border-top: 1px solid var(--outline-variant);
+  }
+  .found .chip {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .signals {
+    display: grid;
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .signal {
+    display: flex;
+    gap: 10px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .signal :global(svg) {
+    flex: none;
+    margin-top: 1px;
+    color: var(--on-surface-variant);
+  }
+  .signal.ok > :global(svg) {
+    color: var(--secondary-text);
+  }
+  .signal.warn {
+    padding: 10px 12px;
+    border-radius: var(--radius-s);
+    background: var(--error-container);
+    color: var(--on-error-container);
+  }
+  .signal.warn > :global(svg) {
+    color: inherit;
+  }
+  .signal .muted {
+    margin-top: 3px;
+    font-size: 12px;
+  }
+  .signal .btn {
+    margin-top: 8px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 14px;
+    margin: 18px 0 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--outline-variant);
+    font-size: 13px;
+  }
+  dt {
+    color: var(--on-surface-variant);
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    padding: 0;
+    text-align: left;
+    color: var(--primary-text);
+    overflow-wrap: anywhere;
+  }
+</style>

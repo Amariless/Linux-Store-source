@@ -335,6 +335,100 @@ export interface VerifyReport {
   notes: string[];
 }
 
+/** Pestaña GitHub. */
+export interface GhRepo {
+  full_name: string;
+  name: string;
+  owner: string;
+  description: string;
+  avatar: string | null;
+  stars: number;
+  license: string | null;
+  language: string | null;
+  created: string;
+  pushed: string;
+  archived: boolean;
+  fork: boolean;
+  homepage: string | null;
+  url: string;
+}
+export type GhKind = "appimage" | "deb" | "rpm" | "pacman" | "bundle" | "windows" | "mac" | "android" | "archive" | "side" | "other";
+export interface GhAsset {
+  name: string;
+  url: string;
+  size: number;
+  updated: string;
+  kind: GhKind;
+  /** Por qué no se puede instalar aquí (null = sí se puede). */
+  why: string | null;
+}
+export interface GhRelease {
+  tag: string;
+  name: string;
+  date: string;
+  prerelease: boolean;
+  url: string;
+  assets: GhAsset[];
+}
+export interface GhLink {
+  url: string;
+  kind: "file" | "maybe" | "releases" | "flathub" | "web";
+  id: string | null;
+}
+export interface GhSpan {
+  text: string;
+  bold?: boolean;
+  code?: boolean;
+  link?: GhLink;
+  img?: string;
+  width?: number;
+}
+export interface GhBlock {
+  t: "h" | "p" | "li" | "quote" | "code" | "table" | "hr";
+  level: number;
+  spans: GhSpan[];
+  rows?: GhSpan[][][];
+}
+export interface GhSignal {
+  level: "ok" | "info" | "warn";
+  text: string;
+  detail: string | null;
+  flathub: string | null;
+}
+export interface GhProject {
+  repo: GhRepo;
+  releases: GhRelease[];
+  releases_error: string | null;
+  readme: GhBlock[];
+  readme_error: string | null;
+  signals: GhSignal[];
+}
+/** Qué es un enlace, antes de bajarlo. */
+export interface GhLook {
+  url: string;
+  repo: string;
+  host: string;
+  name: string;
+  size: number | null;
+  modified: string | null;
+  page: boolean;
+  kind: GhKind;
+  why: string | null;
+  release: boolean;
+}
+/** Lo descargado, revisado. */
+export interface GhReport extends GhLook {
+  sha256: string;
+  matched: boolean;
+  signature: string | null;
+  attested: boolean;
+  asked: boolean;
+  root: boolean;
+  appimage: AppImageInfo | null;
+  package: LocalPackage | null;
+  warnings: string[];
+}
+
 export const api = {
   env: () => invoke<EnvInfo>("get_env"),
   theme: (mode: string) => invoke<Theme>("get_theme", { mode }),
@@ -367,6 +461,17 @@ export const api = {
   installAppImage: (path: string, sha256: string, replace: boolean) => invoke<string>("install_appimage", { path, sha256, replace }),
   inspectPackage: (path: string) => invoke<LocalPackage>("inspect_package", { path }),
   installPackage: (path: string, scope: Scope | null) => invoke<number>("install_package", { path, scope }),
+  ghSearch: (query: string) => invoke<GhRepo[]>("gh_search", { query }),
+  ghProject: (repo: string) => invoke<GhProject>("gh_project", { repo }),
+  ghSafety: (repo: string, flathub: string[]) => invoke<GhSignal[]>("gh_safety", { repo, flathub }),
+  ghLook: (url: string) => invoke<GhLook>("gh_look", { url }),
+  ghDownload: (url: string) => invoke<GhReport>("gh_download", { url }),
+  ghCancel: (url: string) => invoke<void>("gh_cancel", { url }),
+  /** El lanzador creado, o null si el paquete queda como tarea. */
+  ghInstall: (url: string, sha256: string, replace: boolean) => invoke<string | null>("gh_install", { url, sha256, replace }),
+  ghSave: (url: string, sha256: string) => invoke<string>("gh_save", { url, sha256 }),
+  ghDiscard: (url: string) => invoke<void>("gh_discard", { url }),
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   orphans: () => invoke<Orphan[]>("list_orphans"),
   fuse2Package: () => invoke<[SourceKind, string] | null>("fuse2_package_cmd"),
   localRemovalPlan: (desktopId: string) => invoke<RemovalPlan>("local_removal_plan", { desktopId }),
