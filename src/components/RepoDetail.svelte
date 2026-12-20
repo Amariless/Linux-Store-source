@@ -3,6 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import { api, type GhAsset, type GhKind, type GhLink, type GhProject, type GhSignal } from "../lib/api";
   import { bytes, date } from "../lib/format";
+  import { compact, langColor, loadColors } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -27,6 +28,7 @@
     }
   }
   load();
+  loadColors();
 
   const fits = (a: GhAsset) => !a.why;
   /** La última estable con algo para este equipo; si no hay, la última. */
@@ -42,6 +44,7 @@
   const distro = $derived(store.env?.distro.name ?? "Linux");
 
   const KIND: Partial<Record<GhKind, string>> = { appimage: "AppImage", deb: ".deb", rpm: ".rpm", pacman: "pacman", bundle: "Flatpak", windows: "Windows", mac: "macOS", android: "Android", archive: tk("Comprimido"), other: tk("Otro") };
+  const full = (n: number) => n.toLocaleString(i18n.locale);
   const label = (k: GhKind) => t(KIND[k] ?? k);
   const brings = $derived([...new Set(rest.map((a) => label(a.kind)))].join(", "));
 
@@ -115,11 +118,17 @@
       <div class="skeleton" style="height:220px;margin-top:24px"></div>
     {:else}
       <div class="header">
-        <AppIcon src={p.repo.avatar} name={p.repo.name} size={80} />
+        <AppIcon src={p.repo.icon ?? p.repo.avatar} backup={p.repo.icon ? p.repo.avatar : null} name={p.repo.name} size={88} person={!p.repo.icon} />
         <div class="titles">
           <h1 class="selectable">{p.repo.name}</h1>
           <p class="muted selectable">{p.repo.description}</p>
-          <p class="muted small">{t("de {owner}", { owner: p.repo.owner })} · {tn(p.repo.stars, "{n} estrella", "{n} estrellas", { n: p.repo.stars.toLocaleString(i18n.locale) })}</p>
+          <div class="stats">
+            <span class="muted">{t("de {owner}", { owner: p.repo.owner })}</span>
+            <span class="stat" title={t("{n} estrellas en GitHub", { n: full(p.repo.stars) })}><Icon name="star" size={16} />{compact(p.repo.stars)}</span>
+            {#if p.repo.downloads}<span class="stat" title={t("{n} descargas de su última versión", { n: full(p.repo.downloads) })}><Icon name="download" size={16} />{compact(p.repo.downloads)}</span>{/if}
+            <span class="stat" title={t("{n} copias de otras personas (forks)", { n: full(p.repo.forks) })}><Icon name="branch" size={16} />{compact(p.repo.forks)}</span>
+            {#if latest}<span class="stat plain">{latest.name} · {date(latest.date)}</span>{/if}
+          </div>
         </div>
         <button class="btn outlined" onclick={() => p && store.openLink(p.repo.url)}><Icon name="external" />{t("Ver en GitHub")}</button>
       </div>
@@ -173,8 +182,23 @@
             {/if}
           </section>
 
-          <h2 class="sub">README</h2>
-          {#if p.readme.length}<Readme blocks={p.readme} onlink={follow} />{:else}<p class="muted">{p.readme_error ?? t("Sin descripción.")}</p>{/if}
+          {#if p.repo.languages.length || p.repo.topics.length}
+            <section class="card box">
+              {#if p.repo.languages.length}
+                <h2>{t("Lenguajes")}</h2>
+                <div class="langbar" aria-hidden="true">
+                  {#each p.repo.languages as [l, n]}<i style="flex:{n};background:{langColor(l)}"></i>{/each}
+                </div>
+                <ul class="langs">
+                  {#each p.repo.languages as [l, n]}<li><i style="background:{langColor(l)}"></i>{l}<span class="muted">{n.toLocaleString(i18n.locale)} %</span></li>{/each}
+                </ul>
+              {/if}
+              {#if p.repo.topics.length}
+                <h2>{t("Temas")}</h2>
+                <div class="chips">{#each p.repo.topics as x}<button class="chip" onclick={() => store.searchGithub(`topic:${x}`)}>{x}</button>{/each}</div>
+              {/if}
+            </section>
+          {/if}
         </div>
 
         <aside class="card box">
@@ -200,6 +224,11 @@
           </dl>
         </aside>
       </div>
+
+      <section class="card doc">
+        <h2 class="sub">README</h2>
+        {#if p.readme.length}<Readme blocks={p.readme} onlink={follow} />{:else}<p class="muted">{p.readme_error ?? t("Sin descripción.")}</p>{/if}
+      </section>
     {/if}
   </div>
 </div>
@@ -275,8 +304,65 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    align-items: center;
+    margin-top: 3px;
+    font-size: 13.5px;
+  }
+  .stat {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    font-weight: 600;
+  }
+  .stat.plain {
+    font-weight: 400;
+    color: var(--on-surface-variant);
+  }
+  .stat :global(svg) {
+    color: var(--on-surface-variant);
+  }
+  .langbar {
+    display: flex;
+    gap: 2px;
+    height: 10px;
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  ul.langs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    font-size: 13px;
+  }
+  .langs li {
+    display: inline-flex;
+    gap: 7px;
+    padding: 0;
+  }
+  .langs i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+  /* El README, en una hoja centrada con un ancho cómodo de leer. */
+  .doc {
+    max-width: 920px;
+    margin: 24px auto 0;
+    padding: 28px clamp(20px, 5%, 48px) 40px;
+  }
   .sub {
-    margin: 28px 0 12px;
+    margin: 0 0 18px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--outline-variant);
   }
   .top {
     display: flex;

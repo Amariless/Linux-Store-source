@@ -1,13 +1,20 @@
 <script lang="ts">
   import { mediaUrl } from "../lib/api";
   import { initials } from "../lib/format";
-  let { src, name, size = 56, eager = false }: { src: string | null; name: string; size?: number; eager?: boolean } = $props();
+  /** `backup`: si `src` falla o no es cuadrada (un rótulo no vale de icono).
+   *  `person`: es la foto de alguien, no el icono de una app. */
+  let { src, name, size = 56, eager = false, backup = null, person = false }: { src: string | null; name: string; size?: number; eager?: boolean; backup?: string | null; person?: boolean } = $props();
+  let second = $state(false);
   let failed = $state(false);
   let loaded = $state(false);
   let instant = $state(false);
-  const url = $derived(mediaUrl(src));
+  const url = $derived(mediaUrl(second ? backup : src));
   $effect(() => {
     // Nueva imagen: reiniciar estado.
+    src;
+    second = false;
+  });
+  $effect(() => {
     url;
     failed = false;
     loaded = false;
@@ -15,11 +22,13 @@
   });
   /** Si la imagen ya está en caché, aparece sin animación (no "parpadea"). */
   function ready(img: HTMLImageElement) {
-    if (img.complete && img.naturalWidth > 0) {
+    if (img.complete && img.naturalWidth > 0 && !odd(img)) {
       instant = true;
       loaded = true;
     }
   }
+  const odd = (img: HTMLImageElement) => !!backup && !second && Math.max(img.naturalWidth, img.naturalHeight) > 1.35 * Math.min(img.naturalWidth, img.naturalHeight);
+  const fail = () => (backup && !second ? (second = true) : (failed = true));
   // Color estable por nombre para el avatar de reserva.
   const hue = $derived([...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7));
 </script>
@@ -31,11 +40,12 @@
       alt=""
       class:loaded
       class:instant
+      class:person={person || second}
       loading={eager ? "eager" : "lazy"}
       decoding="async"
       use:ready
-      onload={() => (loaded = true)}
-      onerror={() => (failed = true)}
+      onload={(e) => (odd(e.currentTarget as HTMLImageElement) ? fail() : (loaded = true))}
+      onerror={fail}
       draggable="false"
     />
     {#if !loaded}<span class="placeholder"></span>{/if}
@@ -61,6 +71,10 @@
       transform 320ms var(--ease-emph);
     position: relative;
     z-index: 1;
+  }
+  /* La foto del autor, redonda: no se confunde con un icono. */
+  img.person {
+    border-radius: 50%;
   }
   img.loaded {
     opacity: 1;

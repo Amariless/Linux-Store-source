@@ -7,7 +7,8 @@
   import { trapFocus } from "../lib/focus";
   import Icon from "./Icon.svelte";
 
-  let { shots, start = 0, onclose }: { shots: Shot[]; start?: number; onclose: () => void } = $props();
+  /** `natural`: no agrandar las imágenes más allá de su tamaño. */
+  let { shots, start = 0, natural = false, onclose }: { shots: Shot[]; start?: number; natural?: boolean; onclose: () => void } = $props();
 
   // svelte-ignore state_referenced_locally
   let index = $state(start);
@@ -114,7 +115,7 @@
       <div class="slide">
         <!-- Solo se cargan la actual y sus vecinas. -->
         {#if Math.abs(i - index) <= 1}
-          <div class="frame" style="--r:{ratio(i)}" in:scale={{ start: 0.94, duration: i === start ? 280 : 0 }}>
+          <div class="frame" style="--r:{ratio(i)};{natural && s.w ? `max-width:${Math.max(s.w, 320)}px` : ''}" in:scale={{ start: 0.94, duration: i === start ? 280 : 0 }}>
             {#if !loaded[i]}<img class="thumb" src={mediaUrl(s.thumb)} alt="" draggable="false" onload={(e) => measured(i, e)} />{/if}
             <img
               class="full"

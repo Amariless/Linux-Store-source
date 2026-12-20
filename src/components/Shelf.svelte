@@ -1,4 +1,5 @@
-<script lang="ts">
+<script lang="ts" generics="T">
+  import type { Snippet } from "svelte";
   import { t } from "../lib/i18n.svelte";
   import type { AppEntry } from "../lib/api";
   import { dragScroll, glideTo } from "../lib/scroll";
@@ -7,12 +8,12 @@
 
   /** Estantería horizontal: se pasa con las flechas, arrastrando o con el
    *  touchpad. Las columnas coinciden con las de las cuadrículas. */
-  let { title, items, rows = 1, onmore }: { title: string; items: AppEntry[]; rows?: number; onmore?: () => void } = $props();
+  let { title, items, rows = 1, min = 260, onmore, card }: { title: string; items: T[]; rows?: number; min?: number; onmore?: () => void; card?: Snippet<[T]> } = $props();
 
   const GAP = 14;
   let row: HTMLDivElement = $state()!;
   let width = $state(0);
-  const cols = $derived(Math.max(1, Math.floor((width + GAP) / (260 + GAP))));
+  const cols = $derived(Math.max(1, Math.floor((width + GAP) / (min + GAP))));
   let at = $state({ start: true, end: false });
   function measure() {
     at = { start: row.scrollLeft < 2, end: row.scrollLeft > row.scrollWidth - row.clientWidth - 2 };
@@ -38,7 +39,8 @@
       {/if}
     </div>
     <div class="row" use:dragScroll bind:this={row} bind:clientWidth={width} onscroll={measure} style="--rows:{rows};--cols:{cols}">
-      {#each items as app (app.source + app.id)}<AppCard {app} animate={false} />{/each}
+      {#if card}{#each items as it}{@render card(it)}{/each}
+      {:else}{#each items as unknown as AppEntry[] as app (app.source + app.id)}<AppCard {app} animate={false} />{/each}{/if}
     </div>
   </section>
 {/if}

@@ -1,6 +1,8 @@
 import { t } from "./i18n.svelte";
 import { api, on, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type UpdatesReport } from "./api";
 
+import type { GhList } from "./github.svelte";
+
 export type Tab = "explore" | "github" | "installed" | "updates";
 
 export interface JobView extends JobEvent {
@@ -15,6 +17,7 @@ interface Place {
   query: string;
   /** Búsqueda y proyecto abiertos en la pestaña GitHub. */
   gh: string;
+  list: GhList | null;
   repo: string | null;
 }
 
@@ -38,6 +41,8 @@ class Store {
   ghInput = $state("");
   ghQuery = $state("");
   repo = $state<string | null>(null);
+  /** Lista abierta (categoría y filtros); null = la portada. */
+  ghList = $state.raw<GhList | null>(null);
   /** Descarga de GitHub que se está revisando. */
   ghFile = $state<string | null>(null);
 
@@ -232,7 +237,7 @@ class Store {
   // ---------- Atrás y adelante ----------
   #back: Place[] = [];
   #forward: Place[] = [];
-  #here: Place = { tab: "explore", detail: null, category: null, query: "", gh: "", repo: null };
+  #here: Place = { tab: "explore", detail: null, category: null, query: "", gh: "", list: null, repo: null };
   #replace = false;
   /** Lo que hay abierto encima (diálogos, captura en grande): «atrás» lo
    *  cierra antes de cambiar de sitio. */
@@ -246,7 +251,7 @@ class Store {
   }
 
   get place(): Place {
-    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim(), gh: this.ghQuery, repo: this.repo };
+    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim(), gh: this.ghQuery, list: this.ghList, repo: this.repo };
   }
 
   /** Se llama con cada cambio de sitio (App.svelte). */
@@ -276,6 +281,7 @@ class Store {
     this.category = p.category;
     this.query = p.query;
     if (p.gh !== this.ghQuery) this.ghInput = this.ghQuery = p.gh;
+    if (JSON.stringify(p.list) !== JSON.stringify(this.ghList)) this.ghList = p.list;
     this.repo = p.repo;
     if (JSON.stringify(p.detail) !== JSON.stringify(this.detail)) {
       if (p.detail) this.detailKey++;

@@ -250,6 +250,10 @@ export interface Orphan {
   desktop_id: string;
   name: string;
   missing: string;
+  /** Está en la papelera. */
+  trashed: boolean;
+  /** La misma app, que sí está, con otro lanzador. */
+  other: string | null;
 }
 
 /** Paquete descargado (.flatpakref, .pkg.tar.zst, .rpm, .deb). */
@@ -351,6 +355,32 @@ export interface GhRepo {
   fork: boolean;
   homepage: string | null;
   url: string;
+  forks: number;
+  topics: string[];
+  /** Icono de la app, si se conoce. */
+  icon: string | null;
+  downloads: number | null;
+  languages: [string, number][];
+  /** Formatos que se pueden instalar aquí (vacío: no se sabe). */
+  kinds: GhKind[];
+  released: string | null;
+  signed: boolean;
+  flathub: string | null;
+}
+export interface GhPage {
+  repos: GhRepo[];
+  total: number;
+  languages: [string, number][];
+  date: string;
+}
+export type GhSort = "" | "stars" | "updated" | "forks";
+export interface GhFilter {
+  category?: string | null;
+  language?: string | null;
+  signed?: boolean;
+  order: string;
+  offset?: number;
+  limit: number;
 }
 export type GhKind = "appimage" | "deb" | "rpm" | "pacman" | "bundle" | "windows" | "mac" | "android" | "archive" | "side" | "other";
 export interface GhAsset {
@@ -361,6 +391,8 @@ export interface GhAsset {
   kind: GhKind;
   /** Por qué no se puede instalar aquí (null = sí se puede). */
   why: string | null;
+  signed: boolean;
+  downloads: number;
 }
 export interface GhRelease {
   tag: string;
@@ -386,6 +418,7 @@ export interface GhSpan {
 export interface GhBlock {
   t: "h" | "p" | "li" | "quote" | "code" | "table" | "hr";
   level: number;
+  center?: boolean;
   spans: GhSpan[];
   rows?: GhSpan[][][];
 }
@@ -403,7 +436,6 @@ export interface GhProject {
   readme_error: string | null;
   signals: GhSignal[];
 }
-/** Qué es un enlace, antes de bajarlo. */
 /** Versión nueva de un AppImage instalado desde GitHub. */
 export interface GhUpdate {
   desktop_id: string;
@@ -416,6 +448,7 @@ export interface GhUpdate {
   size: number;
   url: string;
 }
+/** Qué es un enlace, antes de bajarlo. */
 export interface GhLook {
   url: string;
   repo: string;
@@ -473,7 +506,9 @@ export const api = {
   installAppImage: (path: string, sha256: string, replace: boolean) => invoke<string>("install_appimage", { path, sha256, replace }),
   inspectPackage: (path: string) => invoke<LocalPackage>("inspect_package", { path }),
   installPackage: (path: string, scope: Scope | null) => invoke<number>("install_package", { path, scope }),
-  ghSearch: (query: string) => invoke<GhRepo[]>("gh_search", { query }),
+  ghBrowse: (filter: GhFilter) => invoke<GhPage>("gh_browse", { filter }),
+  ghColors: () => invoke<Record<string, string>>("gh_colors"),
+  ghSearch: (query: string, language: string | null, sort: GhSort, page: number) => invoke<{ repos: GhRepo[]; total: number; more: boolean }>("gh_search", { query, language, sort, page }),
   ghProject: (repo: string) => invoke<GhProject>("gh_project", { repo }),
   ghSafety: (repo: string, flathub: string[]) => invoke<GhSignal[]>("gh_safety", { repo, flathub }),
   ghLook: (url: string) => invoke<GhLook>("gh_look", { url }),
@@ -486,6 +521,7 @@ export const api = {
   ghDiscard: (url: string) => invoke<void>("gh_discard", { url }),
   openLink: (url: string) => invoke<void>("open_link", { url }),
   orphans: () => invoke<Orphan[]>("list_orphans"),
+  restoreOrphan: (desktopId: string) => invoke<string>("restore_orphan", { desktopId }),
   fuse2Package: () => invoke<[SourceKind, string] | null>("fuse2_package_cmd"),
   localRemovalPlan: (desktopId: string) => invoke<RemovalPlan>("local_removal_plan", { desktopId }),
   localRemove: (desktopId: string, paths: string[]) =>

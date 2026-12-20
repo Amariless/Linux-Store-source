@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slide } from "svelte/transition";
   import { t, tn } from "../lib/i18n.svelte";
   import { api, type InstalledApp, type LocalApp, type Orphan, type SourceKind } from "../lib/api";
   import { bytes, SOURCE_SHORT } from "../lib/format";
@@ -69,6 +70,23 @@
       store.showToast(String(e), "error");
     }
   }
+  /** Apartados plegados (se recuerda entre sesiones). */
+  let folded = $state<Record<string, boolean>>(JSON.parse(localStorage.getItem("installed-folded") ?? '{"old":true}'));
+  $effect(() => localStorage.setItem("installed-folded", JSON.stringify(folded)));
+  const gone = $derived(orphans.filter((o) => match(o.name, o.missing)));
+  let restoring = $state<string | null>(null);
+  async function restore(o: Orphan) {
+    restoring = o.desktop_id;
+    try {
+      await api.restoreOrphan(o.desktop_id);
+      store.showToast(t("{name} vuelve a estar en su sitio.", { name: o.name }));
+      store.installedTick++;
+    } catch (e) {
+      store.showToast(String(e), "error");
+    } finally {
+      restoring = null;
+    }
+  }
   const home = (p: string) => p.replace(/^\/home\/[^/]+/, "~");
 
   // Con muchos paquetes (sin «Solo apps») se pintan por tandas.
@@ -88,6 +106,14 @@
   });
   const visible = $derived(shown.length > limit ? shown.slice(0, limit) : shown);
 </script>
+
+{#snippet fold(id: string, title: string, n: number)}
+  <h2 class="fold-h">
+    <button class="fold" aria-expanded={!folded[id]} onclick={() => (folded[id] = !folded[id])}>
+      <span class="chev" class:rot={!folded[id]}><Icon name="chevron" size={18} /></span>{title}<span class="count">{n}</span>
+    </button>
+  </h2>
+{/snippet}
 
 {#if removing}
   <LocalRemoveDialog app={removing} onclose={() => (removing = null)} />
@@ -132,7 +158,9 @@
   {:else}
     {#if mine.length}
       <section class="mine">
-        <h2>{t("Tus apps")}</h2>
+        {@render fold("mine", t("Tus apps"), mine.length)}
+        {#if !folded.mine}
+        <div class="fold-body" transition:slide={{ duration: 220 }}>
         <p class="muted small">{t("AppImages y programas de tu carpeta personal con su propio lanzador. Para añadir uno, arrástralo a la ventana o usa «Instalar desde archivo».")}</p>
         <div class="list">
           {#each mine as a, i (a.desktop_id)}
@@ -163,22 +191,43 @@
             </div>
           {/each}
         </div>
+        </div>
+        {/if}
       </section>
-      {#if shown.length}<h2 class="sub-h">{t("De la tienda")}</h2>{/if}
     {/if}
-    {#if orphans.length && !store.sources.length}
-      <details class="orphans">
-        <summary>{tn(orphans.length, "Quedan restos de {n} app que ya no está", "Quedan restos de {n} apps que ya no están")}</summary>
-        <p class="muted small">{t("Su AppImage se borró o se movió a mano, pero su lanzador e iconos siguen en tu carpeta.")}</p>
-        {#each orphans as o (o.desktop_id)}
-          <div class="orphan">
-            <span class="what"><span class="name">{o.name}</span><span class="muted small selectable" title={o.missing}>{t("Ya no existe: {path}", { path: home(o.missing) })}</span></span>
-            <button class="btn small tonal" onclick={() => (removing = { desktop_id: o.desktop_id, name: o.name })}><Icon name="trash" size={16} />{t("Limpiar")}</button>
+    {#if gone.length && !store.sources.length}
+      <section class="mine">
+        {@render fold("old", t("Lanzadores que no abren nada"), gone.length)}
+        {#if !folded.old}
+        <div class="fold-body" transition:slide={{ duration: 220 }}>
+          <p class="muted small">{t("Su AppImage se borró, se movió o se cambió por otra versión, pero el lanzador sigue en el menú.")}</p>
+          <div class="list">
+            {#each gone as o (o.desktop_id)}
+              <div class="row card">
+                <div class="main static">
+                  <AppIcon src={null} name={o.name} size={44} />
+                  <div class="meta">
+                    <div class="name">{o.name}</div>
+                    <div class="muted small selectable" title={o.missing}>
+                      {#if o.other}{t("Es de una versión anterior: {name} sigue instalada.", { name: o.other })}
+                      {:else if o.trashed}{t("Está en la papelera. Estaba en {path}", { path: home(o.missing) })}
+                      {:else}{t("Ya no existe: {path}", { path: home(o.missing) })}{/if}
+                    </div>
+                  </div>
+                </div>
+                {#if o.trashed && !o.other}<button class="btn small tonal" disabled={!!restoring} onclick={() => restore(o)}><Icon name="back" size={16} />{t("Recuperar")}</button>{/if}
+                <button class="btn small {o.trashed && !o.other ? 'text' : 'tonal'}" onclick={() => (removing = { desktop_id: o.desktop_id, name: o.name })}><Icon name="trash" size={16} />{t("Limpiar")}</button>
+              </div>
+            {/each}
           </div>
-        {/each}
-      </details>
+        </div>
+        {/if}
+      </section>
     {/if}
-    <div class="list">
+    {#if shown.length || waiting.length}
+    {@render fold("store", t("De la tienda"), shown.length)}
+    {#if !folded.store}
+    <div class="list fold-body" transition:slide={{ duration: 220 }}>
       {#each visible as a, i (a.source + a.id + a.scope)}
         {@const job = store.busy[`${a.source}:${a.id}`]}
         <div class="row card" style="--i:{Math.min(i, 30)}">
@@ -218,6 +267,8 @@
         <div class="row card"><div class="skeleton" style="width:44px;height:44px;border-radius:12px"></div><div class="muted small" role="status">{t("Leyendo {sources}…", { sources: waiting.map((k) => SOURCE_SHORT[k]).join(", ") })}</div></div>
       {/if}
     </div>
+    {/if}
+    {/if}
   {/if}
 </div>
 
@@ -294,17 +345,45 @@
   .mine {
     margin-bottom: 22px;
   }
-  h2 {
-    font-size: 15px;
+  .fold-h {
+    margin: 0 0 8px;
+    font-size: 16px;
     font-weight: 600;
-    margin-bottom: 4px;
   }
-  .mine > .small {
+  .fold {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    width: 100%;
+    padding: 8px 10px 8px 6px;
+    margin-left: -6px;
+    border-radius: 12px;
+    font: inherit;
+    color: var(--on-surface);
+    text-align: left;
+  }
+  :global(html.pi) .fold:hover {
+    background: color-mix(in srgb, var(--on-surface) 8%, transparent);
+  }
+  .count {
+    padding: 1px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--surface-container-highest);
+    color: var(--on-surface-variant-hi, var(--on-surface-variant));
+  }
+  .chev {
+    display: inline-flex;
+    color: var(--on-surface-variant);
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .chev.rot {
+    transform: rotate(90deg);
+  }
+  .fold-body > .small {
     margin-bottom: 12px;
     white-space: normal;
-  }
-  .sub-h {
-    margin-bottom: 12px;
   }
   .fuse {
     display: inline-flex;
@@ -317,34 +396,6 @@
     font-weight: 500;
     background: var(--error-container);
     color: var(--on-error-container);
-  }
-  .orphans {
-    margin: -8px 0 22px;
-    padding: 10px 14px;
-    border-radius: 14px;
-    background: var(--surface-container);
-  }
-  .orphans summary {
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--on-surface-variant);
-  }
-  .orphans > .small {
-    margin: 8px 0 4px;
-    white-space: normal;
-  }
-  .orphan {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 0;
-    border-top: 1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent);
-  }
-  .orphan .what {
-    display: grid;
-    flex: 1;
-    min-width: 0;
   }
   .remove-gap {
     width: 34px;
@@ -401,7 +452,7 @@
     }
   }
   :global(html.pi) .row:hover {
-    background: var(--surface-container);
+    background: var(--card-hover);
   }
   .main {
     display: flex;

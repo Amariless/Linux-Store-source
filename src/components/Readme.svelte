@@ -1,7 +1,10 @@
 <script lang="ts">
   // El README como texto: cada trozo se pinta con su etiqueta, nunca como HTML.
-  import { mediaUrl, type GhBlock, type GhLink, type GhSpan } from "../lib/api";
+  import { mediaUrl, type GhBlock, type GhLink, type GhSpan, type Shot } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
+  import { store } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
+  import Lightbox from "./Lightbox.svelte";
 
   let { blocks, onlink }: { blocks: GhBlock[]; onlink: (l: GhLink) => void } = $props();
   const FIRST = 60;
@@ -14,26 +17,61 @@
     const timer = setTimeout(() => (all = true), 400);
     return () => clearTimeout(timer);
   });
+  // ---------- Imágenes en grande ----------
+  let root: HTMLDivElement;
+  /** Medida real de cada imagen, al cargar. Las insignias no se amplían. */
+  let sizes = $state<Record<string, { w: number; h: number }>>({});
+  const big = (u: string) => (sizes[u]?.w ?? 0) >= 200 && (sizes[u]?.h ?? 0) >= 80;
+  function measured(u: string, e: Event) {
+    const i = e.currentTarget as HTMLImageElement;
+    sizes[u] = { w: i.naturalWidth, h: i.naturalHeight };
+  }
+  let open = $state.raw<{ shots: Shot[]; start: number } | null>(null);
+  function zoom(u: string) {
+    const all = [...new Set([...root.querySelectorAll<HTMLElement>("[data-zoom]")].map((e) => e.dataset.zoom!))];
+    open = { shots: all.map((x) => ({ thumb: x, full: x, ...sizes[x] })), start: Math.max(0, all.indexOf(u)) };
+  }
+
+  // ---------- Copiar código ----------
+  let copied = $state(-1);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function copy(i: number, text: string) {
+    try {
+      await navigator.clipboard.writeText(text.replace(/\n$/, ""));
+      copied = i;
+      clearTimeout(timer);
+      timer = setTimeout(() => (copied = -1), 1800);
+    } catch {
+      store.showToast(t("No se pudo copiar."), "error");
+    }
+  }
+
   const isFile = (l: GhLink) => l.kind !== "web";
 </script>
 
 {#snippet inner(s: GhSpan)}
-  {#if s.img}<img src={mediaUrl(s.img)} alt={s.text} style={s.width ? `width:${s.width}px` : ""} loading="lazy" decoding="async" draggable="false" />
+  {#if s.img}<img src={mediaUrl(s.img)} alt={s.text} style={s.width ? `width:${s.width}px` : ""} loading="lazy" decoding="async" draggable="false" onload={(e) => s.img && measured(s.img, e)} />
   {:else if s.code}<code>{s.text}</code>
   {:else if s.bold}<strong>{s.text}</strong>
   {:else}{s.text}{/if}
 {/snippet}
 
 {#snippet line(spans: GhSpan[])}
-  {#each spans as s}{#if s.link}<button class="a" class:file={isFile(s.link)} title={s.link.url} onclick={() => s.link && onlink(s.link)}>{#if isFile(s.link) && !s.img}<Icon name="download" size={13} />{/if}{@render inner(s)}</button>{:else}{@render inner(s)}{/if}{/each}
+  {#each spans as s}{#if s.link}<button class="a" class:file={isFile(s.link)} title={s.link.url} onclick={() => s.link && onlink(s.link)}>{#if isFile(s.link) && !s.img}<Icon name="download" size={13} />{/if}{@render inner(s)}</button>{:else if s.img && big(s.img)}<button class="zoom" data-zoom={s.img} title={t("Ver en grande")} aria-label="{t('Ver en grande')}{s.text ? `: ${s.text}` : ''}" onclick={() => s.img && zoom(s.img)}>{@render inner(s)}</button>{:else}{@render inner(s)}{/if}{/each}
 {/snippet}
 
-<div class="readme selectable">
-  {#each shown as b}
+{#if open}<Lightbox shots={open.shots} start={open.start} natural onclose={() => (open = null)} />{/if}
+
+<div class="readme selectable" bind:this={root}>
+  {#each shown as b, i}
     {#if b.t === "h"}
-      <svelte:element this={b.level <= 1 ? "h3" : b.level === 2 ? "h4" : "h5"}>{@render line(b.spans)}</svelte:element>
+      <svelte:element this={b.level <= 1 ? "h3" : b.level === 2 ? "h4" : "h5"} class={b.center ? "center" : undefined}>{@render line(b.spans)}</svelte:element>
     {:else if b.t === "code"}
-      <pre>{b.spans.map((s) => s.text).join("")}</pre>
+      {@const code = b.spans.map((s) => s.text).join("")}
+      <div class="code">
+        <pre>{code}</pre>
+        <button class="copy" class:done={copied === i} title={t("Copiar")} aria-label={t("Copiar")} onclick={() => copy(i, code)}><Icon name={copied === i ? "check" : "copy"} size={16} />{#if copied === i}<span role="status">{t("Copiado")}</span>{/if}</button>
+      </div>
     {:else if b.t === "table"}
       <div class="wide">
         <table>
@@ -45,7 +83,7 @@
     {:else if b.t === "hr"}
       <hr />
     {:else}
-      <p class={b.t} style={b.t === "li" ? `--l:${b.level}` : ""}>{@render line(b.spans)}</p>
+      <p class={b.center ? `${b.t} center` : b.t} style={b.t === "li" ? `--l:${b.level}` : ""}>{@render line(b.spans)}</p>
     {/if}
   {/each}
 </div>
@@ -75,8 +113,10 @@
   h5 {
     font-size: 15px;
   }
+  .center {
+    text-align: center;
+  }
   p {
-    max-width: 78ch;
     white-space: pre-line;
   }
   .li {
@@ -97,7 +137,7 @@
   .quote {
     padding: 10px 14px;
     border-radius: var(--radius-s);
-    background: var(--surface-container-low);
+    background: var(--surface-container);
     color: var(--on-surface-variant);
   }
   .wide {
@@ -121,9 +161,41 @@
     padding: 12px 14px;
     overflow-x: auto;
     border-radius: var(--radius-s);
-    background: var(--surface-container-low);
+    background: var(--surface-container-high);
     line-height: 1.5;
     overflow-wrap: normal;
+  }
+  .code {
+    position: relative;
+  }
+  /* Aparece al pasar el ratón o al llegar con el teclado. */
+  .copy {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid var(--outline-variant);
+    background: var(--surface-container-high);
+    color: var(--on-surface);
+    font-size: 12px;
+    opacity: 0;
+    transition: opacity var(--t-fast) var(--ease);
+  }
+  .code:hover .copy,
+  .copy:focus-visible,
+  .copy.done {
+    opacity: 1;
+  }
+  .zoom {
+    display: inline;
+    padding: 0;
+    max-width: 100%;
+    cursor: zoom-in;
   }
   pre,
   code {

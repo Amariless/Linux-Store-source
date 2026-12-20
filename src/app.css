@@ -43,6 +43,10 @@
   --selected: color-mix(in srgb, var(--primary) 24%, var(--surface-container-high));
   --on-selected: color-mix(in srgb, var(--primary) 55%, var(--on-surface));
 
+  /* Tarjeta o fila con el ratón encima: se mezcla con el texto para que se
+     note en cualquier esquema, aunque sus superficies sean casi iguales. */
+  --card-hover: color-mix(in srgb, var(--on-surface) 11%, var(--surface-container-low));
+
   --radius-s: 10px;
   --radius-m: 16px;
   --radius-l: 24px;

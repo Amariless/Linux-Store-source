@@ -1,81 +1,226 @@
 <script lang="ts">
   import { i18n, t, tn } from "../lib/i18n.svelte";
-  import { api, type GhRepo } from "../lib/api";
+  import { api, type GhPage, type GhRepo, type GhSort } from "../lib/api";
+  import { CATEGORIES, categoryLabel, date } from "../lib/format";
+  import { loadColors, ORDERS, type GhList, type GhOrder } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
-  import AppIcon from "../components/AppIcon.svelte";
   import Icon from "../components/Icon.svelte";
+  import RepoCard from "../components/RepoCard.svelte";
   import RepoDetail from "../components/RepoDetail.svelte";
+  import Shelf from "../components/Shelf.svelte";
   import SkeletonGrid from "../components/SkeletonGrid.svelte";
 
-  let repos = $state<GhRepo[] | null>(null);
-  let error = $state<string | null>(null);
-  /** Lo que se está enseñando (null = aún nada). */
-  let shown = $state<string | null>(null);
-  let seq = 0;
+  const PAGE = 36;
+  let page: HTMLDivElement;
 
-  async function load(q: string) {
-    const my = ++seq;
-    shown = q;
-    repos = null;
-    error = null;
+  // ---------- Portada ----------
+  let shelves = $state.raw<{ id: string; title: string; list: Partial<GhList>; repos: GhRepo[] }[]>([]);
+  let day = $state("");
+  async function loadHome() {
+    const want: { id: string; title: string; list: Partial<GhList> }[] = [
+      { id: "downloads", title: t("Más descargados"), list: { order: "downloads" } },
+      { id: "stars", title: t("Más estrellas"), list: { order: "stars" } },
+      { id: "rising", title: t("En auge"), list: { order: "rising" } },
+      { id: "signed", title: t("Publican firma"), list: { order: "stars", signed: true } },
+      { id: "updated", title: t("Recién actualizados"), list: { order: "updated" } },
+      ...["Game", "AudioVideo", "Development"].map((c) => ({ id: c, title: categoryLabel(c), list: { category: c, order: "stars" as GhOrder } })),
+    ];
+    const pages = await Promise.all(want.map((w) => api.ghBrowse({ order: "stars", ...w.list, limit: 18 })));
+    day = pages[0].date;
+    shelves = want.map((w, i) => ({ ...w, repos: pages[i].repos }));
+  }
+
+  // ---------- Listas y búsqueda ----------
+  let repos = $state.raw<GhRepo[] | null>(null);
+  let total = $state(0);
+  let more = $state(false);
+  let moreBusy = $state(false);
+  let languages = $state.raw<[string, number][]>([]);
+  let error = $state<string | null>(null);
+  /** Filtros de la búsqueda en todo GitHub. */
+  let sort = $state<GhSort>("");
+  let searchLang = $state<string | null>(null);
+  let pageNo = 1;
+  let seq = 0;
+  const list = $derived(store.ghList);
+  // The chosen language stays in the list even when the other filters leave none of it.
+  const langOptions = $derived(list?.language && !languages.some(([l]) => l === list.language) ? [[list.language, 0] as [string, number], ...languages] : languages);
+  const searching = $derived(!!store.ghQuery);
+
+  async function load(next = false) {
+    const my = next ? seq : ++seq;
+    if (!next) {
+      repos = null;
+      error = null;
+      pageNo = 1;
+    }
     try {
-      const r = await api.ghSearch(q);
-      if (my === seq) repos = r;
+      if (searching) {
+        const r = await api.ghSearch(store.ghQuery, searchLang, sort, next ? pageNo + 1 : 1);
+        if (my !== seq) return;
+        if (next) pageNo++;
+        add(r.repos, next);
+        total = r.total;
+        more = r.more;
+      } else if (list) {
+        const r: GhPage = await api.ghBrowse({ ...$state.snapshot(list), offset: next ? (repos?.length ?? 0) : 0, limit: PAGE });
+        if (my !== seq) return;
+        add(r.repos, next);
+        total = r.total;
+        languages = r.languages;
+        day = r.date;
+        more = (repos?.length ?? 0) < total;
+      }
     } catch (e) {
-      if (my === seq) error = String(e);
+      if (my !== seq) return;
+      if (next) store.showToast(String(e), "error");
+      else error = String(e);
     }
   }
-  // Nada de red hasta que se abre la pestaña (App la monta antes, oculta).
+  function add(v: GhRepo[], next: boolean) {
+    const have = new Set(next ? repos?.map((r) => r.full_name) : []);
+    repos = [...(next ? (repos ?? []) : []), ...v.filter((r) => !have.has(r.full_name))];
+  }
+  async function loadMore() {
+    if (moreBusy || !more || !repos) return;
+    moreBusy = true;
+    await load(true);
+    moreBusy = false;
+  }
+
+  // Nada hasta que se abre la pestaña (App la monta antes, oculta).
+  let key = "";
   $effect(() => {
-    if (store.tab === "github" && store.ghQuery !== shown) load(store.ghQuery);
+    if (store.tab !== "github") return;
+    loadColors();
+    const k = searching ? JSON.stringify([store.ghQuery, sort, searchLang]) : list ? JSON.stringify(list) : "home";
+    if (k === key) return;
+    key = k;
+    if (page) page.scrollTop = 0;
+    if (k === "home") loadHome().catch((e) => (error = String(e)));
+    else load();
+  });
+  // Otra búsqueda empieza sin los filtros de la anterior.
+  let last = "";
+  let nextLang: string | null = null;
+  $effect.pre(() => {
+    if (store.ghQuery !== last) {
+      last = store.ghQuery;
+      sort = "";
+      searchLang = nextLang;
+      nextLang = null;
+    }
   });
 
-  const compact = $derived(new Intl.NumberFormat(i18n.locale, { notation: "compact", maximumFractionDigits: 1 }));
+  /** Las listas del catálogo no gastan consultas: se alargan solas. */
+  function onScroll() {
+    if (!searching && list && page.scrollTop + page.clientHeight > page.scrollHeight - 1400) loadMore();
+  }
+
+  const open = (l: Partial<GhList>) => {
+    store.ghInput = store.ghQuery = "";
+    store.ghList = { category: null, order: "stars", signed: false, language: null, ...l };
+  };
+  const set = (l: Partial<GhList>) => list && (store.ghList = { ...list, ...l });
+  function home() {
+    store.ghInput = store.ghQuery = "";
+    store.ghList = null;
+  }
+  const SORTS = $derived<{ id: GhSort; label: string }[]>([
+    { id: "", label: t("Más parecidos") },
+    { id: "stars", label: t("Más estrellas") },
+    { id: "updated", label: t("Recién actualizados") },
+    { id: "forks", label: t("Más copiados") },
+  ]);
+  const COMMON = ["C", "C#", "C++", "Dart", "Go", "Java", "JavaScript", "Kotlin", "Python", "Rust", "Swift", "TypeScript", "Vala", "Zig"];
+  const topic = $derived(store.ghQuery.match(/^topic:([\w-]+)$/)?.[1]);
+  /** Lo mismo que se está viendo, pero en todo GitHub. */
+  const TOPIC: Record<string, string> = { Game: "game", AudioVideo: "music", Graphics: "graphics", Office: "productivity", Network: "network", Development: "developer-tools", Education: "education", Science: "science", System: "system", Utility: "utility" };
+  function wider() {
+    if (!list) return;
+    nextLang = list.language;
+    store.searchGithub(`topic:${list.category ? TOPIC[list.category] : "appimage"} topic:linux`);
+  }
 </script>
 
-<div class="page">
+<div class="page" bind:this={page} onscroll={onScroll}>
   <p class="caution" role="note">
-    <Icon name="warn" size={22} />
+    <Icon name="warn" size={20} />
     <span>
       <strong>{t("Casi ningún proyecto de GitHub firma sus archivos: podrías descargar algo malicioso.")}</strong>
       {t("Asegúrate de que confías en el autor antes de instalar nada. Tener muchas estrellas no significa que sea seguro.")}
     </span>
   </p>
 
-  <h1 class="page-title">{store.ghQuery ? t("Resultados en GitHub") : t("Proyectos con AppImage")}</h1>
-  <p class="muted lead">
-    {#if store.ghQuery && repos}{tn(repos.length, "{n} resultado para «{query}»", "{n} resultados para «{query}»", { query: store.ghQuery })}
-    {:else}{t("Busca por nombre arriba, o pega la dirección de un proyecto.")}{/if}
-  </p>
+  <div class="chips cats">
+    <button class="chip" class:on={!list && !searching} aria-pressed={!list && !searching} onclick={home}><Icon name="compass" size={16} />{t("Destacados")}</button>
+    <button class="chip" class:on={!!list && !list.category && !searching} aria-pressed={!!list && !list.category && !searching} onclick={() => open({})}><Icon name="grid" size={16} />{t("Todos")}</button>
+    {#each CATEGORIES as c}
+      <button class="chip" class:on={list?.category === c.id && !searching} aria-pressed={list?.category === c.id && !searching} onclick={() => open({ ...(list ?? {}), language: null, category: c.id })}><Icon name={c.icon} size={16} />{t(c.label)}</button>
+    {/each}
+  </div>
+
+  {#if searching}
+    <div class="head">
+      <div>
+        <h1 class="page-title">{topic ? t("Tema: {name}", { name: topic }) : t("Resultados en GitHub")}</h1>
+        <p class="muted">{#if repos}{tn(total, "{n} proyecto", "{n} proyectos", { n: total.toLocaleString(i18n.locale) })}{topic ? "" : ` · «${store.ghQuery}»`}{:else}{t("Buscando en GitHub…")}{/if}</p>
+      </div>
+      <div class="tools">
+        <select bind:value={searchLang} aria-label={t("Lenguaje")}>
+          <option value={null}>{t("Todos los lenguajes")}</option>
+          {#each COMMON as l}<option value={l}>{l}</option>{/each}
+        </select>
+        <select bind:value={sort} aria-label={t("Ordenar")}>{#each SORTS as s}<option value={s.id}>{s.label}</option>{/each}</select>
+      </div>
+    </div>
+  {:else if list}
+    <div class="head">
+      <div>
+        <h1 class="page-title">{list.category ? categoryLabel(list.category) : t("Todos los proyectos")}</h1>
+        <p class="muted">{#if repos}{tn(total, "{n} proyecto que se puede instalar aquí", "{n} proyectos que se pueden instalar aquí", { n: total.toLocaleString(i18n.locale) })}{:else}&nbsp;{/if}</p>
+      </div>
+      <div class="tools">
+        <button class="chip" class:on={list.signed} aria-pressed={list.signed} title={t("El proyecto publica una firma o un certificado de origen. Linux Store avisa de que existe, pero no la comprueba.")} onclick={() => set({ signed: !list.signed })}><Icon name="shield" size={16} />{t("Publican firma")}</button>
+        <select bind:value={() => list.language, (v) => set({ language: v })} aria-label={t("Lenguaje")}>
+          <option value={null}>{t("Todos los lenguajes")}</option>
+          {#each langOptions as [l, n]}<option value={l}>{l} ({n})</option>{/each}
+        </select>
+        <select bind:value={() => list.order, (v) => set({ order: v })} aria-label={t("Ordenar")}>{#each ORDERS as o}<option value={o.id}>{t(o.label)}</option>{/each}</select>
+      </div>
+    </div>
+  {/if}
 
   {#if error}
     <div class="empty">
       <Icon name="warn" />
       <p class="selectable">{error}</p>
-      <button class="btn tonal" onclick={() => load(store.ghQuery)}>{t("Reintentar")}</button>
+      <button class="btn tonal" onclick={() => (searching || list ? load() : loadHome())}>{t("Reintentar")}</button>
     </div>
+  {:else if !searching && !list}
+    {#each shelves as s (s.id)}
+      <Shelf title={s.title} items={s.repos} min={300} onmore={() => open(s.list)}>
+        {#snippet card(r: GhRepo)}<RepoCard repo={r} animate={false} />{/snippet}
+      </Shelf>
+    {:else}<div style="height:24px"></div><SkeletonGrid />{/each}
   {:else if !repos}
     <SkeletonGrid />
   {:else if !repos.length}
-    <div class="empty"><Icon name="box" /><p>{t("Sin resultados para «{query}».", { query: store.ghQuery })}</p></div>
+    <div class="empty">
+      <Icon name="box" />
+      <p>{searching ? t("Sin resultados para «{query}».", { query: store.ghQuery }) : t("Nada que mostrar con estos filtros.")}</p>
+      {#if !searching}<button class="btn tonal" onclick={wider}><Icon name="search" size={18} />{t("Buscar más en todo GitHub")}</button>{/if}
+    </div>
   {:else}
-    <div class="grid">
-      {#each repos as r, i (r.full_name)}
-        <button class="repo" style="--i:{Math.min(i, 24)}" onclick={() => (store.repo = r.full_name)}>
-          <AppIcon src={r.avatar} name={r.name} size={44} />
-          <span class="meta">
-            <span class="name">{r.name}</span>
-            <span class="owner">{r.owner}</span>
-            <span class="summary">{r.description}</span>
-            <span class="facts">
-              {tn(r.stars, "{n} estrella", "{n} estrellas", { n: compact.format(r.stars) })}
-              {#if r.archived}<span class="badge">{t("Archivado")}</span>{/if}
-            </span>
-          </span>
-        </button>
-      {/each}
+    <div class="grid repos">
+      {#each repos as r, i (r.full_name)}<RepoCard repo={r} index={i % PAGE} />{/each}
+    </div>
+    <div class="end">
+      {#if more}<button class="btn tonal" disabled={moreBusy} onclick={loadMore}>{moreBusy ? t("Cargando…") : t("Cargar más")}</button>
+      {:else if !searching}<button class="btn tonal" onclick={wider}><Icon name="search" size={18} />{t("Buscar más en todo GitHub")}</button>{/if}
     </div>
   {/if}
+  {#if !searching && day}<p class="muted foot">{t("Lista reunida el {date}. Al abrir un proyecto se consultan sus datos de ahora.", { date: date(day) })}</p>{/if}
 </div>
 
 {#if store.repo}
@@ -85,14 +230,15 @@
 <style>
   .caution {
     display: flex;
-    gap: 14px;
+    gap: 12px;
     align-items: start;
-    margin-bottom: 28px;
-    padding: 14px 18px;
+    margin-bottom: 18px;
+    padding: 11px 16px;
     border-radius: var(--radius-m);
     background: var(--error-container);
     color: var(--on-error-container);
-    line-height: 1.5;
+    font-size: 13.5px;
+    line-height: 1.45;
   }
   .caution :global(svg) {
     flex: none;
@@ -100,80 +246,41 @@
   .caution strong {
     font-weight: 600;
   }
-  .lead {
-    margin: 4px 0 18px;
-  }
-  .repo {
+  .head {
     display: flex;
-    gap: 14px;
-    align-items: start;
-    min-width: 0;
-    height: 148px;
-    padding: 16px;
-    text-align: left;
-    border-radius: var(--radius-m);
-    background: var(--surface-container-low);
-    box-shadow: var(--shadow-card);
-    overflow: hidden;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 148px;
-    transition:
-      transform var(--t-med) var(--ease-emph),
-      background-color var(--t-fast) var(--ease),
-      box-shadow var(--t-med) var(--ease);
-    animation: appear 420ms var(--ease-emph) backwards;
-    animation-delay: calc(var(--i) * 22ms);
+    flex-wrap: wrap;
+    gap: 14px 24px;
+    align-items: end;
+    justify-content: space-between;
+    margin: 26px 0 18px;
   }
-  :global(html.pi) .repo:hover {
-    transform: translateY(-3px);
-    background: var(--surface-container);
-    box-shadow: var(--shadow-lift);
-  }
-  @keyframes appear {
-    from {
-      opacity: 0;
-      transform: translateY(10px);
-    }
-  }
-  .repo :global(img) {
-    border-radius: 12px;
-  }
-  .meta {
-    display: grid;
-    flex: 1;
-    min-width: 0;
-  }
-  .name {
-    font-size: 15px;
-    font-weight: 600;
-  }
-  .owner {
-    font-size: 12px;
-    color: var(--on-surface-variant);
-  }
-  .name,
-  .owner {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .summary {
-    display: -webkit-box;
-    margin-top: 6px;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    font-size: 13px;
-    line-height: 1.35;
-    color: var(--on-surface-variant);
-  }
-  .facts {
+  .tools {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
-    align-items: center;
-    margin-top: 8px;
-    font-size: 12px;
-    color: var(--on-surface-variant);
+  }
+  select {
+    height: 32px;
+    max-width: 220px;
+    padding: 0 10px;
+    border: 1px solid var(--outline-variant);
+    border-radius: 10px;
+    background: var(--surface-container);
+    color: var(--on-surface);
+    font: inherit;
+    font-size: 13px;
+  }
+  .repos {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  }
+  .end {
+    display: grid;
+    place-items: center;
+    margin-top: 28px;
+  }
+  .foot {
+    margin-top: 28px;
+    font-size: 12.5px;
+    text-align: center;
   }
 </style>

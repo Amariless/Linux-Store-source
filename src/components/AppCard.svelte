@@ -70,7 +70,7 @@
   }
   :global(html.pi) .app-card:hover {
     transform: translateY(-3px);
-    background: var(--surface-container);
+    background: var(--card-hover);
     box-shadow: var(--shadow-lift);
   }
   :global(html.pi) .app-card:hover :global(img) {
