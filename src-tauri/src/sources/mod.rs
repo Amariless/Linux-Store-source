@@ -15,6 +15,9 @@ use std::path::PathBuf;
 /// Actualizaciones, avisos y lo que hay que descargar en total (si se sabe).
 pub type SizedUpdates = (Vec<UpdateInfo>, Vec<String>, Option<u64>);
 
+/// Recibe cada tanda del catálogo (y la guarda en el índice).
+pub type Sink<'a> = &'a mut dyn FnMut(Vec<AppEntry>) -> Result<(), String>;
+
 pub trait Source: Send + Sync {
     fn kind(&self) -> SourceKind;
     /// ¿Está el gestor instalado en este sistema?
@@ -23,6 +26,11 @@ pub trait Source: Send + Sync {
     /// None = refrescar según antigüedad.
     fn catalog_stamp(&self) -> Option<String>;
     fn load_catalog(&self) -> Result<Vec<AppEntry>, String>;
+    /// El catálogo por tandas, según se va leyendo: lo primero que llega ya
+    /// se puede enseñar y nunca está entero en memoria.
+    fn load_batches(&self, sink: Sink) -> Result<(), String> {
+        sink(self.load_catalog()?)
+    }
     /// (id, versión) de lo instalado explícitamente por el usuario.
     fn installed(&self) -> Result<Vec<InstalledApp>, String>;
     /// Actualizaciones disponibles + notas para el usuario.
@@ -163,6 +171,16 @@ pub fn system_appstream(origin_ok: impl Fn(&str) -> bool) -> HashMap<String, Com
                 map.entry(p).or_insert(c);
             }
         }
+    }
+    // Debian, Ubuntu y Mint publican el mismo catálogo en YAML (DEP-11).
+    for f in crate::dep11::files() {
+        crate::dep11::parse_file(&f, |c| {
+            if origin_ok(&c.origin) {
+                if let Some(p) = c.pkgname.clone() {
+                    map.entry(p).or_insert(c);
+                }
+            }
+        });
     }
     map
 }

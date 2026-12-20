@@ -58,8 +58,16 @@
     if (shown === null || loadingMore) return;
     loadingMore = true;
     const my = seq;
-    const l = await fetch(shown, list.length).catch(() => []);
-    loadingMore = false;
+    let l: AppEntry[];
+    try {
+      l = await fetch(shown, list.length);
+    } catch (e) {
+      more = false;
+      store.showToast(String(e), "error");
+      return;
+    } finally {
+      loadingMore = false;
+    }
     if (my !== seq) return;
     list = [...list, ...l];
     more = l.length === PAGE;
@@ -101,6 +109,13 @@
     {/each}
   </div>
 
+  {#if store.catalogErrors.length && !store.catalogLoading && store.env?.sources.some((s) => s.status.count > 0)}
+    <div class="stale" role="status">
+      <Icon name="warn" size={16} />
+      <span>{t("{sources} no se ha podido actualizar: se muestra lo último que se guardó.", { sources: store.catalogErrors.map((e) => e.label).join(", ") })}</span>
+      <button class="btn small text" title={store.catalogErrors.map((e) => e.error).join("\n")} onclick={() => store.reloadCatalog()}>{t("Reintentar")}</button>
+    </div>
+  {/if}
   {#if failed}
     <div class="empty">
       <Icon name="warn" />
@@ -133,6 +148,20 @@
 {/if}
 
 <style>
+  .stale {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 16px;
+    padding: 4px 6px 4px 14px;
+    border-radius: 12px;
+    background: var(--surface-container);
+    color: var(--on-surface-variant);
+    font-size: 13px;
+  }
+  .stale span {
+    flex: 1;
+  }
   .browse.hidden {
     visibility: hidden;
   }

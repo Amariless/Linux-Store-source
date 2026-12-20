@@ -369,7 +369,7 @@ impl Source for Pacman {
         let mut notes = vec![];
         let text = if let Some(cu) = system_bin("checkupdates") {
             // checkupdates sincroniza en una copia temporal: no toca el sistema.
-            let (code, out, err) = run_capture(&CommandSpec::new(cu, &["--nocolor"]))?;
+            let (code, out, err) = crate::exec::run_capture_for(&CommandSpec::new(cu, &["--nocolor"]), crate::exec::NETWORK_TIMEOUT)?;
             match code {
                 0 | 2 => out,
                 _ => return Err(tr!("checkupdates falló: {a}", a = err.trim())),

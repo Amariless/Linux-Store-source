@@ -12,7 +12,7 @@
   const check = () => store.checkUpdates();
 
   $effect(() => {
-    if (!store.updates && !store.updatesLoading) check();
+    if (store.env && !store.updates && !store.updatesLoading) check();
   });
 
   const groups = $derived.by(() => {
@@ -86,7 +86,7 @@
     <div>
       <h1 class="page-title">{t("Actualizaciones")}</h1>
       <p class="muted">
-        {#if loading}{t("Comprobando…")}{:else if report}{report.updates.length === 0
+        {#if loading}{report?.updates.length ? tn(report.updates.length, "{n} actualización disponible", "{n} actualizaciones disponibles") + " · " : ""}{t("Comprobando {sources}…", { sources: store.updatesWaiting.map((k) => SOURCE_SHORT[k]).join(", ") })}{:else if report}{report.updates.length === 0
             ? t("Todo está al día")
             : tn(report.updates.length, "{n} actualización disponible", "{n} actualizaciones disponibles") + (total ? ` · ${t("{size} de descarga", { size: bytes(total) })}` : "")}{/if}
       </p>
@@ -108,6 +108,8 @@
     {#each Array(2) as _}
       <div class="group card"><div class="skeleton" style="height:18px;width:30%;margin-bottom:14px"></div>{#each Array(4) as _}<div class="skeleton" style="height:12px;margin:10px 0;width:70%"></div>{/each}</div>
     {/each}
+  {:else if report && report.updates.length === 0 && (loading || store.updatesFailed)}
+    <!-- Aún no se puede decir que todo esté al día. -->
   {:else if report && report.updates.length === 0}
     <div class="empty"><Icon name="check" /><p>{t("No hay actualizaciones pendientes.")}</p></div>
   {:else}
@@ -290,6 +292,9 @@
   }
   .row {
     padding: 6px 4px;
+    /* Pueden ser cientos: las que no se ven no se pintan. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 32px;
   }
   .who {
     display: flex;

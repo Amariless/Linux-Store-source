@@ -2,7 +2,7 @@
 //! (cambian los nombres de algunas etiquetas de --queryformat).
 
 use super::*;
-use crate::exec::{run_capture, system_bin, valid_repo_name, valid_rpm_name, CommandSpec};
+use crate::exec::{run_capture, run_capture_for, NETWORK_TIMEOUT, system_bin, valid_repo_name, valid_rpm_name, CommandSpec};
 use crate::pgp;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -169,7 +169,7 @@ impl Dnf {
         if cache_only {
             args.insert(1, "-C");
         }
-        let (code, out, err) = run_capture(&CommandSpec::new(self.bin()?, &args))?;
+        let (code, out, err) = run_capture_for(&CommandSpec::new(self.bin()?, &args), NETWORK_TIMEOUT)?;
         if code != 0 {
             return Err(err);
         }
@@ -279,7 +279,7 @@ impl Source for Dnf {
 
     fn updates(&self) -> Result<(Vec<UpdateInfo>, Vec<String>), String> {
         let sub = if self.dnf5 { "check-upgrade" } else { "check-update" };
-        let (code, out, err) = run_capture(&CommandSpec::new(self.bin()?, &[sub, "-q"]))?;
+        let (code, out, err) = run_capture_for(&CommandSpec::new(self.bin()?, &[sub, "-q"]), NETWORK_TIMEOUT)?;
         // 100 = hay actualizaciones, 0 = ninguna.
         if code != 0 && code != 100 {
             return Err(err);

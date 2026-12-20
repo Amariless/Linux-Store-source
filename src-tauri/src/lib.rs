@@ -8,6 +8,7 @@
 pub mod i18n;
 pub mod appstream;
 pub mod commands;
+pub mod dep11;
 pub mod desktop;
 pub mod distro;
 pub mod exec;
@@ -118,6 +119,7 @@ pub fn run() {
                     index::Index::open(&index_path)
                 })
                 .map_err(|e| tr!("No se pudo abrir el índice: {e}", e = e))?;
+            let writer = index::Index::open(&index_path).map_err(|e| tr!("No se pudo abrir el índice: {e}", e = e))?;
 
             let h_emit = handle.clone();
             let h_done = handle.clone();
@@ -128,7 +130,9 @@ pub fn run() {
                 Arc::new(move |kind, _ok| {
                     if let Some(st) = STATE.get() {
                         if let Some(src) = st.sources.iter().find(|s| s.kind() == kind) {
-                            commands::refresh_installed(&h_done, st, src);
+                            if let Err(e) = commands::refresh_installed(&h_done, st, src, true) {
+                                commands::note_error(&h_done, st, kind.as_str(), e);
+                            }
                         }
                     }
                 }),
@@ -138,6 +142,7 @@ pub fn run() {
                 sources: build_sources(distro.family),
                 distro: distro.clone(),
                 index: Mutex::new(index),
+                writer: Mutex::new(writer),
                 jobs,
                 allowed_media: Mutex::new(Default::default()),
                 status: Mutex::new(Default::default()),
@@ -149,6 +154,7 @@ pub fn run() {
                 details: Mutex::new(Default::default()),
                 reviews: Mutex::new(Default::default()),
                 refreshing: Default::default(),
+                refresh_again: Default::default(),
             });
             let _ = STATE.set(state.clone());
             app.manage(state.clone());
@@ -230,6 +236,7 @@ pub fn run() {
             commands::search,
             commands::browse,
             commands::home,
+            commands::home_shot,
             commands::app_update_check,
             commands::app_update_install,
             commands::app_restart,

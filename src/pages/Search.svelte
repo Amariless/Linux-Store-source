@@ -8,6 +8,7 @@
 
   let results = $state<AppEntry[]>([]);
   let searched = $state("");
+  let failed = $state<string | null>(null);
   let onlyApps = $state(true);
   let seq = 0;
 
@@ -24,11 +25,14 @@
     }
     // El índice es local: sin red ni espera real; solo un respiro al teclear.
     const t = setTimeout(async () => {
-      const r = await api.search(q, srcs);
-      if (my === seq) {
-        results = r;
-        searched = q;
+      try {
+        const r = await api.search(q, srcs);
+        if (my === seq) results = r;
+        failed = null;
+      } catch (e) {
+        failed = String(e);
       }
+      if (my === seq) searched = q;
     }, 40);
     return () => clearTimeout(t);
   });
@@ -49,6 +53,14 @@
 
   {#if !searched}
     <!-- La búsqueda local tarda milisegundos: no hace falta un aviso. -->
+  {:else if failed}
+    <div class="empty">
+      <Icon name="warn" />
+      <p>{t("No se pudo buscar.")}</p>
+      <p class="muted small">{failed}</p>
+    </div>
+  {:else if shown.length === 0 && store.catalogLoading}
+    <p class="muted" role="status">{t("El catálogo aún se está cargando: los resultados aparecerán solos.")}</p>
   {:else if shown.length === 0}
     <div class="empty">
       <Icon name="box" />

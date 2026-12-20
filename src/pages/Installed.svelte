@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t, tn } from "../lib/i18n.svelte";
-  import { api, type InstalledApp, type LocalApp, type Orphan } from "../lib/api";
+  import { api, type InstalledApp, type LocalApp, type Orphan, type SourceKind } from "../lib/api";
   import { bytes, SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import AppIcon from "../components/AppIcon.svelte";
@@ -8,7 +8,19 @@
   import LocalRemoveDialog from "../components/LocalRemoveDialog.svelte";
   import SourceFilter from "../components/SourceFilter.svelte";
 
-  let apps = $state<InstalledApp[] | null>(null);
+  /** Lo instalado de cada fuente, según va contestando. */
+  let bySource = $state.raw<Partial<Record<SourceKind, InstalledApp[]>>>({});
+  let errors = $state.raw<Partial<Record<SourceKind, string>>>({});
+  const waiting = $derived(store.available.filter((k) => !bySource[k] && !errors[k]));
+  const apps = $derived(
+    store.env && waiting.length < store.available.length
+      ? Object.values(bySource)
+          .flat()
+          // Primero las que tienen icono (apps de escritorio), luego por nombre.
+          .sort((a, b) => Number(!!b.icon) - Number(!!a.icon) || a.name.localeCompare(b.name))
+      : null,
+  );
+  let retry = $state(0);
   let local = $state<LocalApp[]>([]);
   /** Restos de AppImages que ya no están. */
   let orphans = $state<Orphan[]>([]);
@@ -22,7 +34,16 @@
   $effect(() => {
     store.installedTick;
     store.catalogTick;
-    api.installed().then((a) => (apps = a));
+    retry;
+    for (const k of store.available) {
+      api.installed(k).then(
+        (list) => {
+          bySource = { ...bySource, [k]: list };
+          if (errors[k]) errors = { ...errors, [k]: undefined };
+        },
+        (e) => (errors = { ...errors, [k]: String(e) }),
+      );
+    }
     api.localApps().then((l) => (local = l), () => (local = []));
     api.orphans().then((o) => (orphans = o), () => (orphans = []));
   });
@@ -95,11 +116,18 @@
     </div>
   </div>
 
+  {#each store.available.filter((k) => errors[k]) as k (k)}
+    <div class="failed" role="alert">
+      <Icon name="warn" size={16} />
+      <span>{t("No se pudo leer lo instalado con {source}: {error}", { source: SOURCE_SHORT[k], error: errors[k] ?? "" })}</span>
+      <button class="btn small text" onclick={() => retry++}>{t("Reintentar")}</button>
+    </div>
+  {/each}
   {#if apps === null}
     <div class="list">
       {#each Array(8) as _}<div class="row card"><div class="skeleton" style="width:44px;height:44px;border-radius:12px"></div><div class="skeleton" style="height:14px;width:30%"></div></div>{/each}
     </div>
-  {:else if shown.length === 0 && mine.length === 0}
+  {:else if shown.length === 0 && mine.length === 0 && !waiting.length}
     <div class="empty"><Icon name="grid" /><p>{t("Nada que mostrar con estos filtros.")}</p></div>
   {:else}
     {#if mine.length}
@@ -183,11 +211,32 @@
           {/if}
         </div>
       {/each}
+      {#if waiting.length}
+        <div class="row card"><div class="skeleton" style="width:44px;height:44px;border-radius:12px"></div><div class="muted small" role="status">{t("Leyendo {sources}…", { sources: waiting.map((k) => SOURCE_SHORT[k]).join(", ") })}</div></div>
+      {/if}
     </div>
   {/if}
 </div>
 
 <style>
+  .failed {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 6px 6px 6px 14px;
+    border-radius: 12px;
+    background: var(--error-container);
+    color: var(--on-error-container);
+    font-size: 13px;
+  }
+  .failed span {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .failed .btn {
+    color: inherit;
+  }
   .head {
     display: flex;
     justify-content: space-between;

@@ -20,7 +20,7 @@
 
   async function reload() {
     try {
-      await api.refresh(true);
+      await store.reloadCatalog();
       store.showToast(t("Recargando el catálogo… Las listas se actualizan solas al terminar."));
     } catch (e) {
       store.showToast(String(e), "error");

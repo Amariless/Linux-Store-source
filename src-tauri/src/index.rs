@@ -7,6 +7,8 @@ use std::path::Path;
 
 pub struct Index {
     conn: Connection,
+    /// Filas cambiadas desde que se preguntó por última vez (ver `take_dirty`).
+    dirty: std::cell::Cell<u64>,
 }
 
 const SCHEMA: &str = r#"
@@ -51,11 +53,26 @@ CREATE VIRTUAL TABLE IF NOT EXISTS apps_fts USING fts5(
   content='apps', content_rowid='rowid',
   tokenize='unicode61 remove_diacritics 2'
 );
+-- La búsqueda sigue a la tabla fila a fila: el catálogo se guarda por tandas
+-- y nunca hace falta rehacer el índice entero.
+CREATE TRIGGER IF NOT EXISTS apps_ai AFTER INSERT ON apps BEGIN
+  INSERT INTO apps_fts(rowid, name, id, summary, keywords) VALUES(new.rowid, new.name, new.id, new.summary, new.keywords);
+END;
+CREATE TRIGGER IF NOT EXISTS apps_ad AFTER DELETE ON apps BEGIN
+  INSERT INTO apps_fts(apps_fts, rowid, name, id, summary, keywords) VALUES('delete', old.rowid, old.name, old.id, old.summary, old.keywords);
+END;
+CREATE TRIGGER IF NOT EXISTS apps_au AFTER UPDATE OF name, id, summary, keywords ON apps BEGIN
+  INSERT INTO apps_fts(apps_fts, rowid, name, id, summary, keywords) VALUES('delete', old.rowid, old.name, old.id, old.summary, old.keywords);
+  INSERT INTO apps_fts(rowid, name, id, summary, keywords) VALUES(new.rowid, new.name, new.id, new.summary, new.keywords);
+END;
 "#;
+
+/// Lo que ya se ha visto en una importación en curso (por fuente).
+const SEEN: &str = "CREATE TEMP TABLE IF NOT EXISTS seen(uid TEXT PRIMARY KEY, source TEXT NOT NULL) WITHOUT ROWID;";
 
 /// Versión del esquema. Si cambia, el índice (que es solo una caché) se
 /// reconstruye desde cero.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 pub fn uid(source: &str, id: &str) -> String {
     format!("{source}:{id}")
@@ -275,7 +292,12 @@ pub fn merge_duplicates(list: Vec<AppEntry>) -> Vec<AppEntry> {
 impl Index {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
+        // Hay dos conexiones, la que lee y la que escribe: si coinciden, se espera.
+        conn.busy_timeout(std::time::Duration::from_secs(15))?;
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if v == SCHEMA_VERSION {
+            return Ok(Index { conn, dirty: Default::default() });
+        }
         if v == 2 {
             // De la 2 a la 3 solo se añaden columnas: no hace falta volver a
             // descargar Flathub. Las fuentes nativas (locales) se releen para
@@ -286,21 +308,34 @@ impl Index {
                  ALTER TABLE apps ADD COLUMN rating_key TEXT;
                  DELETE FROM meta WHERE key LIKE 'stamp:%';",
             )?;
-        } else if v != SCHEMA_VERSION {
+        } else if v != 3 {
             conn.execute_batch(
                 "DROP TABLE IF EXISTS apps_fts; DROP TABLE IF EXISTS apps; DROP TABLE IF EXISTS installed; DROP TABLE IF EXISTS meta; DROP TABLE IF EXISTS ratings; DROP TABLE IF EXISTS links;",
             )?;
         }
         conn.execute_batch(SCHEMA)?;
+        if v == 2 || v == 3 {
+            // Los disparadores exigen que la búsqueda parta al día.
+            conn.execute("INSERT INTO apps_fts(apps_fts) VALUES('rebuild')", [])?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
-        Ok(Index { conn })
+        Ok(Index { conn, dirty: Default::default() })
+    }
+
+    /// ¿Ha cambiado algo desde la última vez que se preguntó?
+    pub fn take_dirty(&self) -> bool {
+        self.dirty.replace(0) > 0
+    }
+
+    fn touched(&self, rows: usize) {
+        self.dirty.set(self.dirty.get() + rows as u64);
     }
 
     #[cfg(test)]
     pub fn memory() -> Self {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
-        Index { conn }
+        Index { conn, dirty: Default::default() }
     }
 
     pub fn meta(&self, key: &str) -> Option<String> {
@@ -324,18 +359,40 @@ impl Index {
             .unwrap_or(0)
     }
 
-    /// Sustituye el catálogo entero de una fuente en una transacción.
-    pub fn replace_source(&mut self, source: &str, entries: &[AppEntry]) -> rusqlite::Result<()> {
+    /// Empieza a importar el catálogo de una fuente: después, una o más
+    /// tandas con `import_batch` y, si llegó entero, `finish_import`.
+    pub fn begin_import(&self, source: &str) -> rusqlite::Result<()> {
+        self.conn.execute_batch(SEEN)?;
+        self.conn.execute("DELETE FROM seen WHERE source=?1", [source])?;
+        Ok(())
+    }
+
+    /// Guarda una tanda. Cada una es una transacción corta: lo que ya está
+    /// guardado se puede ver mientras llega el resto. Solo se escriben las
+    /// filas que cambian (en un disco lento, casi todo el coste es escribir).
+    pub fn import_batch(&mut self, source: &str, entries: &[AppEntry]) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM apps WHERE source=?1", [source])?;
+        let mut n = 0;
         {
-            let mut st = tx.prepare(
-                "INSERT OR REPLACE INTO apps(uid,source,id,name,summary,version,category,icon,repo,desktop,popularity,keywords,appstream_id,extra)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            let mut seen = tx.prepare_cached("INSERT OR IGNORE INTO seen(uid, source) VALUES(?1,?2)")?;
+            // El grupo inicial es el id AppStream; compute_groups lo afina. En
+            // una fila que ya existe no se toca: no hay duplicados a medias.
+            let mut st = tx.prepare_cached(
+                "INSERT INTO apps(uid,source,id,name,summary,version,category,icon,repo,desktop,popularity,keywords,appstream_id,extra,grp)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,lower(?13))
+                 ON CONFLICT(uid) DO UPDATE SET name=excluded.name, summary=excluded.summary, version=excluded.version,
+                   category=excluded.category, icon=excluded.icon, repo=excluded.repo, desktop=excluded.desktop,
+                   popularity=CASE WHEN excluded.source='flatpak' THEN excluded.popularity ELSE popularity END,
+                   keywords=excluded.keywords, appstream_id=excluded.appstream_id, extra=excluded.extra
+                 WHERE (name, summary, version, category, icon, repo, desktop, keywords, appstream_id, extra)
+                   IS NOT (excluded.name, excluded.summary, excluded.version, excluded.category, excluded.icon, excluded.repo, excluded.desktop, excluded.keywords, excluded.appstream_id, excluded.extra)
+                   OR (excluded.source='flatpak' AND abs(popularity-excluded.popularity) > 0.002)",
             )?;
             for e in entries {
-                st.execute(params![
-                    uid(source, &e.id),
+                let uid = uid(source, &e.id);
+                seen.execute([&uid, source])?;
+                n += st.execute(params![
+                    uid,
                     source,
                     e.id,
                     e.name,
@@ -352,8 +409,27 @@ impl Index {
                 ])?;
             }
         }
-        tx.execute("INSERT INTO apps_fts(apps_fts) VALUES('rebuild')", [])?;
         tx.commit()?;
+        self.touched(n);
+        Ok(())
+    }
+
+    /// El catálogo ha llegado entero: se quita lo que ya no está en él.
+    pub fn finish_import(&mut self, source: &str) -> rusqlite::Result<()> {
+        let n = self.conn.execute(
+            "DELETE FROM apps WHERE source=?1 AND COALESCE(repo, '')<>'local' AND uid NOT IN (SELECT uid FROM seen WHERE source=?1)",
+            [source],
+        )?;
+        self.conn.execute("DELETE FROM seen WHERE source=?1", [source])?;
+        self.touched(n);
+        Ok(())
+    }
+
+    /// Sustituye el catálogo entero de una fuente de una vez.
+    pub fn replace_source(&mut self, source: &str, entries: &[AppEntry]) -> rusqlite::Result<()> {
+        self.begin_import(source)?;
+        self.import_batch(source, entries)?;
+        self.finish_import(source)?;
         self.compute_groups();
         Ok(())
     }
@@ -368,6 +444,19 @@ impl Index {
     }
 
     pub fn replace_installed(&mut self, source: &str, items: &[(String, String)]) -> rusqlite::Result<()> {
+        let mut old: Vec<(String, String)> = self
+            .conn
+            .prepare_cached("SELECT uid, version FROM installed WHERE source=?1")?
+            .query_map([source], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut new: Vec<(String, String)> = items.iter().map(|(id, v)| (uid(source, id), v.clone())).collect();
+        old.sort();
+        new.sort();
+        new.dedup_by(|a, b| a.0 == b.0);
+        if old == new {
+            return Ok(());
+        }
+        self.touched(1);
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM installed WHERE source=?1", [source])?;
         {
@@ -393,23 +482,23 @@ impl Index {
     }
 
     /// Búsqueda. `sources` vacío = todas.
-    pub fn search(&self, query: &str, sources: &[String], limit: usize) -> Vec<AppEntry> {
-        let Some(q) = fts_query(query) else { return vec![] };
-        let mut rows = self.search_rows(&q, query, sources, limit);
+    pub fn search(&self, query: &str, sources: &[String], limit: usize) -> rusqlite::Result<Vec<AppEntry>> {
+        let Some(q) = fts_query(query) else { return Ok(vec![]) };
+        let mut rows = self.search_rows(&q, query, sources, limit)?;
         // Con pocas apps que tengan todas las palabras, se completa con las que
         // tienen alguna (bm25 deja primero las que tienen más).
         if rows.iter().filter(|e| e.desktop).count() < 12 {
             if let Some(any) = fts_query_any(query) {
                 let seen: std::collections::HashSet<String> = rows.iter().map(|e| uid(&e.source, &e.id)).collect();
-                let more = self.search_rows(&any, query, sources, limit);
+                let more = self.search_rows(&any, query, sources, limit)?;
                 rows.extend(more.into_iter().filter(|e| !seen.contains(&uid(&e.source, &e.id))));
                 rows.truncate(limit);
             }
         }
-        merge_duplicates(rows)
+        Ok(merge_duplicates(rows))
     }
 
-    fn search_rows(&self, q: &str, query: &str, sources: &[String], limit: usize) -> Vec<AppEntry> {
+    fn search_rows(&self, q: &str, query: &str, sources: &[String], limit: usize) -> rusqlite::Result<Vec<AppEntry>> {
         let lower = query.trim().to_lowercase();
         let src_filter = source_filter(sources);
         // bm25: menor es mejor. Se premia que sea app de escritorio, la
@@ -422,20 +511,19 @@ impl Index {
                        - (CASE WHEN lower(a.name)=?2 OR lower(a.id)=?2 THEN 20.0 ELSE 0 END))
              LIMIT ?3"
         );
-        let Ok(mut st) = self.conn.prepare(&sql) else { return vec![] };
-        st.query_map(params![q, lower, limit as i64], row_to_entry).map(|it| it.flatten().collect()).unwrap_or_default()
+        self.conn.prepare_cached(&sql)?.query_map(params![q, lower, limit as i64], row_to_entry)?.collect()
     }
 
     /// Apps de escritorio para Explorar, por categoría (o todas) y popularidad.
     /// Una fila por app: si está en varias fuentes gana la instalada y, si no,
     /// el repositorio nativo; las demás van en `also`.
-    pub fn browse(&self, category: Option<&str>, sources: &[String], limit: usize, offset: usize) -> Vec<AppEntry> {
+    pub fn browse(&self, category: Option<&str>, sources: &[String], limit: usize, offset: usize) -> rusqlite::Result<Vec<AppEntry>> {
         self.browse_sorted(category, sources, limit, offset, "popular")
     }
 
     /// Como browse, con orden: "popular", "rating" (mejor valoradas, con la
     /// media corregida por número de votos) o "name".
-    pub fn browse_sorted(&self, category: Option<&str>, sources: &[String], limit: usize, offset: usize, order: &str) -> Vec<AppEntry> {
+    pub fn browse_sorted(&self, category: Option<&str>, sources: &[String], limit: usize, offset: usize, order: &str) -> rusqlite::Result<Vec<AppEntry>> {
         let src_filter = source_filter(sources);
         // Valores fijos: nunca se interpola texto del frontend.
         let order_by = match order {
@@ -462,16 +550,14 @@ impl Index {
              ORDER BY {order_by}
              LIMIT ?2 OFFSET ?3"
         );
-        let Ok(mut st) = self.conn.prepare(&sql) else { return vec![] };
-        st.query_map(params![category, limit as i64, offset as i64], |r| {
+        self.conn.prepare_cached(&sql)?.query_map(params![category, limit as i64, offset as i64], |r| {
             let mut e = row_to_entry(r)?;
             let srcs: String = r.get(16)?;
             e.also = srcs.split(',').filter(|s| *s != e.source).map(String::from).collect();
             e.also.dedup();
             Ok(e)
-        })
-        .map(|it| it.flatten().collect())
-        .unwrap_or_default()
+        })?
+        .collect()
     }
 
     /// ¿Esta URL es el icono de alguna entrada del catálogo?
@@ -494,7 +580,7 @@ impl Index {
     /// Después las fuentes nativas toman la popularidad de Flathub.
     pub fn compute_groups(&self) {
         let _ = self.conn.execute_batch(
-            "UPDATE apps SET grp = CASE WHEN appstream_id IS NOT NULL THEN lower(appstream_id) ELSE NULL END;",
+            "UPDATE apps SET grp = lower(appstream_id) WHERE grp IS NOT lower(appstream_id);",
         );
         let candidates: Vec<(String, String, String)> = self
             .conn
@@ -551,13 +637,22 @@ impl Index {
                 [],
             )
             .unwrap_or(0);
-        if borrowed + own > 0 {
-            let _ = self.conn.execute("INSERT INTO apps_fts(apps_fts) VALUES('rebuild')", []);
-        }
+        self.touched(borrowed + own);
+        // DEP-11 no siempre trae un icono que se pueda bajar: el de Flathub.
+        let icons = self
+            .conn
+            .execute(
+                "UPDATE apps SET icon = (SELECT f.icon FROM apps f WHERE f.source='flatpak' AND f.grp=apps.grp AND f.icon IS NOT NULL LIMIT 1)
+                 WHERE source<>'flatpak' AND icon IS NULL AND grp IN (SELECT grp FROM apps WHERE source='flatpak' AND icon IS NOT NULL)",
+                [],
+            )
+            .unwrap_or(0);
+        self.touched(icons);
         let _ = self.conn.execute_batch(
             "UPDATE apps SET popularity = COALESCE((SELECT max(b.popularity) FROM apps b
                  WHERE b.source='flatpak' AND b.grp=apps.grp), 0)
-             WHERE source<>'flatpak' AND grp IS NOT NULL;",
+             WHERE source<>'flatpak' AND grp IS NOT NULL
+               AND popularity IS NOT COALESCE((SELECT max(b.popularity) FROM apps b WHERE b.source='flatpak' AND b.grp=apps.grp), 0);",
         );
         self.apply_ratings();
     }
@@ -611,12 +706,15 @@ impl Index {
                 all.extend(rows.flatten());
             }
         }
-        // (uid, fuente, id, id AppStream, extra, .desktop enlazado)
-        type Row = (String, String, String, Option<String>, Option<String>, Option<String>);
+        // (uid, fuente, id, id AppStream, .desktop propio y enlazado, valoración puesta)
+        type Row = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, u32);
         let rows: Vec<Row> = self
             .conn
-            .prepare("SELECT uid, source, id, appstream_id, extra, (SELECT l.desktop_id FROM links l WHERE l.uid=apps.uid) FROM apps WHERE desktop=1")
-            .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect())
+            .prepare(
+                "SELECT uid, source, id, appstream_id, CASE WHEN json_valid(extra) THEN json_extract(extra, '$.launchable') END,
+                   (SELECT l.desktop_id FROM links l WHERE l.uid=apps.uid), rating_key, rating_n FROM apps WHERE desktop=1",
+            )
+            .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?.collect())
             .unwrap_or_default();
         // Flathub y ODRS no siempre coinciden en mayúsculas
         // (`org.mozilla.firefox` frente a `org.mozilla.Firefox`). Para Flatpak
@@ -631,9 +729,9 @@ impl Index {
             }
         }
         let Ok(tx) = self.conn.unchecked_transaction() else { return };
-        let _ = tx.execute("UPDATE apps SET rating=NULL, rating_n=0, rating_key=NULL WHERE rating_key IS NOT NULL", []);
-        for (uid, source, id, asid, extra, link) in rows {
-            let mut keys = rating_keys(&source, &id, asid.as_deref(), extra.as_deref(), link.as_deref());
+        let mut n = 0;
+        for (uid, source, id, asid, launchable, link, old_key, old_n) in rows {
+            let mut keys = rating_keys(&source, &id, asid.as_deref(), launchable.as_deref(), link.as_deref());
             if source == "flatpak" {
                 for k in [id.to_lowercase(), format!("{}.desktop", id.to_lowercase())] {
                     if let Some(real) = lower.get(&k) {
@@ -645,14 +743,18 @@ impl Index {
                 .iter()
                 .filter_map(|k| all.get(k).and_then(|s| Rating::from_stars(k, *s)))
                 .max_by_key(|r| r.total);
-            if let Some(r) = best {
-                let _ = tx.execute(
-                    "UPDATE apps SET rating=?1, rating_n=?2, rating_key=?3 WHERE uid=?4",
-                    params![r.average as f64, r.total, r.key, uid],
-                );
+            if best.as_ref().map(|r| (r.key.as_str(), r.total)) == old_key.as_deref().map(|k| (k, old_n)) {
+                continue;
             }
+            n += tx
+                .execute(
+                    "UPDATE apps SET rating=?1, rating_n=?2, rating_key=?3 WHERE uid=?4",
+                    params![best.as_ref().map(|r| r.average as f64), best.as_ref().map_or(0, |r| r.total), best.as_ref().map(|r| &r.key), uid],
+                )
+                .unwrap_or(0);
         }
         let _ = tx.commit();
+        self.touched(n);
     }
 
     /// App de Flathub que corresponde a un paquete nativo, según sus
@@ -715,7 +817,6 @@ impl Index {
             return Ok(());
         }
         let tx = self.conn.transaction()?;
-        let before: i64 = tx.query_row("SELECT count(*) FROM apps WHERE source=?1 AND repo='local'", [source], |r| r.get(0))?;
         tx.execute("DELETE FROM apps WHERE source=?1 AND repo='local'", [source])?;
         {
             let mut st = tx.prepare(
@@ -733,10 +834,8 @@ impl Index {
                 st.execute(params![l.id, source, l.grp, l.desktop_id, l.name, l.icon])?;
             }
         }
-        if before > 0 || !local.is_empty() {
-            tx.execute("INSERT INTO apps_fts(apps_fts) VALUES('rebuild')", [])?;
-        }
         tx.commit()?;
+        self.touched(1);
         self.compute_groups();
         Ok(())
     }
@@ -791,7 +890,7 @@ impl Index {
 /// (launchable) y `<paquete>.desktop`. ODRS distingue mayúsculas: así
 /// `org.mozilla.Firefox` (Flatpak) no se mezcla con `firefox.desktop` (distro).
 /// `link`: el .desktop con el que se reconoció un paquete sin AppStream.
-pub fn rating_keys(source: &str, id: &str, asid: Option<&str>, extra: Option<&str>, link: Option<&str>) -> Vec<String> {
+pub fn rating_keys(source: &str, id: &str, asid: Option<&str>, launchable: Option<&str>, link: Option<&str>) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     let mut add = |k: String| {
         if !k.is_empty() && !v.contains(&k) {
@@ -806,11 +905,8 @@ pub fn rating_keys(source: &str, id: &str, asid: Option<&str>, extra: Option<&st
             add(a.to_string());
             add(format!("{a}.desktop"));
         }
-        let launch = extra
-            .and_then(|x| serde_json::from_str::<crate::model::AppstreamExtra>(x).ok())
-            .and_then(|x| x.launchable);
-        if let Some(l) = launch {
-            add(l);
+        if let Some(l) = launchable {
+            add(l.to_string());
         }
         if let Some(l) = link {
             add(l.to_string());
@@ -877,6 +973,45 @@ fn source_filter(sources: &[String]) -> String {
 mod tests {
     use super::*;
 
+    /// En Linux Mint la interfaz se quedaba esperando mientras se guardaban
+    /// 90.000 paquetes, y Explorar decía que no había apps.
+    #[test]
+    fn se_puede_leer_mientras_se_importa() {
+        let dir = std::env::temp_dir().join(format!("ls-index-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("i.sqlite");
+        let _ = std::fs::remove_file(&path);
+        let reader = Index::open(&path).unwrap();
+        let mut writer = Index::open(&path).unwrap();
+        let app = |id: &str, name: &str| AppEntry { source: "flatpak".into(), id: id.into(), name: name.into(), desktop: true, appstream_id: Some(id.into()), ..Default::default() };
+        writer.begin_import("flatpak").unwrap();
+        writer.import_batch("flatpak", &[app("org.a.Uno", "Uno"), app("org.a.Viejo", "Viejo")]).unwrap();
+        // La primera tanda ya se ve y se puede buscar, sin terminar la carga.
+        assert_eq!(reader.browse(None, &[], 10, 0).unwrap().len(), 2);
+        assert_eq!(reader.search("uno", &[], 10).unwrap().len(), 1);
+        // Con una escritura a medias, leer no espera.
+        writer.conn.execute_batch("BEGIN IMMEDIATE; UPDATE apps SET name='x'").unwrap();
+        let t0 = std::time::Instant::now();
+        assert_eq!(reader.browse(None, &[], 10, 0).unwrap().len(), 2);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+        writer.conn.execute_batch("ROLLBACK").unwrap();
+        writer.finish_import("flatpak").unwrap();
+        assert!(writer.take_dirty());
+        // Importar lo mismo no escribe nada; lo que ya no está, se quita.
+        writer.begin_import("flatpak").unwrap();
+        writer.import_batch("flatpak", &[app("org.a.Uno", "Uno"), app("org.a.Viejo", "Viejo")]).unwrap();
+        writer.finish_import("flatpak").unwrap();
+        assert!(!writer.take_dirty(), "sin cambios no se toca el disco");
+        writer.begin_import("flatpak").unwrap();
+        writer.import_batch("flatpak", &[app("org.a.Uno", "Renombrada")]).unwrap();
+        writer.finish_import("flatpak").unwrap();
+        assert_eq!(reader.count("flatpak"), 1);
+        assert_eq!(reader.search("uno", &[], 10).unwrap().len(), 1, "por su id");
+        assert_eq!(reader.search("renombrada", &[], 10).unwrap().len(), 1);
+        assert_eq!(reader.search("viejo", &[], 10).unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn e(id: &str, name: &str, summary: &str, desktop: bool) -> AppEntry {
         AppEntry {
             source: "pacman".into(),
@@ -919,7 +1054,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let ids = |q: &str| ix.search(q, &[], 10).into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let ids = |q: &str| ix.search(q, &[], 10).unwrap().into_iter().map(|e| e.id).collect::<Vec<_>>();
         let r = ids("editor de video");
         assert!(r.contains(&"kdenlive".to_string()) && r.contains(&"shotcut".to_string()), "{r:?}");
         // Con pocas coincidencias completas, también las que tienen alguna palabra;
@@ -941,16 +1076,16 @@ mod tests {
             ],
         )
         .unwrap();
-        let r = ix.search("gim", &[], 10);
+        let r = ix.search("gim", &[], 10).unwrap();
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].id, "gimp");
-        let r = ix.search("vector", &[], 10);
+        let r = ix.search("vector", &[], 10).unwrap();
         assert_eq!(r[0].id, "inkscape");
         // Inyección: no rompe ni devuelve todo.
-        assert!(ix.search("\" OR 1=1 --", &[], 10).is_empty());
+        assert!(ix.search("\" OR 1=1 --", &[], 10).unwrap().is_empty());
         // Filtro de fuente desconocida se ignora; conocida sin resultados vacía.
-        assert!(ix.search("gimp", &["flatpak".into()], 10).is_empty());
-        assert_eq!(ix.search("gimp", &["'; DROP TABLE apps; --".into()], 10).len(), 2);
+        assert!(ix.search("gimp", &["flatpak".into()], 10).unwrap().is_empty());
+        assert_eq!(ix.search("gimp", &["'; DROP TABLE apps; --".into()], 10).unwrap().len(), 2);
     }
 
     #[test]
@@ -965,27 +1100,27 @@ mod tests {
         ix.replace_source("pacman", &[a]).unwrap();
         ix.replace_source("flatpak", &[b]).unwrap();
         ix.compute_groups();
-        let r = ix.browse(None, &[], 10, 0);
+        let r = ix.browse(None, &[], 10, 0).unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].source, "pacman", "gana el repo nativo");
         assert_eq!(r[0].also, vec!["flatpak"]);
         assert!(r[0].popularity > 0.8, "con la popularidad de Flathub");
         // Sin instalar, gana el paquete mejor valorado (en Explorar y al buscar).
         ix.replace_ratings(&[("org.mozilla.Firefox".into(), [0, 0, 0, 10, 40]), ("firefox.desktop".into(), [20, 10, 0, 0, 0])]).unwrap();
-        assert_eq!(ix.browse(None, &[], 10, 0)[0].source, "flatpak");
-        assert_eq!(ix.browse_sorted(None, &[], 10, 0, "rating").len(), 1);
-        assert_eq!(ix.browse_sorted(None, &[], 10, 0, "x' OR 1=1 --").len(), 1);
-        let s = ix.search("firefox", &[], 10);
+        assert_eq!(ix.browse(None, &[], 10, 0).unwrap()[0].source, "flatpak");
+        assert_eq!(ix.browse_sorted(None, &[], 10, 0, "rating").unwrap().len(), 1);
+        assert_eq!(ix.browse_sorted(None, &[], 10, 0, "x' OR 1=1 --").unwrap().len(), 1);
+        let s = ix.search("firefox", &[], 10).unwrap();
         assert_eq!((s.len(), s[0].source.as_str(), s[0].also.clone()), (1, "flatpak", vec!["pacman".to_string()]));
         // Un 5,0 con un solo voto no gana a muchos votos buenos.
         ix.replace_ratings(&[("org.mozilla.Firefox".into(), [0, 0, 0, 30, 30]), ("firefox.desktop".into(), [0, 0, 0, 0, 1])]).unwrap();
-        assert_eq!(ix.browse(None, &[], 10, 0)[0].source, "flatpak");
+        assert_eq!(ix.browse(None, &[], 10, 0).unwrap()[0].source, "flatpak");
         // Si la de Flathub está instalada, gana esa.
         ix.replace_installed("flatpak", &[("org.mozilla.firefox".into(), "1".into())]).unwrap();
-        let r = ix.browse(None, &[], 10, 0);
+        let r = ix.browse(None, &[], 10, 0).unwrap();
         assert_eq!(r[0].source, "flatpak");
         assert!(r[0].installed);
-        let s = ix.search("firefox", &[], 10);
+        let s = ix.search("firefox", &[], 10).unwrap();
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].also.len(), 1);
     }
@@ -1015,7 +1150,7 @@ mod tests {
         assert_eq!(ix.package_rating("flatpak", "org.mozilla.firefox").unwrap().key, "org.mozilla.Firefox");
         assert_eq!(rating_keys("flatpak", "org.mozilla.Firefox", None, None, None), vec!["org.mozilla.Firefox", "org.mozilla.Firefox.desktop"]);
         assert_eq!(
-            rating_keys("pacman", "firefox", Some("org.mozilla.firefox"), Some(r#"{"launchable":"firefox.desktop"}"#), None),
+            rating_keys("pacman", "firefox", Some("org.mozilla.firefox"), Some("firefox.desktop"), None),
             vec!["org.mozilla.firefox", "org.mozilla.firefox.desktop", "firefox.desktop"]
         );
     }
@@ -1054,7 +1189,7 @@ mod tests {
         assert_eq!(ix.alternatives("com.discordapp.discord", "pacman:discord").len(), 1);
         // Nombre ambiguo en Flathub: no se agrupa.
         assert_eq!(ix.get("pacman", "gnome-calculator").unwrap().grp.as_deref(), Some("org.gnome.calculator"));
-        assert_eq!(ix.browse(None, &[], 10, 0).len(), 4);
+        assert_eq!(ix.browse(None, &[], 10, 0).unwrap().len(), 4);
     }
 
     #[test]
@@ -1116,10 +1251,10 @@ mod tests {
         assert_eq!((a.repo.as_deref(), a.installed, a.grp.as_deref()), (Some("local"), true, Some("sh.ppy.osu")));
         assert_eq!(ix.link_desktop("pacman", "osu-lazer-bin").as_deref(), Some("osu-lazer.desktop"));
         // Una sola tarjeta por app, la instalada; y se encuentra buscando.
-        let cards = ix.browse(None, &[], 20, 0);
+        let cards = ix.browse(None, &[], 20, 0).unwrap();
         let brave: Vec<_> = cards.iter().filter(|c| c.grp.as_deref() == Some("com.brave.browser")).collect();
         assert_eq!((brave.len(), brave[0].source.as_str()), (1, "pacman"));
-        assert!(merge_duplicates(ix.search("osu", &[], 10)).iter().any(|c| c.id == "osu-lazer-bin" && c.installed));
+        assert!(merge_duplicates(ix.search("osu", &[], 10).unwrap()).iter().any(|c| c.id == "osu-lazer-bin" && c.installed));
         // Recargar el catálogo nativo no pierde los enlaces.
         ix.replace_source("pacman", &[e("brave-bin", "brave-bin", "binario", false)]).unwrap();
         assert_eq!(ix.get("pacman", "brave-bin").unwrap().name, "Brave");
@@ -1136,9 +1271,9 @@ mod tests {
         assert!(ix.get("pacman", "gimp").unwrap().installed);
         ix.replace_source("pacman", &[e("krita", "Krita", "paint", true)]).unwrap();
         assert!(ix.get("pacman", "gimp").is_none());
-        assert_eq!(ix.search("gimp", &[], 10).len(), 0);
-        assert_eq!(ix.search("krita", &[], 10).len(), 1);
-        assert_eq!(ix.browse(Some("Graphics"), &[], 10, 0).len(), 1);
+        assert_eq!(ix.search("gimp", &[], 10).unwrap().len(), 0);
+        assert_eq!(ix.search("krita", &[], 10).unwrap().len(), 1);
+        assert_eq!(ix.browse(Some("Graphics"), &[], 10, 0).unwrap().len(), 1);
         assert_eq!(ix.count("pacman"), 1);
     }
 }

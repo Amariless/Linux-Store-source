@@ -23,7 +23,11 @@ pub struct CatalogStatus {
 pub struct AppState {
     pub distro: DistroInfo,
     pub sources: Vec<Arc<dyn Source>>,
+    /// Conexión de lectura: es la que usa la interfaz. Nunca se bloquea
+    /// mientras se importa un catálogo (SQLite en modo WAL).
     pub index: Mutex<Index>,
+    /// Conexión de escritura. Si hacen falta las dos a la vez, primero ésta.
+    pub writer: Mutex<Index>,
     pub jobs: Jobs,
     pub allowed_media: Mutex<HashSet<String>>,
     pub status: Mutex<HashMap<String, CatalogStatus>>,
@@ -34,6 +38,13 @@ pub struct AppState {
     pub reviews: Mutex<HashMap<String, ReviewsReport>>,
     /// Hay una recarga del catálogo en marcha.
     pub refreshing: std::sync::atomic::AtomicBool,
+    /// Se ha pedido otra recarga mientras había una en marcha.
+    pub refresh_again: std::sync::atomic::AtomicBool,
+}
+
+/// Error del índice, para enseñarlo.
+fn db(e: rusqlite::Error) -> String {
+    tr!("No se pudo leer el catálogo guardado: {e}", e = e)
 }
 
 impl AppState {
@@ -150,7 +161,7 @@ pub async fn get_theme(mode: String) -> Result<crate::theme::Theme, String> {
 #[tauri::command]
 pub async fn search(state: St<'_>, query: String, sources: Vec<String>) -> Result<Vec<AppEntry>, String> {
     let st = state.inner().clone();
-    blocking(move || Ok(st.index.lock().unwrap().search(&query, &sources, 80))).await
+    blocking(move || st.index.lock().unwrap().search(&query, &sources, 80).map_err(db)).await
 }
 
 #[tauri::command]
@@ -165,7 +176,7 @@ pub async fn browse(
     let st = state.inner().clone();
     blocking(move || {
         let order = order.as_deref().unwrap_or("popular");
-        Ok(st.index.lock().unwrap().browse_sorted(category.as_deref(), &sources, limit.min(120), offset, order))
+        st.index.lock().unwrap().browse_sorted(category.as_deref(), &sources, limit.min(120), offset, order).map_err(db)
     })
     .await
 }
@@ -174,8 +185,8 @@ pub async fn browse(
 #[derive(Serialize)]
 pub struct Home {
     day: Option<AppEntry>,
-    /// Primera captura de la app del día (ya permitida para media://): la
-    /// portada la baja a la vez que se pide todo lo demás.
+    /// Captura de la app del día si ya se conoce (permitida para media://); si
+    /// no, la portada la pide con `home_shot` sin esperar por ella.
     day_shot: Option<String>,
     week: Vec<AppEntry>,
     trending: Vec<AppEntry>,
@@ -189,9 +200,12 @@ pub async fn home(app: AppHandle, state: St<'_>, sources: Vec<String>) -> Result
         // Si las listas de hoy aún no han llegado, no se enseñan las de ayer:
         // la app del día aparecería y se cambiaría por otra al llegar la real.
         let pending = home_for_today(&app, &st);
-        let l: crate::home::Lists = st.index.lock().unwrap().meta("home").and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
-        let day_shot = if pending { None } else { l.day.first().and_then(|id| day_shot(&st, id)) };
         let ix = st.index.lock().unwrap();
+        let l: crate::home::Lists = ix.meta("home").and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+        let day_shot = l.day.first().and_then(|id| saved_shot(&ix, id)).filter(|_| !pending);
+        if let Some(u) = &day_shot {
+            st.allowed_media.lock().unwrap().insert(u.clone());
+        }
         Ok(Home {
             day: if pending { None } else { ix.by_flathub_ids(&l.day, &sources).into_iter().next() },
             day_shot,
@@ -203,6 +217,13 @@ pub async fn home(app: AppHandle, state: St<'_>, sources: Vec<String>) -> Result
         })
     })
     .await
+}
+
+/// Captura de la app del día (su ficha hay que pedirla a Flathub).
+#[tauri::command]
+pub async fn home_shot(state: St<'_>, id: String) -> Result<Option<String>, String> {
+    let st = state.inner().clone();
+    blocking(move || Ok(day_shot(&st, &id))).await
 }
 
 /// ¿Hay una versión nueva de Linux Store?
@@ -282,16 +303,16 @@ fn compute_detail(st: &AppState, source: &str, id: &str) -> Result<AppDetail, St
     Ok(d)
 }
 
+/// El `.desktop` que declara la ficha AppStream guardada.
+fn launchable_of(extra: Option<&str>) -> Option<String> {
+    serde_json::from_str::<AppstreamExtra>(extra?).ok()?.launchable
+}
+
 /// Lanzador de un paquete instalado.
 fn launch_target(st: &AppState, source: &str, id: &str) -> Option<crate::launch::Target> {
     let ix = st.index.lock().unwrap();
     let e = ix.get(source, id)?;
-    let launchable = e
-        .extra
-        .as_deref()
-        .and_then(|x| serde_json::from_str::<AppstreamExtra>(x).ok())
-        .and_then(|x| x.launchable)
-        .or_else(|| ix.link_desktop(source, id));
+    let launchable = launchable_of(e.extra.as_deref()).or_else(|| ix.link_desktop(source, id));
     drop(ix);
     crate::launch::resolve(source, id, launchable.as_deref())
 }
@@ -368,7 +389,7 @@ pub async fn app_reviews(state: St<'_>, source: String, id: String) -> Result<Re
             // Reseñas del id del que sale la valoración primero; después, los
             // otros ids posibles de este mismo paquete.
             let link = ix.link_desktop(&entry.source, &entry.id);
-            let mut keys = crate::index::rating_keys(&entry.source, &entry.id, entry.appstream_id.as_deref(), entry.extra.as_deref(), link.as_deref());
+            let mut keys = crate::index::rating_keys(&entry.source, &entry.id, entry.appstream_id.as_deref(), launchable_of(entry.extra.as_deref()).as_deref(), link.as_deref());
             if let Some(r) = ix.package_rating(&source, &id) {
                 keys.retain(|k| *k != r.key);
                 keys.insert(0, r.key);
@@ -401,7 +422,7 @@ fn submit_id(ix: &Index, e: &AppEntry) -> String {
         return r.key;
     }
     let link = ix.link_desktop(&e.source, &e.id);
-    let keys = crate::index::rating_keys(&e.source, &e.id, e.appstream_id.as_deref(), e.extra.as_deref(), link.as_deref());
+    let keys = crate::index::rating_keys(&e.source, &e.id, e.appstream_id.as_deref(), launchable_of(e.extra.as_deref()).as_deref(), link.as_deref());
     if e.source == "flatpak" {
         return e.id.clone();
     }
@@ -515,46 +536,41 @@ pub async fn update(state: St<'_>, source: String, id: Option<String>, scope: Op
         let steps = src.update_steps(id.as_deref(), &ActionOptions { scope })?;
         let name = match &id {
             Some(i) => st.index.lock().unwrap().display(&source, i).map(|d| d.0).unwrap_or_else(|| i.clone()),
-            None => format!("Todo ({})", src.kind().label()),
+            None => tr!("Todo ({source})", source = src.kind().label()),
         };
         st.jobs.enqueue(Job { kind: JobKind::Update, source: src, target: id, name, steps })
     })
     .await
 }
 
+/// Lo instalado de una fuente. Se pide fuente a fuente: una que tarda o que
+/// falla no esconde las demás.
 #[tauri::command]
-pub async fn list_installed(state: St<'_>) -> Result<Vec<InstalledApp>, String> {
+pub async fn list_installed(state: St<'_>, source: String) -> Result<Vec<InstalledApp>, String> {
     let st = state.inner().clone();
     blocking(move || {
-        let mut all = vec![];
-        for s in st.sources.iter().filter(|s| s.available()) {
-            match s.installed() {
-                Ok(list) => {
-                    let ix = st.index.lock().unwrap();
-                    let src = s.kind().as_str();
-                    for mut a in list {
-                        let launchable = ix
-                            .get(src, &a.id)
-                            .and_then(|e| e.extra)
-                            .and_then(|x| serde_json::from_str::<AppstreamExtra>(&x).ok())
-                            .and_then(|x| x.launchable)
-                            .or_else(|| ix.link_desktop(src, &a.id));
-                        a.can_open = crate::launch::resolve(src, &a.id, launchable.as_deref()).is_some();
-                        if let Some((name, icon, summary)) = ix.display(s.kind().as_str(), &a.id) {
-                            a.name = name;
-                            a.icon = icon;
-                            if a.summary.is_empty() {
-                                a.summary = summary;
-                            }
+        let mut all = st.source(&source)?.installed()?;
+        let desktops: Vec<Option<String>> = {
+            let ix = st.index.lock().unwrap();
+            all.iter_mut()
+                .map(|a| {
+                    let e = ix.get(&source, &a.id);
+                    let launchable = e.as_ref().and_then(|e| launchable_of(e.extra.as_deref())).or_else(|| ix.link_desktop(&source, &a.id));
+                    if let Some(e) = e {
+                        a.name = e.name;
+                        a.icon = e.icon;
+                        if a.summary.is_empty() {
+                            a.summary = e.summary;
                         }
-                        all.push(a);
                     }
-                }
-                Err(e) => eprintln!("[{}] instaladas: {e}", s.kind().as_str()),
-            }
+                    launchable
+                })
+                .collect()
+        };
+        // Mirar los lanzadores lee el disco: ya sin el índice ocupado.
+        for (a, d) in all.iter_mut().zip(desktops) {
+            a.can_open = crate::launch::resolve(&source, &a.id, d.as_deref()).is_some();
         }
-        // Primero las que tienen icono (apps de escritorio), luego por nombre.
-        all.sort_by(|a, b| b.icon.is_some().cmp(&a.icon.is_some()).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         Ok(all)
     })
     .await
@@ -715,25 +731,19 @@ pub async fn launch_local(desktop_id: String) -> Result<(), String> {
     .await
 }
 
+/// Actualizaciones de una fuente (ver `list_installed`).
 #[tauri::command]
-pub async fn list_updates(state: St<'_>) -> Result<UpdatesReport, String> {
+pub async fn list_updates(state: St<'_>, source: String) -> Result<UpdatesReport, String> {
     let st = state.inner().clone();
     blocking(move || {
-        let mut rep = UpdatesReport { updates: vec![], notes: vec![], all_only: vec![], download: HashMap::new() };
-        for s in st.sources.iter().filter(|s| s.available()) {
-            if s.update_all_only() {
-                rep.all_only.push(s.kind().as_str().into());
-            }
-            match s.updates_sized() {
-                Ok((u, n, total)) => {
-                    rep.updates.extend(u);
-                    rep.notes.extend(n);
-                    if let Some(t) = total {
-                        rep.download.insert(s.kind().as_str().into(), t);
-                    }
-                }
-                Err(e) => rep.notes.push(format!("{}: {e}", s.kind().label())),
-            }
+        let src = st.source(&source)?;
+        let (updates, notes, total) = src.updates_sized()?;
+        let mut rep = UpdatesReport { updates, notes, all_only: vec![], download: HashMap::new() };
+        if src.update_all_only() {
+            rep.all_only.push(source.clone());
+        }
+        if let Some(t) = total {
+            rep.download.insert(source, t);
         }
         // Las apps (con ficha en el catálogo) se ven con su nombre e icono.
         let ix = st.index.lock().unwrap();
@@ -763,12 +773,14 @@ pub async fn refresh_catalog(app: AppHandle, state: St<'_>, force: bool) -> Resu
 }
 
 #[tauri::command]
-pub fn cancel_job(state: St<'_>, id: u64) -> Result<(), String> {
-    state.jobs.cancel(id)
+pub async fn cancel_job(state: St<'_>, id: u64) -> Result<(), String> {
+    let st = state.inner().clone();
+    // Parar pacman pide la contraseña y espera la respuesta.
+    blocking(move || st.jobs.cancel(id)).await
 }
 
 #[tauri::command]
-pub fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> Result<String, String> {
+pub async fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> Result<String, String> {
     crate::settings::save(&settings)?;
     let language = crate::i18n::set(settings.language.as_deref()).to_string();
     // Las fichas en caché llevan textos en el idioma anterior.
@@ -781,7 +793,7 @@ pub fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> Result
         std::thread::spawn(move || {
             refresh_ratings(&st, false);
             crate::release_memory();
-            let _ = app.emit("catalog-done", ());
+            let _ = app.emit("catalog-done", true);
         });
     }
     Ok(language)
@@ -802,23 +814,30 @@ fn set_status(app: &AppHandle, st: &AppState, src: &str, s: CatalogStatus) {
     let _ = app.emit("catalog", serde_json::json!({ "source": src, "status": s }));
 }
 
-pub fn refresh_installed(app: &AppHandle, st: &AppState, src: &Arc<dyn Source>) {
-    if let Ok(list) = src.installed() {
-        if src.kind() != SourceKind::Flatpak {
-            link_desktop_apps(&st.index, src.as_ref(), &list);
-        }
-        let items: Vec<(String, String)> = list.into_iter().map(|a| (a.id, a.version)).collect();
-        let _ = st.index.lock().unwrap().replace_installed(src.kind().as_str(), &items);
+/// Vuelve a leer lo instalado de una fuente. Avisa a la interfaz solo si hay
+/// cambios, salvo que se pida (`always`: acaba de terminar una tarea).
+pub fn refresh_installed(app: &AppHandle, st: &AppState, src: &Arc<dyn Source>, always: bool) -> Result<(), String> {
+    let name = src.kind().as_str();
+    let list = src.installed()?;
+    let linked = src.kind() != SourceKind::Flatpak && link_desktop_apps(&st.index, &st.writer, src.as_ref(), &list)?;
+    let items: Vec<(String, String)> = list.into_iter().map(|a| (a.id, a.version)).collect();
+    let changed = {
+        let mut w = st.writer.lock().unwrap();
+        w.replace_installed(name, &items).map_err(|e| e.to_string())?;
+        w.take_dirty()
+    };
+    if changed || linked || always {
         st.details.lock().unwrap().clear();
-        let _ = app.emit("installed-changed", src.kind().as_str());
+        let _ = app.emit("installed-changed", name);
     }
+    Ok(())
 }
 
 /// Reconoce apps instaladas que no traen AppStream por sus `.desktop`:
 /// paquetes de repos de terceros (`brave-bin`) se unen a su app de Flathub, y
 /// los instalados fuera de los repositorios (AUR) se añaden al índice como
 /// instalados, para que la tienda sepa que ya los tienes.
-pub fn link_desktop_apps(index: &Mutex<Index>, src: &dyn Source, list: &[InstalledApp]) {
+pub fn link_desktop_apps(index: &Mutex<Index>, writer: &Mutex<Index>, src: &dyn Source, list: &[InstalledApp]) -> Result<bool, String> {
     let name = src.kind().as_str();
     // Qué paquetes hay que mirar (sin tener el índice bloqueado mientras se
     // leen archivos): los que no tienen AppStream o no están en el catálogo.
@@ -877,10 +896,9 @@ pub fn link_desktop_apps(index: &Mutex<Index>, src: &dyn Source, list: &[Install
             l
         })
         .collect();
-    let mut ix = index.lock().unwrap();
-    if let Err(e) = ix.replace_links(name, &local, &links) {
-        eprintln!("[{name}] enlaces .desktop: {e}");
-    }
+    let mut w = writer.lock().unwrap();
+    w.replace_links(name, &local, &links).map_err(|e| e.to_string())?;
+    Ok(w.take_dirty())
 }
 
 /// Si las listas guardadas son de otro día, la portada abriría con la app del
@@ -916,16 +934,22 @@ fn home_for_today(app: &AppHandle, st: &Arc<AppState>) -> bool {
     *busy
 }
 
+fn saved_shot(ix: &Index, id: &str) -> Option<String> {
+    ix.meta("home_shot")?.split_once('\t').filter(|(sid, _)| *sid == id).map(|(_, url)| url.to_string())
+}
+
 /// Primera captura de la app del día. Se guarda con el id de la app para no
 /// pedir la ficha cada vez que se abre, y se deja permitida para media://.
 fn day_shot(st: &AppState, id: &str) -> Option<String> {
-    let saved = st.index.lock().unwrap().meta("home_shot");
-    let url = match saved.as_deref().and_then(|s| s.split_once('\t')) {
-        Some((sid, url)) if sid == id => url.to_string(),
-        _ => {
+    let saved = saved_shot(&st.index.lock().unwrap(), id);
+    let url = match saved {
+        Some(url) => url,
+        None => {
             let d = compute_detail(st, "flatpak", id).ok()?;
-            let url = d.screenshots.first()?.full.clone();
-            st.index.lock().unwrap().set_meta("home_shot", &format!("{id}\t{url}"));
+            // La miniatura (~752 px) llena su hueco de sobra: la grande ocupa
+            // ocho megas en memoria una vez descomprimida.
+            let url = d.screenshots.first()?.thumb.clone();
+            st.writer.lock().unwrap().set_meta("home_shot", &format!("{id}\t{url}"));
             url
         }
     };
@@ -943,16 +967,18 @@ fn refresh_home(app: &AppHandle, st: &AppState, force: bool) {
     }
     match crate::home::fetch(&today) {
         Ok(l) => {
-            let ix = st.index.lock().unwrap();
-            ix.set_meta("home", &serde_json::to_string(&l).unwrap_or_default());
-            ix.set_meta("fetched:home", &stamp);
-            drop(ix);
-            // La captura se pide ya, antes de avisar a la interfaz, y se baja a la caché.
-            if let Some(url) = l.day.first().and_then(|id| day_shot(st, id)) {
-                crate::media::prefetch(vec![url]);
+            let text = serde_json::to_string(&l).unwrap_or_default();
+            let changed = st.index.lock().unwrap().meta("home").as_deref() != Some(text.as_str());
+            let w = st.writer.lock().unwrap();
+            w.set_meta("home", &text);
+            w.set_meta("fetched:home", &stamp);
+            drop(w);
+            if changed {
+                let _ = app.emit("home-changed", ());
             }
-            let _ = app.emit("home-changed", ());
         }
+        // Sin red la portada sigue con las listas guardadas; el catálogo ya
+        // avisa de que Flathub no responde.
         Err(e) => eprintln!("[portada] {e}"),
     }
 }
@@ -968,7 +994,7 @@ fn refresh_ratings(st: &AppState, force: bool) {
     }
     match crate::reviews::fetch_ratings() {
         Ok(items) => {
-            let mut ix = st.index.lock().unwrap();
+            let mut ix = st.writer.lock().unwrap();
             if ix.replace_ratings(&items).is_ok() {
                 ix.set_meta("fetched:odrs", &now().to_string());
                 eprintln!("[catálogo] odrs: {} valoraciones", items.len());
@@ -979,94 +1005,162 @@ fn refresh_ratings(st: &AppState, force: bool) {
 }
 
 pub fn refresh_all(app: &AppHandle, st: &Arc<AppState>, force: bool) {
-    // Una sola recarga a la vez (la del arranque y la del botón, por ejemplo).
-    if st.refreshing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    use std::sync::atomic::Ordering::SeqCst;
+    // Una sola recarga a la vez. Si se pide otra mientras tanto (el botón
+    // «Reintentar»), se hace al terminar: nunca se pierde.
+    if st.refreshing.swap(true, SeqCst) {
+        if force {
+            st.refresh_again.store(true, SeqCst);
+        }
         return;
     }
     // Se suelta también si algo falla a medias: si no, no se podría volver a recargar.
     struct Release<'a>(&'a std::sync::atomic::AtomicBool);
     impl Drop for Release<'_> {
         fn drop(&mut self) {
-            self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.0.store(false, SeqCst);
         }
     }
-    let _release = Release(&st.refreshing);
+    let release = Release(&st.refreshing);
     refresh_all_inner(app, st, force);
     crate::release_memory();
+    drop(release);
+    if st.refresh_again.swap(false, SeqCst) {
+        refresh_all(app, st, true);
+    }
 }
 
 fn refresh_all_inner(app: &AppHandle, st: &Arc<AppState>, force: bool) {
-    // Nativas primero (locales, rápidas); Flathub después (red).
-    let mut order: Vec<Arc<dyn Source>> = st.sources.iter().filter(|s| s.available()).cloned().collect();
-    order.sort_by_key(|s| s.kind() == SourceKind::Flatpak);
-    for src in order {
+    let sources: Vec<Arc<dyn Source>> = st.sources.iter().filter(|s| s.available()).cloned().collect();
+    let lang = crate::paths::lang().unwrap_or_default();
+    // Primero se marca todo lo que se va a cargar, y después se empieza: la
+    // interfaz no puede creer que ya ha terminado entre una fuente y otra.
+    let todo: Vec<(Arc<dyn Source>, Option<String>, bool)> = {
+        let ix = st.index.lock().unwrap();
+        sources
+            .iter()
+            .map(|src| {
+                let name = src.kind().as_str();
+                let stamp = src.catalog_stamp();
+                let saved = |k: &str| ix.meta(&format!("{k}:{name}"));
+                let fresh = !force
+                    && ix.count(name) > 0
+                    && saved("lang").unwrap_or_default() == lang
+                    && match &stamp {
+                        Some(s) => saved("stamp").as_ref() == Some(s),
+                        None => saved("fetched").and_then(|v| v.parse::<u64>().ok()).is_some_and(|t| now().saturating_sub(t) < FLATHUB_TTL_SECS),
+                    };
+                (src.clone(), stamp, fresh)
+            })
+            .collect()
+    };
+    for (src, _, fresh) in &todo {
         let name = src.kind().as_str();
-        let (count, stamp_meta, fetched) = {
-            let ix = st.index.lock().unwrap();
-            (ix.count(name), ix.meta(&format!("stamp:{name}")), ix.meta(&format!("fetched:{name}")).and_then(|v| v.parse::<u64>().ok()))
-        };
-        let stamp = src.catalog_stamp();
-        let lang = crate::paths::lang().unwrap_or_default();
-        let same_lang = st.index.lock().unwrap().meta(&format!("lang:{name}")).unwrap_or_default() == lang;
-        let fresh = count > 0
-            && same_lang
-            && match &stamp {
-                Some(s) => stamp_meta.as_deref() == Some(s.as_str()),
-                None => fetched.is_some_and(|t| now().saturating_sub(t) < FLATHUB_TTL_SECS),
-            };
-        if fresh && !force {
-            set_status(app, st, name, CatalogStatus { state: "ready".into(), count, error: None });
-        } else {
-            set_status(app, st, name, CatalogStatus { state: "loading".into(), count, error: None });
-            let t0 = std::time::Instant::now();
-            match src.load_catalog() {
-                Ok(entries) => {
-                    let mut ix = st.index.lock().unwrap();
-                    match ix.replace_source(name, &entries) {
-                        Ok(()) => {
-                            if let Some(s) = &stamp {
-                                ix.set_meta(&format!("stamp:{name}"), s);
-                            }
-                            ix.set_meta(&format!("fetched:{name}"), &now().to_string());
-                            ix.set_meta(&format!("lang:{name}"), &lang);
-                            let n = ix.count(name);
-                            drop(ix);
-                            eprintln!("[catálogo] {name}: {n} entradas en {:?}", t0.elapsed());
-                            set_status(app, st, name, CatalogStatus { state: "ready".into(), count: n, error: None });
-                        }
-                        Err(e) => {
-                            drop(ix);
-                            set_status(app, st, name, CatalogStatus { state: "error".into(), count, error: Some(e.to_string()) });
-                        }
+        let count = st.index.lock().unwrap().count(name);
+        set_status(app, st, name, CatalogStatus { state: if *fresh { "ready" } else { "loading" }.into(), count, error: None });
+    }
+    st.writer.lock().unwrap().take_dirty();
+    // Cada fuente en su hilo: la red no espera al disco ni al revés.
+    let changed: Vec<bool> = std::thread::scope(|s| {
+        let running: Vec<_> = todo
+            .iter()
+            .map(|(src, stamp, fresh)| {
+                let lang = &lang;
+                s.spawn(move || {
+                    let loaded = !fresh && load_source(app, st, src, stamp.as_deref(), lang);
+                    if let Err(e) = refresh_installed(app, st, src, false) {
+                        note_error(app, st, src.kind().as_str(), e);
                     }
-                }
-                Err(e) => {
-                    // Si ya había catálogo se sigue usando el anterior.
-                    set_status(app, st, name, CatalogStatus { state: if count > 0 { "ready" } else { "error" }.into(), count, error: Some(e) });
-                }
-            }
-        }
-        let reloaded = !(fresh && !force);
-        refresh_installed(app, st, &src);
+                    loaded
+                })
+            })
+            .collect();
+        running.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+    });
+    // Si la última vez se cerró a medias, quedó pendiente agrupar.
+    const PENDING: &str = "groups:pending";
+    if changed.contains(&true) || st.index.lock().unwrap().meta(PENDING).as_deref() == Some("1") {
         // Con Flathub recién cargado (p. ej. la primera vez) se vuelven a
         // buscar las apps de Flathub de los paquetes reconocidos por .desktop.
-        if reloaded && src.kind() == SourceKind::Flatpak {
-            for n in st.sources.iter().filter(|s| s.kind() != SourceKind::Flatpak && s.available()) {
-                if let Ok(list) = n.installed() {
-                    link_desktop_apps(&st.index, n.as_ref(), &list);
-                }
+        for n in sources.iter().filter(|s| s.kind() != SourceKind::Flatpak) {
+            if let Err(e) = n.installed().and_then(|l| link_desktop_apps(&st.index, &st.writer, n.as_ref(), &l)) {
+                note_error(app, st, n.kind().as_str(), e);
             }
         }
+        {
+            let w = st.writer.lock().unwrap();
+            w.compute_groups();
+            w.set_meta(PENDING, "0");
+        }
+        st.details.lock().unwrap().clear();
+        let _ = app.emit("catalog-done", true);
     }
-    st.index.lock().unwrap().compute_groups();
     refresh_ratings(st, force);
-    st.details.lock().unwrap().clear();
-    let _ = app.emit("catalog-done", ());
-    if st.sources.iter().any(|s| s.kind() == SourceKind::Flatpak && s.available()) {
+    let more = st.writer.lock().unwrap().take_dirty();
+    if more {
+        st.details.lock().unwrap().clear();
+    }
+    let _ = app.emit("catalog-done", more);
+    if sources.iter().any(|s| s.kind() == SourceKind::Flatpak) {
         refresh_home(app, st, force);
     }
     // Iconos de las apps más populares a la caché, para que la portada
     // aparezca completa al instante la próxima vez.
-    let icons: Vec<String> = st.index.lock().unwrap().browse(None, &[], 96, 0).into_iter().rev().filter_map(|e| e.icon).filter(|i| i.starts_with("https://")).collect();
-    crate::media::prefetch(icons);
+    let icons = st.index.lock().unwrap().browse(None, &[], 48, 0).unwrap_or_default();
+    crate::media::prefetch(icons.into_iter().rev().filter_map(|e| e.icon).filter(|i| i.starts_with("https://")).collect());
+}
+
+/// Deja un error a la vista (Ajustes, Explorar) sin quitar lo que ya funciona.
+pub fn note_error(app: &AppHandle, st: &AppState, name: &str, e: String) {
+    eprintln!("[{name}] {e}");
+    let mut s = st.status.lock().unwrap().get(name).cloned().unwrap_or_default();
+    s.error = Some(e);
+    set_status(app, st, name, s);
+}
+
+/// Carga el catálogo de una fuente y lo guarda por tandas. Devuelve si ha
+/// cambiado algo. Si falla a medias, lo que ya había (y lo que llegó) se queda.
+fn load_source(app: &AppHandle, st: &AppState, src: &Arc<dyn Source>, stamp: Option<&str>, lang: &str) -> bool {
+    let name = src.kind().as_str();
+    let before = st.index.lock().unwrap().count(name);
+    let t0 = std::time::Instant::now();
+    let mut total = 0;
+    let mut changed = false;
+    let mut save = || -> Result<(), String> {
+        let err = |e: rusqlite::Error| tr!("No se pudo guardar el catálogo: {e}", e = e);
+        st.writer.lock().unwrap().begin_import(name).map_err(err)?;
+        src.load_batches(&mut |batch| {
+            let apps = batch.iter().any(|e| e.desktop);
+            let mut w = st.writer.lock().unwrap();
+            w.import_batch(name, &batch).map_err(err)?;
+            if w.take_dirty() && !std::mem::replace(&mut changed, true) {
+                w.set_meta("groups:pending", "1");
+            }
+            drop(w);
+            // La primera vez se avisa en cuanto hay algo que enseñar.
+            if total == 0 && before == 0 && apps {
+                eprintln!("[catálogo] {name}: primeras {} entradas en {:?}", batch.len(), t0.elapsed());
+                set_status(app, st, name, CatalogStatus { state: "loading".into(), count: batch.len() as i64, error: None });
+            }
+            total += batch.len();
+            Ok(())
+        })?;
+        let mut w = st.writer.lock().unwrap();
+        w.finish_import(name).map_err(err)?;
+        changed |= w.take_dirty();
+        if let Some(s) = stamp {
+            w.set_meta(&format!("stamp:{name}"), s);
+        }
+        w.set_meta(&format!("fetched:{name}"), &now().to_string());
+        w.set_meta(&format!("lang:{name}"), lang);
+        Ok(())
+    };
+    let error = save().err();
+    let count = st.index.lock().unwrap().count(name);
+    match &error {
+        None => eprintln!("[catálogo] {name}: {count} entradas en {:?}{}", t0.elapsed(), if changed { "" } else { " (sin cambios)" }),
+        Some(e) => eprintln!("[catálogo] {name}: {e}"),
+    }
+    set_status(app, st, name, CatalogStatus { state: if count > 0 { "ready" } else { "error" }.into(), count, error });
+    changed
 }

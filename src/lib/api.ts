@@ -86,7 +86,8 @@ export interface AppDetail {
 /** Secciones de la portada (listas de Flathub). */
 export interface HomeLists {
   day: AppEntry | null;
-  /** Primera captura de la app del día (url remota, para mediaUrl). */
+  /** Captura de la app del día (url remota, para mediaUrl), si ya se conoce;
+   *  si no, se pide con homeShot. */
   day_shot: string | null;
   week: AppEntry[];
   trending: AppEntry[];
@@ -290,6 +291,7 @@ export const api = {
   browse: (category: string | null, sources: SourceKind[], offset = 0, limit = 48, order: SortOrder = "popular") =>
     invoke<AppEntry[]>("browse", { category, sources, offset, limit, order }),
   home: (sources: SourceKind[]) => invoke<HomeLists>("home", { sources }),
+  homeShot: (id: string) => invoke<string | null>("home_shot", { id }),
   appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
   /** "restart", o el comando para terminar si la carpeta no es del usuario. */
   appUpdateInstall: () => invoke<"restart" | { command: string }>("app_update_install"),
@@ -319,8 +321,8 @@ export const api = {
   install: (source: SourceKind, id: string, scope: Scope | null) => invoke<number>("install", { source, id, scope }),
   remove: (source: SourceKind, id: string, scope: Scope | null) => invoke<number>("remove", { source, id, scope }),
   update: (source: SourceKind, id: string | null, scope: Scope | null) => invoke<number>("update", { source, id, scope }),
-  installed: () => invoke<InstalledApp[]>("list_installed"),
-  updates: () => invoke<UpdatesReport>("list_updates"),
+  installed: (source: SourceKind) => invoke<InstalledApp[]>("list_installed", { source }),
+  updates: (source: SourceKind) => invoke<UpdatesReport>("list_updates", { source }),
   verify: () => invoke<Record<string, VerifyReport>>("verify_sources"),
   refresh: (force: boolean) => invoke<void>("refresh_catalog", { force }),
   /** Guarda los ajustes y devuelve el idioma que queda en uso. */

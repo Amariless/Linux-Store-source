@@ -109,7 +109,7 @@
         </div>
       {/if}
       {#if open[j.id]}
-        <pre class="log selectable" transition:slide={{ duration: 200 }}>{[...j.log, ...(j.error ? [j.error] : [])].slice(-80).join("\n") || t("Sin salida todavía.")}</pre>
+        <pre class="log selectable" transition:slide={{ duration: 200 }}>{[...store.log(j.id), ...(j.error ? [j.error] : [])].slice(-80).join("\n") || t("Sin salida todavía.")}</pre>
       {/if}
     </div>
   {/each}

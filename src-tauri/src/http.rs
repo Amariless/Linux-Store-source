@@ -57,7 +57,9 @@ pub fn get_json(url: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(&s).map_err(|e| tr!("Respuesta inválida: {e}", e = e))
 }
 
-pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+/// POST de JSON que lee la respuesta directamente en `T`, sin guardar antes
+/// el texto entero.
+pub fn post_typed<T: serde::de::DeserializeOwned>(url: &str, body: &serde_json::Value) -> Result<T, String> {
     if !host_allowed(url, API_HOSTS) {
         return Err(tr!("URL no permitida: {url}", url = url));
     }
@@ -66,12 +68,11 @@ pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Valu
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
         .map_err(|e| tr!("Error de red: {e}", e = e))?;
-    let mut s = String::new();
-    resp.into_reader()
-        .take(MAX_JSON)
-        .read_to_string(&mut s)
-        .map_err(|e| e.to_string())?;
-    serde_json::from_str(&s).map_err(|e| tr!("Respuesta inválida: {e}", e = e))
+    serde_json::from_reader(std::io::BufReader::new(resp.into_reader().take(MAX_JSON))).map_err(|e| tr!("Respuesta inválida: {e}", e = e))
+}
+
+pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    post_typed(url, body)
 }
 
 /// Como post_json, pero si el servidor responde con un error 4xx que trae

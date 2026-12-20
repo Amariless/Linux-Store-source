@@ -89,22 +89,44 @@ pub fn from_kwinrc(text: &str) -> Layout {
     }
 }
 
+/// El menú lleva a los ajustes: si el escritorio no lo pone, va a la izquierda
+/// (o a la derecha del todo si los botones están a la izquierda).
+fn with_menu(mut l: Layout) -> Layout {
+    if !l.left.contains(&Button::Menu) && !l.right.contains(&Button::Menu) {
+        if l.left.is_empty() {
+            l.left.push(Button::Menu);
+        } else {
+            l.right.push(Button::Menu);
+        }
+    }
+    l
+}
+
 pub fn detect() -> Layout {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_uppercase();
     if desktop.contains("KDE") {
         let text = std::fs::read_to_string(crate::paths::config_home().join("kwinrc")).unwrap_or_default();
-        return from_kwinrc(&text);
+        return with_menu(from_kwinrc(&text));
     }
-    if ["GNOME", "UNITY", "BUDGIE", "CINNAMON", "MATE", "PANTHEON", "X-CINNAMON"].iter().any(|d| desktop.contains(d)) {
-        if let Some(gs) = system_bin("gsettings") {
-            if let Ok((0, out, _)) = run_capture(&CommandSpec::new(gs, &["get", "org.gnome.desktop.wm.preferences", "button-layout"])) {
-                let (left, right) = parse_gnome(&out);
-                if !left.is_empty() || !right.is_empty() {
-                    return Layout { left, right, style: "gnome".into() };
-                }
-            }
-        }
-        return Layout { left: vec![], right: vec![Button::Close], style: "gnome".into() };
+    // Cada escritorio guarda sus botones en su propio esquema. Cinnamon y MATE
+    // tienen los tres; GNOME solo cerrar.
+    let (schemas, default): (&[&str], &str) = if desktop.contains("CINNAMON") {
+        (&["org.cinnamon.desktop.wm.preferences"], ":minimize,maximize,close")
+    } else if desktop.contains("MATE") {
+        (&["org.mate.Marco.general"], ":minimize,maximize,close")
+    } else if ["GNOME", "UNITY", "BUDGIE", "PANTHEON"].iter().any(|d| desktop.contains(d)) {
+        (&["org.gnome.desktop.wm.preferences"], ":close")
+    } else {
+        (&[], "")
+    };
+    if !default.is_empty() {
+        let read = |schema: &&str| {
+            let (code, out, _) = run_capture(&CommandSpec::new(system_bin("gsettings")?, &["get", schema, "button-layout"])).ok()?;
+            let l = parse_gnome(&out);
+            (code == 0 && !(l.0.is_empty() && l.1.is_empty())).then_some(l)
+        };
+        let (left, right) = schemas.iter().find_map(read).unwrap_or_else(|| parse_gnome(default));
+        return with_menu(Layout { left, right, style: "gnome".into() });
     }
     Layout { left: vec![Button::Menu], right: vec![Button::Minimize, Button::Maximize, Button::Close], style: "generic".into() }
 }
@@ -136,5 +158,9 @@ mod tests {
         assert_eq!(parse_gnome("'appmenu:minimize,maximize,close'\n"), (vec![Menu], vec![Minimize, Maximize, Close]));
         assert_eq!(parse_gnome("'close,minimize:'"), (vec![Close, Minimize], vec![]));
         assert_eq!(parse_gnome("':close'"), (vec![], vec![Close]));
+        // Sin menú no habría forma de abrir los ajustes.
+        let l = |left, right| with_menu(Layout { left, right, style: "gnome".into() });
+        assert_eq!(l(vec![], vec![Close]).left, vec![Menu]);
+        assert_eq!(l(vec![Close], vec![]).right, vec![Menu]);
     }
 }

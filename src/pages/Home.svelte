@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
-  import { api, mediaUrl, type AppEntry, type HomeLists } from "../lib/api";
+  import { api, mediaUrl, type AppEntry, type HomeLists, type SourceKind } from "../lib/api";
   import { categoryLabel } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import AppIcon from "../components/AppIcon.svelte";
@@ -17,6 +17,7 @@
   let rated = $state<AppEntry[]>([]);
   let cats = $state<{ id: string; items: AppEntry[] }[]>([]);
   let shot = $state<string | null>(null);
+  let loaded = $state(false);
   let failed = $state<string | null>(null);
   let retry = $state(0);
   let seq = 0;
@@ -41,19 +42,41 @@
     );
   }
 
+  /** Las listas de Flathub (app del día…) aún no han llegado: su sitio se
+   *  reserva, para que la página no salte. */
+  let waiting = $state(true);
+
+  async function loadLists(my: number, srcs: SourceKind[]) {
+    let l: HomeLists;
+    try {
+      l = await api.home(srcs);
+    } catch (e) {
+      // Sin ellas la portada sigue sirviendo: solo falta la selección.
+      console.error("portada", e);
+      if (my === seq) waiting = false;
+      return null;
+    }
+    if (my !== seq) return null;
+    const day = l.day;
+    if (day && day.id !== lists?.day?.id) {
+      shot = null;
+      Promise.resolve(l.day_shot ?? api.homeShot(day.id))
+        .then(preload)
+        .then((u) => lists?.day?.id === day.id && (shot = u))
+        .catch(() => {});
+    }
+    lists = l;
+    waiting = false;
+    return l;
+  }
+
   async function load() {
     const srcs = $state.snapshot(store.sources);
     const my = ++seq;
-    let l: HomeLists, p: AppEntry[];
-    let shotP: Promise<string | null> = Promise.resolve(null);
+    const homeP = loadLists(my, srcs);
+    let p: AppEntry[];
     try {
-      const homeP = api.home(srcs);
-      const browseP = api.browse(null, srcs, 0, 24);
-      browseP.catch(() => {});
-      l = await homeP;
-      // La captura se baja ya, a la vez que termina el resto de la portada.
-      shotP = preload(l.day_shot);
-      p = await browseP;
+      p = await api.browse(null, srcs, 0, 24);
     } catch (e) {
       if (my === seq) failed = String(e);
       store.booted = true;
@@ -61,22 +84,29 @@
     }
     if (my !== seq) return;
     failed = null;
-    const sameDay = l.day?.id === lists?.day?.id;
-    if (!sameDay) shot = null;
-    const pending = l.day && !sameDay ? shotP.then((u) => void (my === seq && (shot = u))) : Promise.resolve();
-    // La pantalla de carga espera a la captura (como mucho 4 s).
-    if (!store.booted) await Promise.race([pending, new Promise((r) => setTimeout(r, 4000))]);
-    if (my !== seq) return;
-    lists = l;
     popular = p;
+    loaded = true;
+    if (!p.length) {
+      // La primera vez no hay nada guardado: un momento de margen y después
+      // la interfaz, que ya se puede usar, con su esqueleto.
+      setTimeout(() => (store.booted = true), store.catalogLoading ? 1500 : 0);
+      return;
+    }
+    // Las listas guardadas llegan enseguida: se entra con todo puesto.
+    if (!store.booted) await Promise.race([homeP, new Promise((r) => setTimeout(r, 250))]);
     store.booted = true;
-    const [r, ...c] = await Promise.all([api.browse(null, srcs, 0, 80, "rating"), ...FEATURED.map((id) => api.browse(id, srcs, 0, 60))]);
-    if (my !== seq) return;
+    const l = await homeP;
+    const all = await Promise.all([api.browse(null, srcs, 0, 80, "rating"), ...FEATURED.map((id) => api.browse(id, srcs, 0, 60))]).catch((e) => {
+      store.showToast(String(e), "error");
+      return null;
+    });
+    if (my !== seq || !all) return;
+    const [r, ...c] = all;
     // Cada app, una sola vez en toda la portada: hay más que descubrir.
     const key = (a: AppEntry) => a.appstream_id?.toLowerCase() ?? a.source + a.id;
-    const seen = new Set([...p, ...l.week, ...(l.day ? [l.day] : [])].map(key));
+    const seen = new Set([...p, ...(l?.week ?? []), ...(l?.day ? [l.day] : [])].map(key));
     const take = (items: AppEntry[]) => items.filter((a) => !seen.has(key(a)) && seen.add(key(a))).slice(0, SHELF);
-    lists = { ...l, trending: take(l.trending), fresh: take(l.fresh) };
+    if (l) lists = { ...l, trending: take(l.trending), fresh: take(l.fresh) };
     rated = take(r);
     cats = FEATURED.map((id, i) => ({ id, items: take(c[i]) }));
   }
@@ -91,25 +121,40 @@
   const week = $derived((lists?.week ?? []).slice(0, 5));
 </script>
 
-{#if failed && !lists}
+{#if failed && !popular.length}
   <div class="empty">
     <Icon name="warn" />
     <p>{t("No se pudo cargar la portada.")}</p>
     <p class="muted small">{failed}</p>
     <button class="btn tonal" onclick={() => retry++}><Icon name="refresh" size={18} />{t("Reintentar")}</button>
   </div>
-{:else if !lists || (popular.length === 0 && store.catalogLoading)}
-  <div class="wait"><SkeletonGrid count={12} /></div>
+{:else if !loaded || (popular.length === 0 && store.catalogLoading)}
+  <div class="wait">
+    {#if loaded}<p class="muted loading" role="status">{t("Cargando el catálogo por primera vez…")}</p>{/if}
+    <SkeletonGrid count={12} />
+  </div>
 {:else if popular.length === 0}
   <div class="empty">
-    <Icon name="box" />
-    <p>{t("No hay apps en el catálogo todavía.")}</p>
-    <button class="btn tonal" onclick={() => api.refresh(true)}>{t("Reintentar")}</button>
+    <Icon name={store.catalogErrors.length ? "warn" : "box"} />
+    {#if store.catalogErrors.length}
+      <p>{t("No se pudo cargar el catálogo.")}</p>
+      {#each store.catalogErrors as e (e.kind)}<p class="muted small">{e.label}: {e.error}</p>{/each}
+    {:else if store.sources.length}
+      <p>{t("No hay apps aquí con estas fuentes.")}</p>
+    {:else}
+      <p>{t("No hay apps en el catálogo todavía.")}</p>
+    {/if}
+    <button class="btn tonal" onclick={() => store.reloadCatalog()}><Icon name="refresh" size={18} />{t("Reintentar")}</button>
   </div>
 {:else}
-  {#if lists.day || week.length}
-    <div class="picks" class:both={lists.day && week.length}>
-      {#if lists.day}
+  {#if waiting}
+    <div class="picks both" aria-hidden="true">
+      <section><h2 class="section-title">{t("App del día")}</h2><div class="day skeleton"></div></section>
+      <section><h2 class="section-title">{t("Selección de la semana")}</h2><div class="week skeleton"></div></section>
+    </div>
+  {:else if lists?.day || week.length}
+    <div class="picks" class:both={lists?.day && week.length}>
+      {#if lists?.day}
         {@const day = lists.day}
         <section>
           <h2 class="section-title">{t("App del día")}</h2>
@@ -140,8 +185,8 @@
   {/if}
 
   <Shelf title={t("Populares")} items={popular} rows={2} onmore={() => (store.category = "all")} />
-  <Shelf title={t("En tendencia")} items={lists.trending} />
-  <Shelf title={t("Novedades")} items={lists.fresh} />
+  <Shelf title={t("En tendencia")} items={lists?.trending ?? []} />
+  <Shelf title={t("Novedades")} items={lists?.fresh ?? []} />
   {#if store.reviews}
     <Shelf
       title={t("Mejor valoradas")}
@@ -161,6 +206,9 @@
 <style>
   .wait {
     margin-top: 28px;
+  }
+  .loading {
+    margin-bottom: 14px;
   }
   .picks.both {
     display: grid;

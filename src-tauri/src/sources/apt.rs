@@ -3,7 +3,7 @@
 //! apt-get vía pkexec. APT verifica las firmas de los ficheros Release.
 
 use super::*;
-use crate::exec::{run_capture, system_bin, valid_deb_name, CommandSpec};
+use crate::exec::{run_capture, run_lines, system_bin, valid_deb_name, CommandSpec, LOCAL_TIMEOUT};
 use crate::pgp;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -148,6 +148,49 @@ pub fn parse_sim(text: &str) -> Vec<(String, Option<String>, String)> {
         .collect()
 }
 
+/// Paquetes que APT instaló como dependencia (`extended_states`): (nombre,
+/// arquitectura). Los de arquitectura «all» figuran con la del sistema.
+pub fn auto_installed(text: &str) -> HashSet<(String, String)> {
+    let mut out = HashSet::new();
+    let (mut pkg, mut arch) = (String::new(), String::new());
+    for l in text.lines() {
+        match l.split_once(": ") {
+            Some(("Package", v)) => pkg = v.into(),
+            Some(("Architecture", v)) => arch = v.into(),
+            Some(("Auto-Installed", "1")) => {
+                out.insert((pkg.clone(), arch.clone()));
+                out.insert((pkg.clone(), "all".into()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Salida de dpkg-query: solo lo instalado a propósito, no las dependencias.
+fn parse_installed(out: &str, auto: &HashSet<(String, String)>) -> Vec<InstalledApp> {
+    let mut seen = HashSet::new();
+    out.lines()
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split('\t').collect();
+            if t.len() < 6 || !t[4].starts_with("ii") || !valid_deb_name(t[0]) || auto.contains(&(t[0].to_string(), t[1].to_string())) || !seen.insert(t[0]) {
+                return None;
+            }
+            Some(InstalledApp {
+                source: "apt".into(),
+                id: t[0].into(),
+                name: t[0].into(),
+                version: t[2].into(),
+                size: t[3].trim().parse::<u64>().ok().map(|k| k * 1024),
+                scope: None,
+                icon: None,
+                summary: t[5].into(),
+                can_open: false,
+            })
+        })
+        .collect()
+}
+
 pub fn build_install(apt_get: &str, pkg: &str) -> CommandSpec {
     root_apt(apt_get, &["install", "-y", "-q", "-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "--", pkg])
 }
@@ -221,46 +264,68 @@ impl Source for Apt {
         self.apt_get.is_some() && self.apt_cache.is_some()
     }
     fn catalog_stamp(&self) -> Option<String> {
-        let m = std::fs::metadata("/var/cache/apt/pkgcache.bin")
-            .or_else(|_| std::fs::metadata("/var/lib/apt/lists"))
-            .and_then(|m| m.modified())
-            .ok()?;
-        Some(format!("{m:?}"))
+        // Las listas cambian con `apt update`; la caché binaria, en cambio, con
+        // cada paquete que se instala, y no hay que releerlo todo por eso.
+        let m = std::fs::metadata("/var/lib/apt/lists").and_then(|m| m.modified()).ok()?;
+        // «dep11»: las versiones que no leían ese catálogo lo vuelven a cargar.
+        Some(format!("dep11 {m:?}"))
     }
 
     fn load_catalog(&self) -> Result<Vec<AppEntry>, String> {
+        let mut all = vec![];
+        self.load_batches(&mut |b| {
+            all.extend(b);
+            Ok(())
+        })?;
+        Ok(all)
+    }
+
+    /// `apt-cache dumpavail` escribe unos 100 MB: se lee línea a línea y se
+    /// guarda solo lo que se usa, por tandas.
+    fn load_batches(&self, sink: Sink) -> Result<(), String> {
+        const BATCH: usize = 4000;
         let ac = self.apt_cache.clone().ok_or_else(|| tr!("apt-cache no está instalado"))?;
-        let (code, out, err) = run_capture(&CommandSpec::new(ac, &["dumpavail"]))?;
+        let mut apps = system_appstream(|_| true);
+        let mut seen = HashSet::new();
+        let mut batch = Vec::with_capacity(BATCH);
+        let mut failed = None;
+        let mut cur = AppEntry::default();
+        let mut on_line = |line: &str| {
+            if !line.is_empty() {
+                let Some((k, v)) = line.split_once(": ") else { return };
+                match k {
+                    "Package" => cur.id = v.into(),
+                    "Version" => cur.version = v.into(),
+                    "Section" => cur.repo = Some(v.into()),
+                    "Description" | "Description-en" => cur.summary = v.into(),
+                    _ => {}
+                }
+                return;
+            }
+            let mut e = std::mem::take(&mut cur);
+            if failed.is_some() || !valid_deb_name(&e.id) || !seen.insert(e.id.clone()) {
+                return;
+            }
+            e.source = "apt".into();
+            e.name = e.id.clone();
+            e.keywords = e.id.clone();
+            if let Some(c) = apps.remove(&e.id) {
+                enrich(&mut e, &c);
+            }
+            batch.push(e);
+            if batch.len() == BATCH {
+                failed = sink(std::mem::replace(&mut batch, Vec::with_capacity(BATCH))).err();
+            }
+        };
+        let (code, err) = run_lines(&CommandSpec::new(ac, &["dumpavail"]), LOCAL_TIMEOUT, &mut on_line)?;
+        on_line("");
+        if let Some(e) = failed {
+            return Err(e);
+        }
         if code != 0 {
             return Err(err);
         }
-        let mut seen = HashSet::new();
-        let mut list = vec![];
-        for p in parse_deb822(&out) {
-            let Some(name) = p.get("Package").cloned() else { continue };
-            if !valid_deb_name(&name) || !seen.insert(name.clone()) {
-                continue;
-            }
-            let summary = p.get("Description").and_then(|d| d.lines().next()).unwrap_or("").to_string();
-            list.push(AppEntry {
-                source: "apt".into(),
-                id: name.clone(),
-                name: name.clone(),
-                summary,
-                version: p.get("Version").cloned().unwrap_or_default(),
-                repo: p.get("Section").cloned(),
-                keywords: name,
-                ..Default::default()
-            });
-        }
-        // Si la distro publica AppStream en XML se aprovecha (Debian usa DEP-11).
-        let asmap = system_appstream(|_| true);
-        for e in list.iter_mut() {
-            if let Some(c) = asmap.get(&e.id) {
-                enrich(e, c);
-            }
-        }
-        Ok(list)
+        sink(batch)
     }
 
     fn desktop_files(&self, ids: &[String]) -> HashMap<String, Vec<std::path::PathBuf>> {
@@ -287,36 +352,15 @@ impl Source for Apt {
 
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
         let dq = system_bin("dpkg-query").ok_or_else(|| tr!("dpkg-query no está instalado"))?;
-        let fmt = "${binary:Package}\t${Version}\t${Installed-Size}\t${db:Status-Abbrev}\t${binary:Summary}\n";
-        let (_, out, _) = run_capture(&CommandSpec::new(dq, &["-W", "-f", fmt]))?;
-        let manual: HashSet<String> = system_bin("apt-mark")
-            .and_then(|am| run_capture(&CommandSpec::new(am, &["showmanual"])).ok())
-            .map(|(_, o, _)| o.lines().map(|l| l.trim().split(':').next().unwrap_or("").to_string()).collect())
-            .unwrap_or_default();
-        Ok(out
-            .lines()
-            .filter_map(|l| {
-                let t: Vec<&str> = l.split('\t').collect();
-                if t.len() < 5 || !t[3].starts_with("ii") {
-                    return None;
-                }
-                let name = t[0].split(':').next().unwrap_or("").to_string();
-                if !valid_deb_name(&name) || (!manual.is_empty() && !manual.contains(&name)) {
-                    return None;
-                }
-                Some(InstalledApp {
-                    source: "apt".into(),
-                    id: name.clone(),
-                    name,
-                    version: t[1].into(),
-                    size: t[2].trim().parse::<u64>().ok().map(|k| k * 1024),
-                    scope: None,
-                    icon: None,
-                    summary: t[4].into(),
-                    can_open: false,
-                })
-            })
-            .collect())
+        let fmt = "${Package}\t${Architecture}\t${Version}\t${Installed-Size}\t${db:Status-Abbrev}\t${binary:Summary}\n";
+        let (code, out, err) = run_capture(&CommandSpec::new(dq, &["-W", "-f", fmt]))?;
+        if code != 0 {
+            return Err(err);
+        }
+        // Lo mismo que `apt-mark showmanual`, que abre toda la caché de APT
+        // (220 MB de memoria) para leer este archivo.
+        let auto = auto_installed(&std::fs::read_to_string("/var/lib/apt/extended_states").unwrap_or_default());
+        Ok(parse_installed(&out, &auto))
     }
 
     fn updates(&self) -> Result<(Vec<UpdateInfo>, Vec<String>), String> {
@@ -366,7 +410,11 @@ impl Source for Apt {
                 }
             }
         }
-        d.installed_version = self.installed().ok().and_then(|v| v.into_iter().find(|a| a.id == entry.id).map(|a| a.version));
+        if let Some(dq) = system_bin("dpkg-query").filter(|_| valid_deb_name(&entry.id)) {
+            if let Ok((0, out, _)) = run_capture(&CommandSpec::new(dq, &["-W", "-f", "${db:Status-Abbrev}\t${Version}\n", "--", &entry.id])) {
+                d.installed_version = out.lines().find_map(|l| l.split_once('\t').filter(|(s, _)| s.starts_with("ii")).map(|(_, v)| v.to_string()));
+            }
+        }
         Ok(d)
     }
 
@@ -539,6 +587,17 @@ mod tests {
         assert!((p.unwrap() - 0.7).abs() < 0.001);
         assert_eq!(ph.unwrap(), "Procesando vlc");
         assert_eq!(apt_progress("Reading package lists...").0, None);
+    }
+
+    #[test]
+    fn instalados_a_proposito() {
+        let auto = auto_installed("Package: libx\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: fonts-x\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: vlc\nArchitecture: amd64\nAuto-Installed: 0\n");
+        let v = parse_installed(
+            "vlc\tamd64\t3.0\t10\tii \tplayer\nlibx\tamd64\t1\t1\tii \tlib\nlibx\ti386\t1\t1\tii \tlib\nfonts-x\tall\t1\t1\tii \tfont\nold\tamd64\t1\t1\trc \tgone\nbash\tamd64\t5\t2\tii \tshell\n",
+            &auto,
+        );
+        assert_eq!(v.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["vlc", "libx", "bash"], "libx:i386 se instaló a mano");
+        assert_eq!(v[0].size, Some(10 * 1024));
     }
 
     #[test]

@@ -8,6 +8,7 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// Directorios donde se buscan los binarios. No se usa $PATH del usuario.
 const BIN_DIRS: &[&str] = &["/usr/bin", "/usr/sbin", "/bin", "/sbin"];
@@ -152,22 +153,95 @@ pub fn valid_flatpak_id(s: &str) -> bool {
 // Ejecución
 // ---------------------------------------------------------------------------
 
+/// Lo máximo que puede tardar una lectura local (bases de datos del gestor).
+pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Lecturas que bajan metadatos de la red (`dnf check-update`, `flatpak
+/// remote-ls`): con una conexión lenta tardan, pero nunca para siempre.
+pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn timeout_error(spec: &CommandSpec, t: Duration) -> String {
+    let name = Path::new(&spec.program).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    tr!("{name} no respondió en {secs} segundos.", name = name, secs = t.as_secs())
+}
+
 /// Ejecuta sin privilegios y devuelve (código, stdout, stderr). Para lecturas.
 pub fn run_capture(spec: &CommandSpec) -> Result<(i32, String, String), String> {
+    run_capture_for(spec, LOCAL_TIMEOUT)
+}
+
+/// Como `run_capture`, con su propio límite de tiempo: si el programa no
+/// termina, se para y se devuelve un error (nunca se espera sin fin).
+pub fn run_capture_for(spec: &CommandSpec, timeout: Duration) -> Result<(i32, String, String), String> {
+    let mut out = Vec::new();
+    let (code, err) = run_reading(spec, timeout, |r| r.read_to_end(&mut out).map(|_| ()))?;
+    Ok((code, String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()), err))
+}
+
+/// Ejecuta sin privilegios y entrega la salida línea a línea, sin guardarla:
+/// hay gestores que escriben 100 MB.
+pub fn run_lines(spec: &CommandSpec, timeout: Duration, mut on_line: impl FnMut(&str)) -> Result<(i32, String), String> {
+    run_reading(spec, timeout, |r| {
+        let mut r = std::io::BufReader::with_capacity(128 * 1024, r);
+        let mut buf = Vec::with_capacity(4096);
+        loop {
+            buf.clear();
+            if std::io::BufRead::read_until(&mut r, b'\n', &mut buf)? == 0 {
+                return Ok(());
+            }
+            on_line(String::from_utf8_lossy(&buf).trim_end_matches(['\n', '\r']));
+        }
+    })
+}
+
+fn run_reading(
+    spec: &CommandSpec,
+    timeout: Duration,
+    read: impl FnOnce(&mut dyn std::io::Read) -> std::io::Result<()>,
+) -> Result<(i32, String), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::sync::{Arc, Mutex};
     if spec.privileged {
         return Err(tr!("run_capture no admite comandos privilegiados"));
     }
-    let out = spec
-        .to_command()
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| tr!("No se pudo ejecutar {a}: {e}", a = spec.program, e = e))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    ))
+    let fail = |e: std::io::Error| tr!("No se pudo ejecutar {a}: {e}", a = spec.program, e = e);
+    let mut child = spec.to_command().stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(fail)?;
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let errs = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stderr, &mut v);
+        String::from_utf8_lossy(&v).into_owned()
+    });
+    // Un vigilante para el proceso si se pasa de tiempo; al cerrarse su
+    // salida, la lectura de abajo termina sola.
+    let child = Arc::new(Mutex::new(child));
+    let expired = Arc::new(AtomicBool::new(false));
+    let (done, wait) = channel::<()>();
+    let (c2, e2) = (child.clone(), expired.clone());
+    let dog = std::thread::spawn(move || {
+        if wait.recv_timeout(timeout) == Err(RecvTimeoutError::Timeout) {
+            e2.store(true, Ordering::SeqCst);
+            let _ = c2.lock().unwrap().kill();
+        }
+    });
+    let res = read(&mut stdout);
+    drop(stdout);
+    // Cerró su salida: le queda nada para terminar.
+    let status = loop {
+        if let Some(s) = child.lock().unwrap().try_wait().map_err(fail)? {
+            break s;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let _ = done.send(());
+    let _ = dog.join();
+    let err = errs.join().unwrap_or_default();
+    if expired.load(Ordering::SeqCst) {
+        return Err(timeout_error(spec, timeout));
+    }
+    res.map_err(fail)?;
+    Ok((status.code().unwrap_or(-1), err))
 }
 
 /// `pid` es un hijo directo de este proceso con ese nombre (para no mandar
@@ -361,6 +435,23 @@ mod tests {
     fn system_bin_no_acepta_rutas() {
         assert_eq!(system_bin("../bin/sh"), None);
         assert_eq!(system_bin("/bin/sh"), None);
+    }
+
+    #[test]
+    fn una_lectura_que_no_termina_se_corta() {
+        let t0 = std::time::Instant::now();
+        let e = run_capture_for(&CommandSpec::new("/usr/bin/sleep", &["30"]), Duration::from_millis(200)).unwrap_err();
+        assert!(t0.elapsed() < Duration::from_secs(5), "se esperó {:?}", t0.elapsed());
+        assert!(e.contains("sleep"), "{e}");
+        let (code, out, _) = run_capture(&CommandSpec::new("/usr/bin/printf", &["hola"])).unwrap();
+        assert_eq!((code, out.as_str()), (0, "hola"));
+    }
+
+    #[test]
+    fn lineas_sin_guardar_la_salida() {
+        let mut v = vec![];
+        run_lines(&CommandSpec::new("/usr/bin/printf", &["a\\nb c\\n\\nd"]), LOCAL_TIMEOUT, |l| v.push(l.to_string())).unwrap();
+        assert_eq!(v, vec!["a", "b c", "", "d"]);
     }
 
     #[test]

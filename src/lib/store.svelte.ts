@@ -4,7 +4,6 @@ import { api, on, type AppEntry, type EnvInfo, type JobEvent, type Scope, type S
 export type Tab = "explore" | "installed" | "updates";
 
 export interface JobView extends JobEvent {
-  log: string[];
   startedAt: number;
 }
 
@@ -40,12 +39,18 @@ class Store {
   maximized = $state(false);
   jobs = $state<Record<number, JobView>>({});
   catalogTick = $state(0);
+  /** Ya hay apps que enseñar. */
+  #content = false;
   /** Flathub ha publicado listas nuevas para la portada. */
   homeTick = $state(0);
   installedTick = $state(0);
   /** Último informe de actualizaciones (null = hay que volver a consultar). */
-  updates = $state<UpdatesReport | null>(null);
-  updatesLoading = $state(false);
+  updates = $state.raw<UpdatesReport | null>(null);
+  /** Fuentes que aún están contestando. */
+  updatesWaiting = $state<SourceKind[]>([]);
+  get updatesLoading(): boolean {
+    return this.updatesWaiting.length > 0;
+  }
   /** La última consulta falló (la cajita del contador se cierra). */
   updatesFailed = $state(false);
   get updatesCount(): number | null {
@@ -55,33 +60,77 @@ class Store {
   /** Cuándo se comprobó por última vez (ms). */
   updatesAt = 0;
 
-  async checkUpdates() {
-    if (this.updatesLoading) return;
-    this.updatesLoading = true;
-    try {
-      this.updates = await api.updates();
-      this.updatesAt = Date.now();
-      this.updatesFailed = false;
-    } catch (e) {
-      this.updatesFailed = true;
-      this.showToast(String(e), "error");
-    } finally {
-      this.updatesLoading = false;
-    }
+  #reports: Partial<Record<SourceKind, UpdatesReport>> = {};
+
+  /** Gestores que hay en este equipo. */
+  get available(): SourceKind[] {
+    return (this.env?.sources ?? []).filter((s) => s.available).map((s) => s.kind);
+  }
+
+  /** Pregunta a cada fuente por separado y enseña cada respuesta según
+   *  llega: Flathub sin conexión no esconde lo que ya sabe APT. */
+  async checkUpdates(only?: SourceKind) {
+    const kinds = (only ? [only] : this.available).filter((k) => !this.updatesWaiting.includes(k));
+    if (!kinds.length) return;
+    this.updatesWaiting = [...this.updatesWaiting, ...kinds];
+    let failed = 0;
+    await Promise.all(
+      kinds.map(async (k) => {
+        try {
+          this.#reports[k] = await api.updates(k);
+        } catch (e) {
+          failed++;
+          const label = this.env?.sources.find((s) => s.kind === k)?.label ?? k;
+          this.#reports[k] = { updates: [], notes: [`${label}: ${e}`], all_only: [], download: {} };
+        }
+        this.updatesWaiting = this.updatesWaiting.filter((w) => w !== k);
+        const all = this.available.map((x) => this.#reports[x]).filter((r) => r !== undefined);
+        this.updates = {
+          updates: all.flatMap((r) => r.updates),
+          notes: all.flatMap((r) => r.notes),
+          all_only: all.flatMap((r) => r.all_only),
+          download: Object.assign({}, ...all.map((r) => r.download)),
+        };
+      }),
+    );
+    this.updatesAt = Date.now();
+    this.updatesFailed = failed === kinds.length && !this.updates?.updates.length;
   }
   toast = $state<{ text: string; kind: "ok" | "error" } | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  get busy(): Record<string, JobView> {
+  /** Tareas en cola o en marcha, por paquete. */
+  busy = $derived.by(() => {
     const m: Record<string, JobView> = {};
     for (const j of Object.values(this.jobs)) {
       if ((j.state === "queued" || j.state === "running") && j.target) m[`${j.source}:${j.target}`] = j;
     }
     return m;
+  });
+
+  /** Registro de cada tarea. Fuera del estado: son cientos de líneas que solo
+   *  se ven si se abre el registro. */
+  #logs = new Map<number, string[]>();
+  #logTick = $state(0);
+  log(id: number): string[] {
+    this.#logTick;
+    return this.#logs.get(id) ?? [];
   }
 
+  /** Queda algo por cargar (una fuente que aún no ha empezado también cuenta). */
   get catalogLoading(): boolean {
-    return !!this.env?.sources.some((s) => s.available && s.status.state === "loading");
+    return !this.env || this.env.sources.some((s) => s.available && !["ready", "error"].includes(s.status.state));
+  }
+
+  /** Fuentes que no se han podido cargar o actualizar, con su motivo. */
+  get catalogErrors(): { kind: SourceKind; label: string; error: string }[] {
+    return (this.env?.sources ?? []).filter((s) => s.available && s.status.error).map((s) => ({ kind: s.kind, label: s.label, error: s.status.error! }));
+  }
+
+  /** Vuelve a cargar el catálogo. Si ya hay una carga en marcha, al terminar. */
+  async reloadCatalog() {
+    for (const s of this.env?.sources ?? []) if (s.available) s.status = { ...s.status, state: "loading", error: null };
+    await api.refresh(true);
   }
 
   showToast(text: string, kind: "ok" | "error" = "ok") {
@@ -178,12 +227,21 @@ class Store {
       if (!this.env) return;
       const s = this.env.sources.find((x) => x.kind === source);
       if (s) s.status = status;
-      if (status.state === "ready") this.catalogTick++;
+      // Lo primero que llega se enseña ya; el resto, de una vez al terminar
+      // (catalog-done), para no rehacer las listas a cada paso.
+      if (!this.#content && status.count > 0) {
+        this.#content = true;
+        this.catalogTick++;
+      }
     });
-    on("catalog-done", () => {
+    this.#content = this.env.sources.some((s) => s.status.count > 0);
+    on<boolean>("catalog-done", (changed) => {
+      if (!changed) return;
       this.catalogTick++;
       this.#prefetched.clear();
     });
+    // Lo que pasara entre la primera consulta y el aviso de arriba.
+    this.env = await api.env();
     on("home-changed", () => this.homeTick++);
     on("installed-changed", () => {
       this.installedTick++;
@@ -192,17 +250,19 @@ class Store {
     });
     on<JobEvent>("job", (ev) => {
       const prev = this.jobs[ev.id];
-      const log = prev?.log ?? [];
       if (ev.line) {
         // Puede traer varias líneas juntas (el backend las agrupa).
+        const log = this.#logs.get(ev.id) ?? [];
         log.push(...ev.line.split("\n"));
         if (log.length > 300) log.splice(0, log.length - 300);
+        this.#logs.set(ev.id, log);
+        this.#logTick++;
       }
-      this.jobs[ev.id] = { ...ev, log, startedAt: prev?.startedAt ?? Date.now(), progress: ev.progress ?? prev?.progress ?? null };
+      this.jobs[ev.id] = { ...ev, line: null, startedAt: prev?.startedAt ?? Date.now(), progress: ev.progress ?? prev?.progress ?? null };
       if (ev.state === "done") {
         const msg = ev.kind === "install" ? t("{name}: instalado", { name: ev.name }) : ev.kind === "remove" ? t("{name}: desinstalado", { name: ev.name }) : t("{name}: actualizado", { name: ev.name });
         this.showToast(msg);
-        if (ev.kind === "update") this.checkUpdates();
+        if (ev.kind === "update") this.checkUpdates(ev.source);
       } else if (ev.state === "failed") {
         this.showToast(`${ev.name}: ${ev.error ?? t("error")}`, "error");
       } else if (ev.state === "cancelled") {
@@ -249,6 +309,7 @@ class Store {
   }
 
   dismissJob(id: number) {
+    this.#logs.delete(id);
     delete this.jobs[id];
   }
 }

@@ -3,7 +3,7 @@
 //! verificación GPG. Funciona igual en cualquier distro.
 
 use super::*;
-use crate::exec::{run_capture, system_bin, valid_flatpak_id, CommandSpec};
+use crate::exec::{run_capture, run_capture_for, system_bin, valid_flatpak_id, CommandSpec, NETWORK_TIMEOUT};
 use crate::{http, pgp};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -200,47 +200,103 @@ fn locale_query() -> String {
     crate::paths::lang().map(|l| format!("?locale={l}")).unwrap_or_default()
 }
 
+/// Una página de la búsqueda de Flathub. Con tipos (y no un JSON genérico) se
+/// salta lo que no se usa, que es casi todo: descripciones, capturas…
+#[derive(serde::Deserialize)]
+struct Page {
+    #[serde(default)]
+    hits: Vec<MaybeHit>,
+    #[serde(default, rename = "totalPages")]
+    total_pages: u64,
+}
+
+/// Una ficha con un campo raro se salta ella sola, no la página entera.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum MaybeHit {
+    Hit(Box<Hit>),
+    Other(serde::de::IgnoredAny),
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+pub struct Hit {
+    app_id: String,
+    name: Option<String>,
+    summary: Option<String>,
+    icon: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    developer_name: Option<String>,
+    main_categories: Option<OneOrMany>,
+    keywords: Option<Vec<String>>,
+    localized_keywords: Option<Vec<String>>,
+    arches: Option<Vec<String>>,
+    installs_last_month: Option<f64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum OneOrMany {
+    One(String),
+    Many(Vec<String>),
+}
+
 /// Mapea un resultado de la API de búsqueda a una entrada del índice.
-pub fn hit_to_entry(h: &Value) -> Option<AppEntry> {
-    let id = s(h, "app_id");
+pub fn hit_to_entry(h: Hit) -> Option<AppEntry> {
+    let id = h.app_id;
     if !valid_flatpak_id(&id) {
         return None;
     }
-    let installs = h.get("installs_last_month").and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let cat = h.get("main_categories").and_then(|c| match c {
-        Value::String(s) => Some(vec![s.clone()]),
-        Value::Array(a) => Some(a.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
-        _ => None,
-    });
+    let cats = match h.main_categories {
+        Some(OneOrMany::One(s)) => vec![s],
+        Some(OneOrMany::Many(v)) => v,
+        None => vec![],
+    };
     // Palabras clave originales y traducidas: se encuentra en los dos idiomas.
-    let keywords = ["keywords", "localized_keywords"]
-        .iter()
-        .filter_map(|k| h.get(*k).and_then(|k| k.as_array()))
-        .flatten()
-        .filter_map(|x| x.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let icon = Some(s(h, "icon")).filter(|i| http::host_allowed(i, http::API_HOSTS));
+    let keywords = [h.keywords, h.localized_keywords].into_iter().flatten().flatten().collect::<Vec<_>>().join(" ");
     Some(AppEntry {
         source: "flatpak".into(),
-        name: Some(s(h, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
-        summary: s(h, "summary"),
-        version: String::new(),
-        category: cat.and_then(|c| crate::appstream::main_category(&c)),
-        icon,
+        name: h.name.filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
+        summary: h.summary.unwrap_or_default(),
+        category: crate::appstream::main_category(&cats),
+        icon: h.icon.filter(|i| http::host_allowed(i, http::API_HOSTS)),
         repo: Some(REMOTE.into()),
-        desktop: s(h, "type") != "console-application",
-        popularity: ((installs + 1.0).log10() / 6.0).clamp(0.0, 1.0),
-        keywords: format!("{id} {keywords} {}", s(h, "developer_name")),
+        desktop: h.kind.as_deref() != Some("console-application"),
+        popularity: ((h.installs_last_month.unwrap_or(0.0) + 1.0).log10() / 6.0).clamp(0.0, 1.0),
+        keywords: format!("{id} {keywords} {}", h.developer_name.unwrap_or_default()),
         appstream_id: Some(id.clone()),
-        extra: None,
-        installed: false,
-        also: vec![],
-        grp: None,
-        rating: None,
-        rating_n: 0,
         id,
+        ..Default::default()
     })
+}
+
+/// Pide una página del catálogo. Un corte de red puntual se reintenta.
+fn fetch_page(n: u64) -> Result<Page, String> {
+    let body = serde_json::json!({ "query": "", "hits_per_page": 250, "page": n });
+    let url = format!("{API}/search{}", locale_query());
+    let mut wait = 1;
+    loop {
+        match http::post_typed(&url, &body) {
+            Err(_) if wait <= 4 => std::thread::sleep(std::time::Duration::from_secs(wait)),
+            r => return r,
+        }
+        wait *= 2;
+    }
+}
+
+/// Entradas de una página que sirven para la arquitectura de este equipo.
+fn page_entries(p: Page) -> Vec<AppEntry> {
+    let arch = std::env::consts::ARCH;
+    p.hits
+        .into_iter()
+        .filter_map(|h| match h {
+            MaybeHit::Hit(h) => Some(*h),
+            MaybeHit::Other(_) => None,
+        })
+        .filter(|h| h.arches.as_ref().is_none_or(|a| a.iter().any(|x| x == arch)))
+        .filter_map(hit_to_entry)
+        .collect()
 }
 
 // Sin --noninteractive: esa opción usa la transacción "silenciosa" de flatpak,
@@ -333,36 +389,45 @@ impl Source for Flatpak {
     }
 
     fn load_catalog(&self) -> Result<Vec<AppEntry>, String> {
-        let arch = std::env::consts::ARCH;
-        let mut out = Vec::new();
-        let mut page = 1;
-        loop {
-            let body = serde_json::json!({ "query": "", "hits_per_page": 250, "page": page });
-            let v = http::post_json(&format!("{API}/search{}", locale_query()), &body)?;
-            let empty = vec![];
-            let hits = v.get("hits").and_then(|h| h.as_array()).unwrap_or(&empty);
-            for h in hits {
-                let ok_arch = h
-                    .get("arches")
-                    .and_then(|a| a.as_array())
-                    .map(|a| a.iter().any(|x| x.as_str() == Some(arch)))
-                    .unwrap_or(true);
-                if ok_arch {
-                    if let Some(e) = hit_to_entry(h) {
-                        out.push(e);
-                    }
-                }
-            }
-            let total = v.get("totalPages").and_then(|t| t.as_u64()).unwrap_or(1);
-            if hits.is_empty() || page as u64 >= total || page >= 60 {
-                break;
-            }
-            page += 1;
-        }
-        if out.is_empty() {
+        let mut all = vec![];
+        self.load_batches(&mut |b| {
+            all.extend(b);
+            Ok(())
+        })?;
+        Ok(all)
+    }
+
+    /// Flathub devuelve las apps de más a menos instaladas: con la primera
+    /// página ya se puede pintar la portada. El resto, de tres en tres.
+    fn load_batches(&self, sink: Sink) -> Result<(), String> {
+        let first = fetch_page(1)?;
+        let total = first.total_pages.min(60);
+        let entries = page_entries(first);
+        if entries.is_empty() {
             return Err(tr!("Flathub no devolvió aplicaciones"));
         }
-        Ok(out)
+        sink(entries)?;
+        let next = std::sync::atomic::AtomicU64::new(2);
+        // Cola corta: no se acumulan páginas si guardar va más lento que bajar.
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<AppEntry>, String>>(1);
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                let (tx, next) = (tx.clone(), &next);
+                s.spawn(move || loop {
+                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n > total || tx.send(fetch_page(n).map(page_entries)).is_err() {
+                        break;
+                    }
+                });
+            }
+            drop(tx);
+            // Al primer error se suelta `rx` y los demás hilos paran.
+            let rx = rx;
+            for r in rx.iter() {
+                sink(r?)?;
+            }
+            Ok(())
+        })
     }
 
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
@@ -388,7 +453,7 @@ impl Source for Flatpak {
                 self.bin()?,
                 &["remote-ls", scope.flag(), "--updates", "--app", "--columns=application,version,download-size", REMOTE],
             );
-            match run_capture(&spec) {
+            match run_capture_for(&spec, NETWORK_TIMEOUT) {
                 Ok((0, out, _)) => {
                     for l in out.lines() {
                         let t: Vec<&str> = l.split('\t').collect();
@@ -673,14 +738,14 @@ mod tests {
             "main_categories": "network", "installs_last_month": 210416, "type": "desktop-application",
             "keywords": ["Browser"]
         });
-        let e = hit_to_entry(&h).unwrap();
+        let e = hit_to_entry(serde_json::from_value(h).unwrap()).unwrap();
         assert_eq!(e.category.as_deref(), Some("Network"));
         assert!(e.icon.is_some());
         assert!(e.popularity > 0.8);
         // Icono fuera de Flathub o id inválido.
         let bad = serde_json::json!({"app_id": "org.x.Y", "icon": "https://tracker.example/i.png"});
-        assert!(hit_to_entry(&bad).unwrap().icon.is_none());
-        assert!(hit_to_entry(&serde_json::json!({"app_id": "--help"})).is_none());
+        assert!(hit_to_entry(serde_json::from_value(bad).unwrap()).unwrap().icon.is_none());
+        assert!(hit_to_entry(serde_json::from_value(serde_json::json!({"app_id": "--help"})).unwrap()).is_none());
     }
 
     #[test]

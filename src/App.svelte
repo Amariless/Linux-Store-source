@@ -107,9 +107,24 @@
     })
     .catch(() => {});
 
-  store.init().then(() => {
-    // Contador de actualizaciones en segundo plano, sin bloquear el arranque.
-    setTimeout(() => store.checkUpdates(), 1500);
+  /** El backend no contesta: se dice, en vez de dejar la interfaz esperando. */
+  let broken = $state<string | null>(null);
+  // Contador de actualizaciones, cuando el catálogo ya ha terminado de cargar:
+  // las dos cosas a la vez ahogan a un equipo modesto.
+  let counted = false;
+  function count() {
+    if (counted) return;
+    counted = true;
+    if (!store.updates) store.checkUpdates();
+  }
+  $effect(() => {
+    if (!store.catalogLoading) setTimeout(count, 1000);
+  });
+  store.init().catch((e) => {
+    broken = String(e);
+    hideSplash();
+  }).then(() => {
+    setTimeout(count, 45_000);
     // Y cada 3 horas si la app sigue abierta, sin pisar una tarea en marcha.
     setInterval(() => {
       const busy = Object.values(store.jobs).some((j) => j.state === "running" || j.state === "queued");
@@ -154,7 +169,9 @@
   <JobsPanel />
   <AppUpdate />
 
-  {#if store.toast}
+  {#if broken}
+    <div class="toast error" role="alert">{t("Linux Store no ha podido arrancar: {error}", { error: broken })}</div>
+  {:else if store.toast}
     <div class="toast {store.toast.kind}" role={store.toast.kind === "error" ? "alert" : "status"} transition:fly={{ y: 20, duration: 260 }}>{store.toast.text}</div>
   {/if}
 </div>

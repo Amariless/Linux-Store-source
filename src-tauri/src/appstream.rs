@@ -310,7 +310,7 @@ pub fn parse_file(path: &Path) -> Vec<Component> {
 
 /// Directorios donde las distros dejan su catálogo AppStream.
 const XML_DIRS: &[&str] = &["/usr/share/swcatalog/xml", "/usr/share/app-info/xmls", "/var/cache/swcatalog/xml", "/var/cache/app-info/xmls"];
-const ICON_DIRS: &[&str] = &["/usr/share/swcatalog/icons", "/usr/share/app-info/icons", "/var/cache/swcatalog/icons", "/var/cache/app-info/icons"];
+const ICON_DIRS: &[&str] = &["/usr/share/swcatalog/icons", "/usr/share/app-info/icons", "/var/cache/swcatalog/icons", "/var/cache/app-info/icons", "/var/lib/swcatalog/icons", "/var/lib/app-info/icons"];
 
 /// Raíces de las que se permite servir iconos locales.
 pub fn icon_roots() -> Vec<PathBuf> {

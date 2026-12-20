@@ -31,7 +31,7 @@
       <span class="badge {app.source}" title={t("Se instala desde {source}", { source: SOURCE_SHORT[app.source] })}>{SOURCE_SHORT[app.source]}</span>
       {#each app.also ?? [] as s}<span class="badge {s} alt" title={t("También disponible en {source}", { source: SOURCE_SHORT[s] })}>{SOURCE_SHORT[s]}</span>{/each}
       {#if store.reviews && app.rating && app.rating_n >= 3}<span class="rating" title={tn(app.rating_n, "{n} voto en ODRS para este paquete", "{n} votos en ODRS para este paquete")}>★ {app.rating.toFixed(1)}</span>{/if}
-      {#if job}<span class="badge ok">{job.state === "queued" ? "En cola" : `${Math.round((job.progress ?? 0) * 100)} %`}</span>{/if}
+      {#if job}<span class="badge ok">{job.state === "queued" ? t("En cola") : `${Math.round((job.progress ?? 0) * 100)} %`}</span>{/if}
     </div>
   </div>
   {#if job}
