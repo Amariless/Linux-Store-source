@@ -111,7 +111,21 @@ pub fn without_appimage(c: &mut Command) {
 
 /// Abre la app y no espera a que se cierre.
 pub fn launch(t: &Target) -> Result<(), String> {
-    let mut c = command(t)?;
+    spawn(command(t)?)
+}
+
+/// Abre una página en el navegador del usuario.
+pub fn open_url(url: &str) -> Result<(), String> {
+    let ok = (url.starts_with("https://") || url.starts_with("http://")) && url.len() < 4000 && !url.chars().any(|c| c.is_control() || c.is_whitespace() || "\"'<>\\`".contains(c));
+    if !ok {
+        return Err(tr!("URL no permitida: {url}", url = url));
+    }
+    let mut c = Command::new(system_bin("xdg-open").ok_or_else(|| tr!("No se encontró xdg-open para abrir el navegador."))?);
+    c.arg(url);
+    spawn(c)
+}
+
+fn spawn(mut c: Command) -> Result<(), String> {
     for k in OWN_ENV.lock().unwrap().iter() {
         c.env_remove(k);
     }

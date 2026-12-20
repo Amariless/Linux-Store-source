@@ -8,6 +8,9 @@ use std::time::Duration;
 /// Hosts a los que la app habla para metadatos (API): Flathub y ODRS
 /// (reseñas, el mismo servicio que usan GNOME Software y KDE Discover).
 pub const API_HOSTS: &[&str] = &["flathub.org", "dl.flathub.org", "odrs.gnome.org"];
+/// Los de la pestaña GitHub: su API y los dos servicios que avisan de archivos
+/// maliciosos (CIRCL) y puntúan proyectos (OpenSSF Scorecard).
+pub const GITHUB_HOSTS: &[&str] = &["api.github.com", "api.scorecard.dev", "hashlookup.circl.lu"];
 
 const MAX_JSON: u64 = 32 * 1024 * 1024;
 pub const MAX_IMAGE: u64 = 12 * 1024 * 1024;
@@ -23,6 +26,70 @@ fn agent() -> &'static ureq::Agent {
             .user_agent(concat!("LinuxStore/", env!("CARGO_PKG_VERSION")))
             .build()
     })
+}
+
+/// ¿Es una dirección de internet, y no del propio equipo o de la red de casa?
+fn public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::*;
+    match ip {
+        V4(v) => !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast() || v.octets()[0] == 100 && v.octets()[1] & 0xc0 == 64),
+        V6(v) => match v.to_ipv4_mapped() {
+            Some(v4) => public_ip(V4(v4)),
+            None => !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || v.segments()[0] & 0xfe00 == 0xfc00 || v.segments()[0] & 0xffc0 == 0xfe80),
+        },
+    }
+}
+
+/// Para bajar archivos grandes de sitios que elige el usuario (un enlace de
+/// un README): sin límite de tiempo total, y sin poder apuntar a su red.
+fn file_agent() -> &'static ureq::Agent {
+    static A: OnceLock<ureq::Agent> = OnceLock::new();
+    A.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .https_only(true)
+            .redirects(8)
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(30))
+            .user_agent(concat!("LinuxStore/", env!("CARGO_PKG_VERSION")))
+            .resolver(|addr: &str| -> std::io::Result<Vec<std::net::SocketAddr>> {
+                let v: Vec<_> = std::net::ToSocketAddrs::to_socket_addrs(addr)?.filter(|a| public_ip(a.ip())).collect();
+                if v.is_empty() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "dirección no pública"));
+                }
+                Ok(v)
+            })
+            .build()
+    })
+}
+
+/// Abre una descarga: quien llama lee el cuerpo (o lo suelta sin leerlo).
+pub fn open_file(url: &str) -> Result<ureq::Response, String> {
+    if https_host(url).is_none() {
+        return Err(tr!("Solo https"));
+    }
+    match file_agent().get(url).call() {
+        Ok(r) => Ok(r),
+        Err(ureq::Error::Status(404 | 410, _)) => Err(tr!("Ese archivo ya no existe.")),
+        Err(e) => Err(tr!("Error de red: {e}", e = e)),
+    }
+}
+
+/// GET a la API de GitHub y a los servicios de reputación, con el código de
+/// la respuesta (404 y los límites de uso significan algo).
+pub fn get_status(url: &str, accept: &str) -> Result<(u16, ureq::Response), String> {
+    if !host_allowed(url, GITHUB_HOSTS) {
+        return Err(tr!("URL no permitida: {url}", url = url));
+    }
+    match agent().get(url).set("Accept", accept).timeout(Duration::from_secs(20)).call() {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => Ok((r.status(), r)),
+        Err(e) => Err(tr!("Error de red: {e}", e = e)),
+    }
+}
+
+pub fn body(resp: ureq::Response) -> Result<String, String> {
+    let mut s = String::new();
+    resp.into_reader().take(MAX_JSON).read_to_string(&mut s).map_err(|e| e.to_string())?;
+    Ok(s)
 }
 
 /// Host de una URL https://host[:puerto]/... (en minúsculas). None si no es https.
@@ -145,6 +212,16 @@ mod tests {
         assert!(!host_allowed("ftp://flathub.org/", API_HOSTS));
         assert!(!host_allowed("https://", API_HOSTS));
         assert!(!host_allowed("https://fla thub.org/", API_HOSTS));
+    }
+
+    #[test]
+    fn solo_direcciones_publicas() {
+        for ip in ["127.0.0.1", "192.168.1.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:127.0.0.1"] {
+            assert!(!public_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["140.82.121.4", "1.1.1.1", "2606:50c0:8000::153"] {
+            assert!(public_ip(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]

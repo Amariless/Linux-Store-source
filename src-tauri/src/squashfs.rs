@@ -1,6 +1,6 @@
 //! Lector mínimo de SquashFS 4.0, solo lectura: lo justo para sacar el
 //! `.desktop` y el icono de un AppImage sin ejecutarlo ni montarlo. Admite
-//! gzip y zstd (lo que usan casi todos los AppImages: appimagetool,
+//! gzip, xz y zstd (lo que usan casi todos los AppImages: appimagetool,
 //! electron-builder); el resto se rechaza con un mensaje claro.
 
 use std::fs::File;
@@ -63,8 +63,8 @@ impl Sqfs {
             return Err(tr!("Versión de SquashFS no compatible."));
         }
         let comp = u16le(&sb, 20);
-        if comp != 1 && comp != 6 {
-            return Err(tr!("Este AppImage usa compresión {a}, que todavía no se puede leer (solo gzip y zstd).", a = compression_name(comp)));
+        if ![1, 4, 6].contains(&comp) {
+            return Err(tr!("Este AppImage usa compresión {a}, que todavía no se puede leer (solo gzip, xz y zstd).", a = compression_name(comp)));
         }
         let block_size = u32le(&sb, 12);
         if !(4096..=1 << 20).contains(&block_size) {
@@ -89,10 +89,11 @@ impl Sqfs {
         Ok(v)
     }
 
-    fn decompress(&self, data: &[u8], max: usize) -> Result<Vec<u8>, String> {
+    fn decompress(comp: u16, data: &[u8], max: usize) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
-        let r = match self.comp {
+        let r = match comp {
             1 => flate2::read::ZlibDecoder::new(data).take(max as u64 + 1).read_to_end(&mut out),
+            4 => lzma_rust2::XzReader::new(data, false).take(max as u64 + 1).read_to_end(&mut out),
             _ => {
                 let dec = ruzstd::decoding::StreamingDecoder::new(data).map_err(|e| format!("zstd: {e}"))?;
                 dec.take(max as u64 + 1).read_to_end(&mut out)
@@ -111,7 +112,7 @@ impl Sqfs {
         let h = u16le(&h, 0);
         let len = (h & 0x7FFF) as usize;
         let raw = self.read_at(at + 2, len)?;
-        let data = if h & 0x8000 != 0 { raw } else { self.decompress(&raw, 8192)? };
+        let data = if h & 0x8000 != 0 { raw } else { Self::decompress(self.comp, &raw, 8192)? };
         Ok((data, at + 2 + len as u64))
     }
 
@@ -124,7 +125,7 @@ impl Sqfs {
             return Err(tr!("El AppImage está dañado (bloque de datos)."));
         }
         let raw = self.read_at(at, on_disk as usize)?;
-        let data = if raw_size & 0x0100_0000 != 0 { raw } else { self.decompress(&raw, self.block_size as usize)? };
+        let data = if raw_size & 0x0100_0000 != 0 { raw } else { Self::decompress(self.comp, &raw, self.block_size as usize)? };
         Ok((data, at + on_disk))
     }
 
@@ -307,5 +308,20 @@ impl<'a> Meta<'a> {
             self.pos += take;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Con el filtro x86, como lo deja `mksquashfs -comp xz -Xbcj x86`.
+    #[test]
+    fn xz_con_filtro_x86() {
+        use base64::Engine;
+        let xz = base64::engine::general_purpose::STANDARD.decode("/Td6WFoAAAFpIt42BMEbIQQAIQECAAAAAAAAAKKCqLTgACAAE10ANBvJzUTBUTiAxhlbOHrIF8BvZQAA+4ZGJgABMyFFwISYkEKZDQEAAAAAAVla").unwrap();
+        assert_eq!(Sqfs::decompress(4, &xz, 8192).unwrap(), b"hola hola hola hola hola squashfs");
+        assert!(Sqfs::decompress(4, &xz, 10).is_err(), "más grande que el bloque");
+        assert!(Sqfs::decompress(4, &xz[..30], 8192).is_err(), "cortado");
     }
 }

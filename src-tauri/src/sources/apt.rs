@@ -194,6 +194,11 @@ fn parse_installed(out: &str, auto: &HashSet<(String, String)>) -> Vec<Installed
 pub fn build_install(apt_get: &str, pkg: &str) -> CommandSpec {
     changes(root_apt(apt_get, &["install", "-y", "-q"])).arg("--").arg(pkg)
 }
+/// Un .deb suelto. `--no-remove`: si choca con algo instalado, apt se niega
+/// en vez de quitarlo.
+pub fn build_local_install(apt_get: &str, path: &str) -> CommandSpec {
+    changes(root_apt(apt_get, &["install", "-y", "-q", "--no-remove"])).arg("--").arg(path)
+}
 /// Además de los archivos del programa, repone los de /etc que falten.
 pub fn build_repair(apt_get: &str, pkgs: &[String]) -> CommandSpec {
     let c = changes(root_apt(apt_get, &["install", "--reinstall", "-y", "-q", "-o", "Dpkg::Options::=--force-confmiss"])).arg("--");

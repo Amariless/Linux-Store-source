@@ -12,6 +12,7 @@ pub mod dep11;
 pub mod desktop;
 pub mod distro;
 pub mod exec;
+pub mod github;
 pub mod home;
 pub mod http;
 pub mod index;
@@ -227,6 +228,7 @@ pub fn run() {
             // Caché de imágenes acotada (90 días sin usar o 400 MB como mucho).
             std::thread::spawn(|| {
                 std::thread::sleep(std::time::Duration::from_secs(20));
+                github::prune();
                 let (n, left) = media::prune(400 * 1024 * 1024, 90);
                 if n > 0 {
                     eprintln!("[caché] {n} imágenes borradas; quedan {} MB", left / 1024 / 1024);
@@ -293,6 +295,16 @@ pub fn run() {
             commands::install_appimage,
             commands::inspect_package,
             commands::install_package,
+            github::gh_search,
+            github::gh_project,
+            github::gh_safety,
+            github::gh_look,
+            github::gh_download,
+            github::gh_cancel,
+            github::gh_install,
+            github::gh_save,
+            github::gh_discard,
+            github::open_link,
             commands::list_orphans,
             commands::local_remove,
             commands::can_launch,

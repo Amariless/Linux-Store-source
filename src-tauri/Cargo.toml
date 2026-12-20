@@ -25,6 +25,8 @@ ureq = { version = "2.12", features = ["json"] }
 flate2 = "1"
 # CachyOS y otras derivadas comprimen sus bases con zstd (decodificador en Rust puro).
 ruzstd = "0.9"
+# AppImages comprimidos con xz. Rust puro; sin «optimization» prohíbe unsafe.
+lzma-rust2 = { version = "0.15.8", default-features = false, features = ["std", "xz"] }
 quick-xml = "0.38"
 # Catálogo AppStream de Debian, Ubuntu y Mint (DEP-11, en YAML). Rust puro, sin unsafe.
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }

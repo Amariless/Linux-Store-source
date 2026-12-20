@@ -1908,6 +1908,7 @@ dependencies = [
  "flate2",
  "gtk",
  "libc",
+ "lzma-rust2",
  "minisign-verify",
  "quick-xml 0.38.4",
  "rusqlite",
@@ -1943,6 +1944,15 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "lzma-rust2"
+version = "0.15.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e20f57f9918e5bd7bc58c22cdd70a6afc7375d4dd9683af5f2b34bd3d2bba619"
+dependencies = [
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "markup5ever"

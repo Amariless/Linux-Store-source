@@ -90,18 +90,19 @@ impl AppState {
 
     pub fn media_allowed(&self, url: &str) -> bool {
         crate::http::host_allowed(url, crate::http::API_HOSTS)
+            || crate::http::host_allowed(url, &["avatars.githubusercontent.com"])
             || self.allowed_media.lock().unwrap().contains(url)
             || self.index.lock().unwrap().has_icon(url)
     }
 }
 
-type St<'a> = State<'a, Arc<AppState>>;
+pub(crate) type St<'a> = State<'a, Arc<AppState>>;
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
-fn require_verified(src: &Arc<dyn Source>) -> Result<(), String> {
+pub(crate) fn require_verified(src: &Arc<dyn Source>) -> Result<(), String> {
     let r = src.verify();
     if r.ok {
         Ok(())

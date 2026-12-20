@@ -45,7 +45,7 @@ pub fn kind_of(path: &str) -> Option<&'static str> {
         Some("flatpakref")
     } else if l.ends_with(".flatpak") {
         Some("flatpak-bundle")
-    } else if [".pkg.tar.zst", ".pkg.tar.xz", ".pkg.tar.gz", ".pkg.tar"].iter().any(|e| l.ends_with(e)) {
+    } else if [".pkg.tar.zst", ".pkg.tar.xz", ".pkg.tar.gz", ".pkg.tar", ".pacman"].iter().any(|e| l.ends_with(e)) {
         Some("pacman")
     } else if l.ends_with(".rpm") {
         Some("rpm")
@@ -119,22 +119,27 @@ pub fn parse_flatpakref(text: &str) -> LocalPackage {
 /// .PKGINFO de un paquete (va al principio del tar).
 fn pkginfo(path: &Path) -> Option<BTreeMap<String, String>> {
     let f = std::fs::File::open(path).ok()?;
-    let mut magic = [0u8; 4];
+    let mut magic = [0u8; 6];
     std::fs::File::open(path).ok()?.read_exact(&mut magic).ok()?;
     let mut r: Box<dyn Read> = match magic {
-        [0x28, 0xb5, 0x2f, 0xfd] => Box::new(ruzstd::decoding::StreamingDecoder::new(std::io::BufReader::new(f)).ok()?),
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => Box::new(ruzstd::decoding::StreamingDecoder::new(std::io::BufReader::new(f)).ok()?),
         [0x1f, 0x8b, ..] => Box::new(flate2::read::GzDecoder::new(f)),
+        [0xfd, b'7', b'z', b'X', b'Z', 0] => Box::new(lzma_rust2::XzReader::new(std::io::BufReader::new(f), false)),
         _ => Box::new(f),
     };
-    // Las primeras entradas del tar; .PKGINFO es una de ellas.
-    for _ in 0..8 {
+    // makepkg la pone al principio del tar; electron-builder, tras unos iconos.
+    let mut left: u64 = 64 << 20;
+    for _ in 0..200 {
         let mut hdr = [0u8; 512];
         r.read_exact(&mut hdr).ok()?;
         let name = String::from_utf8_lossy(&hdr[..hdr[..100].iter().position(|&b| b == 0).unwrap_or(100)]).into_owned();
         let size_s = String::from_utf8_lossy(&hdr[124..136]).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
         let size = usize::from_str_radix(&size_s, 8).ok()?;
         if size > 1 << 20 {
-            return None;
+            let skip = size.div_ceil(512) as u64 * 512;
+            left = left.checked_sub(skip)?;
+            std::io::copy(&mut r.by_ref().take(skip), &mut std::io::sink()).ok()?;
+            continue;
         }
         let mut data = vec![0u8; size.div_ceil(512) * 512];
         r.read_exact(&mut data).ok()?;
@@ -239,6 +244,26 @@ fn inspect_rpm(path: &Path, p: &mut LocalPackage) {
     };
 }
 
+// ---------- .deb ----------
+
+/// Datos del paquete, si está dpkg-deb (en Debian y derivadas). Solo lee.
+fn inspect_deb(path: &Path, p: &mut LocalPackage) {
+    let Some(bin) = system_bin("dpkg-deb") else { return };
+    let fp = path.to_string_lossy().into_owned();
+    let Ok((0, out, _)) = run_capture(&CommandSpec::new(bin, &["-f", &fp, "Package", "Version", "Maintainer", "Installed-Size", "Description"])) else { return };
+    let f: BTreeMap<&str, &str> = out.lines().filter(|l| !l.starts_with(' ')).filter_map(|l| l.split_once(": ")).collect();
+    let get = |k: &str| clean(f.get(k).copied().unwrap_or(""));
+    if !get("Package").is_empty() {
+        p.id = get("Package");
+        p.name = p.id.clone();
+    }
+    p.version = get("Version");
+    p.summary = get("Description");
+    p.origin = Some(get("Maintainer")).filter(|s| !s.is_empty());
+    p.installed_size = get("Installed-Size").parse::<u64>().ok().map(|k| k * 1024);
+    p.source = Some("apt".into());
+}
+
 // ---------- Revisión ----------
 
 /// Revisa un paquete descargado. `in_flathub` dice si un id está en el
@@ -273,6 +298,7 @@ pub fn inspect(path: &str, in_flathub: impl Fn(&str) -> bool) -> Result<LocalPac
         "rpm" => inspect_rpm(fp, &mut p),
         "deb" => {
             p.name = file_name.split('_').next().unwrap_or(&file_name).to_string();
+            inspect_deb(fp, &mut p);
             p.problem = Some(tr!(
                 "Los paquetes .deb sueltos casi nunca traen una firma comprobable (apt solo verifica los repositorios), así que Linux Store no los instala. Busca la app en Flathub o en los repositorios de tu distro."
             ));
@@ -300,6 +326,42 @@ pub fn install_steps(p: &LocalPackage, scope: FlatpakScope) -> Result<Vec<Comman
         "rpm" => Ok(vec![crate::sources::dnf::Dnf::new().local_install_step(&p.path)?]),
         _ => Err(tr!("Este tipo de paquete no se puede instalar.")),
     }
+}
+
+/// Pasos para instalar un paquete **sin firma comprobable** bajado desde la
+/// pestaña GitHub, cuando quien usa la tienda lo ha aceptado tras ver el
+/// aviso. Es la única excepción a la regla de las firmas: un archivo suelto
+/// abierto a mano sigue pasando por `install_steps`.
+pub fn unsigned_steps(p: &LocalPackage) -> Result<Vec<CommandSpec>, String> {
+    let bad = || tr!("El paquete no tiene un nombre válido.");
+    let bin = |n: &str| system_bin(n).ok_or_else(|| tr!("Este paquete no se puede instalar."));
+    Ok(vec![match p.kind {
+        "deb" if !crate::exec::valid_deb_name(&p.id) => return Err(bad()),
+        "deb" => build_deb(&bin("apt-get")?, &p.path),
+        "rpm" if !crate::exec::valid_rpm_name(&p.id) => return Err(bad()),
+        // Si la firma sí se pudo comprobar, que dnf la exija.
+        "rpm" if p.problem.is_none() => return install_steps(p, FlatpakScope::User),
+        "rpm" => build_unsigned_rpm(&bin("dnf").or_else(|_| bin("dnf5"))?, &p.path),
+        "pacman" if !crate::exec::valid_pacman_name(&p.id) => return Err(bad()),
+        // pacman decide según su propia configuración (LocalFileSigLevel).
+        "pacman" => crate::sources::pacman::build_local_install(&bin("pacman")?, &p.path),
+        "flatpak-bundle" => build_bundle(&bin("flatpak")?, &p.path),
+        _ => return Err(tr!("Este tipo de paquete no se puede instalar.")),
+    }])
+}
+
+/// Sin quitar nada: si el paquete choca con algo del sistema, apt se niega.
+fn build_deb(bin: &str, path: &str) -> CommandSpec {
+    crate::sources::apt::build_local_install(bin, path)
+}
+
+fn build_unsigned_rpm(bin: &str, path: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["install", "-y", "--setopt=localpkg_gpgcheck=0", path]).root()
+}
+
+/// Solo para el usuario: no hace falta ser administrador.
+fn build_bundle(bin: &str, path: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["install", "--user", "-y", "--noninteractive", "--bundle", path])
 }
 
 #[cfg(test)]
@@ -352,6 +414,24 @@ mod tests {
             crate::sources::flatpak::build_install_ref("/usr/bin/flatpak", FlatpakScope::User, "/home/a/x.flatpakref").argv(),
             ["/usr/bin/flatpak", "install", "--user", "-y", "--noninteractive", "--from", "/home/a/x.flatpakref"]
         );
+    }
+
+    #[test]
+    fn comandos_sin_firma() {
+        let deb = build_deb("/usr/bin/apt-get", "/home/a/x.deb").argv();
+        assert!(deb.contains(&"--no-remove".to_string()) && deb.ends_with(&["--".into(), "/home/a/x.deb".into()]), "{deb:?}");
+        assert_eq!(build_unsigned_rpm("/usr/bin/dnf", "/a/x.rpm").argv(), ["/usr/bin/pkexec", "/usr/bin/dnf", "install", "-y", "--setopt=localpkg_gpgcheck=0", "/a/x.rpm"]);
+        assert_eq!(build_bundle("/usr/bin/flatpak", "/a/x.flatpak").argv(), ["/usr/bin/flatpak", "install", "--user", "-y", "--noninteractive", "--bundle", "/a/x.flatpak"]);
+        let raro = LocalPackage { kind: "deb", id: "-o".into(), path: "/a/x.deb".into(), ..Default::default() };
+        assert!(unsigned_steps(&raro).is_err());
+    }
+
+    /// LS_FILE=/ruta/paquete cargo test -- --ignored un_paquete --nocapture
+    #[test]
+    #[ignore]
+    fn un_paquete() {
+        let p = inspect(&std::env::var("LS_FILE").unwrap(), |_| false).unwrap();
+        println!("{p:#?}\n{:?}", unsigned_steps(&p).map(|s| s[0].argv()));
     }
 
     #[test]
