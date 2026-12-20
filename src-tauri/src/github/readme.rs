@@ -37,6 +37,9 @@ pub struct Block {
     pub t: &'static str,
     /// Nivel del título o sangría de la lista.
     pub level: u8,
+    /// El README lo pide centrado.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub center: bool,
     pub spans: Vec<Span>,
     /// Filas y celdas (solo table).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -212,6 +215,25 @@ fn image_url(src: &str, repo: &str) -> Option<String> {
     crate::http::host_allowed(&url, IMG_HOSTS).then_some(url)
 }
 
+/// ¿El enlace lleva a una imagen (no a una página)?
+fn is_picture(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    crate::http::host_allowed(url, &IMG_HOSTS[..4]) || path.starts_with("https://github.com/user-attachments/") || [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif"].iter().any(|e| path.ends_with(e))
+}
+
+/// La imagen del README que parece el logo de la app: la primera que se llama
+/// así. Que sea cuadrada lo mira la interfaz al cargarla.
+pub fn logo(blocks: &[Block], name: &str) -> Option<String> {
+    let name = name.to_lowercase();
+    spans(&blocks[..blocks.len().min(12)])
+        .filter_map(|s| Some((s.img.as_ref()?, s)))
+        .find(|(u, s)| {
+            let t = format!("{} {}", u.rsplit('/').next().unwrap_or(""), s.text).to_lowercase();
+            !["badge", "banner", "screenshot", "shield", "build", "license", "release", "download", "version"].iter().any(|w| t.contains(w)) && (t.contains("logo") || t.contains("icon") || s.text.to_lowercase() == name)
+        })
+        .map(|(u, _)| u.clone())
+}
+
 struct Builder<'a> {
     repo: &'a str,
     out: Vec<Block>,
@@ -223,6 +245,8 @@ struct Builder<'a> {
     /// Listas abiertas: contador si es numerada.
     lists: Vec<Option<u32>>,
     quote: u32,
+    /// Bloques abiertos que cuentan para centrar: (etiqueta, centrado).
+    aligned: Vec<(String, bool)>,
     table: Option<Vec<Vec<Vec<Span>>>>,
 }
 
@@ -234,6 +258,11 @@ impl Builder<'_> {
         let link = classify(&url, &label, self.repo);
         for s in &mut self.cur.spans[from..] {
             if !s.text.trim().is_empty() || s.img.is_some() {
+                // GitHub envuelve cada imagen en un enlace a sí misma: se ve
+                // en grande aquí, no en el navegador.
+                if s.img.is_some() && link.kind == "web" && is_picture(&link.url) {
+                    continue;
+                }
                 s.link = Some(link.clone());
             }
         }
@@ -266,7 +295,15 @@ impl Builder<'_> {
         let (t, level) = (self.cur.t, self.cur.level);
         self.cur = Block { t: if self.quote > 0 { "quote" } else { "p" }, ..Default::default() };
         if !spans.is_empty() && self.out.len() < MAX_BLOCKS {
-            self.out.push(Block { t, level, spans, rows: vec![] });
+            let center = self.aligned.last().is_some_and(|a| a.1) && matches!(t, "h" | "p");
+            self.out.push(Block { t, level, center, spans, rows: vec![] });
+        }
+    }
+
+    /// El primer párrafo de un punto de lista es el propio punto.
+    fn flush_unless_item(&mut self) {
+        if !(self.cur.t == "li" && self.cur.spans.is_empty()) {
+            self.flush();
         }
     }
 
@@ -300,7 +337,7 @@ impl Builder<'_> {
 
 /// HTML de GitHub → bloques.
 pub fn blocks(html: &str, repo: &str) -> Vec<Block> {
-    let mut b = Builder { repo, out: vec![], cur: Block { t: "p", ..Default::default() }, bold: 0, code: 0, link: None, lists: vec![], quote: 0, table: None };
+    let mut b = Builder { repo, out: vec![], cur: Block { t: "p", ..Default::default() }, bold: 0, code: 0, link: None, lists: vec![], quote: 0, aligned: vec![], table: None };
     let mut rest = html;
     let mut pre = false;
     while !rest.is_empty() && b.out.len() < MAX_BLOCKS {
@@ -324,6 +361,21 @@ pub fn blocks(html: &str, repo: &str) -> Vec<Block> {
         let name: String = inner.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_lowercase();
         let tag = Tag { raw: &inner[name.len()..], name, close };
         let step = |n: &mut u32| *n = if close { n.saturating_sub(1) } else { *n + 1 };
+        if matches!(tag.name.as_str(), "p" | "div" | "center" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+            // Lo que se cierra aún va con la alineación de dentro.
+            b.flush_unless_item();
+            if close {
+                if let Some(i) = b.aligned.iter().rposition(|a| a.0 == tag.name) {
+                    b.aligned.truncate(i);
+                }
+            } else {
+                let on = match tag.attr("align") {
+                    Some(a) => a.eq_ignore_ascii_case("center"),
+                    None => tag.name == "center" || b.aligned.last().is_some_and(|a| a.1),
+                };
+                b.aligned.push((tag.name.clone(), on));
+            }
+        }
         match tag.name.as_str() {
             // Nada de lo que hay dentro es texto.
             "svg" | "script" | "style" | "template" | "video" if !tag.close => {
@@ -337,12 +389,7 @@ pub fn blocks(html: &str, repo: &str) -> Vec<Block> {
                     b.cur.level = tag.name.as_bytes()[1] - b'0';
                 }
             }
-            "p" | "div" | "details" | "summary" | "center" | "section" | "dl" | "dt" | "dd" | "article" => {
-                // El primer párrafo de un punto de lista es el propio punto.
-                if !(b.cur.t == "li" && b.cur.spans.is_empty()) {
-                    b.flush();
-                }
-            }
+            "p" | "div" | "details" | "summary" | "center" | "section" | "dl" | "dt" | "dd" | "article" => b.flush_unless_item(),
             "blockquote" => {
                 b.flush();
                 step(&mut b.quote);

@@ -191,7 +191,7 @@ mod tests {
     use super::*;
 
     fn rel(tag: &str, date: &str, prerelease: bool, files: &[&str]) -> Release {
-        let assets = files.iter().map(|n| Asset { name: n.to_string(), url: format!("https://github.com/o/r/releases/download/{tag}/{n}"), size: 1, updated: date.into(), kind: Kind::AppImage, why: None }).collect();
+        let assets = files.iter().map(|n| Asset { name: n.to_string(), url: format!("https://github.com/o/r/releases/download/{tag}/{n}"), size: 1, updated: date.into(), kind: Kind::AppImage, why: None, signed: false, downloads: 0 }).collect();
         Release { tag: tag.into(), name: tag.into(), date: date.into(), prerelease, url: String::new(), assets }
     }
     fn has(tag: &str, date: &str, asset: &str) -> Origin {

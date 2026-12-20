@@ -5,6 +5,7 @@
 //! versiones nuevas); sin cuenta ni token.
 
 pub mod assets;
+pub mod catalog;
 pub mod fetch;
 pub mod readme;
 pub mod track;
@@ -43,6 +44,22 @@ pub struct Repo {
     pub fork: bool,
     pub homepage: Option<String>,
     pub url: String,
+    pub forks: u64,
+    pub topics: Vec<String>,
+    /// Icono de la app, si se conoce (si no, la foto del autor).
+    pub icon: Option<String>,
+    /// Descargas de lo instalable de su última versión.
+    pub downloads: Option<u64>,
+    /// Lenguajes y su porcentaje, de más a menos.
+    pub languages: Vec<(String, f64)>,
+    /// Formatos que se pueden instalar aquí (vacío: no se sabe).
+    pub kinds: Vec<Kind>,
+    /// Día de su última versión.
+    pub released: Option<String>,
+    /// Publica una firma o un certificado de origen.
+    pub signed: bool,
+    /// Id de la misma app en Flathub.
+    pub flathub: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -54,6 +71,9 @@ pub struct Asset {
     pub kind: Kind,
     /// Por qué no se puede instalar aquí (None = sí se puede).
     pub why: Option<String>,
+    /// Lleva al lado un archivo de firma.
+    pub signed: bool,
+    pub downloads: u64,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -202,7 +222,11 @@ pub fn repo_from(v: &Value) -> Option<Repo> {
         fork: v["fork"] == true,
         homepage: opt(&v["homepage"]).filter(|u| http::https_host(u).is_some()),
         url: format!("https://github.com/{full_name}"),
+        forks: v["forks_count"].as_u64().unwrap_or(0),
+        topics: v["topics"].as_array().into_iter().flatten().map(|t| line(t, 50)).filter(|t| !t.is_empty()).take(12).collect(),
+        icon: cached(&format!("icono {full_name}"), 30 * 24 * HOUR),
         full_name,
+        ..Default::default()
     })
 }
 
@@ -234,8 +258,9 @@ pub fn releases_from(v: &Value, repo: &str, host: Host) -> Vec<Release> {
                     let sha256 = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(|h| h.to_ascii_lowercase());
                     let signature = assets::SIGNATURES.iter().map(|e| format!("{name}{e}")).find(|s| names.contains(s));
                     let origin = Origin { repo: repo.into(), tag: tag.clone(), date: date.clone(), prerelease, asset: name.clone(), updated: updated.clone() };
-                    fetch::offer(&url, Offer { repo: repo.into(), name: Some(name.clone()), size: Some(size), modified: Some(updated.clone()), sha256, signature, release: true, from: Some(origin) });
-                    Some(Asset { why: assets::why_not(kind, assets::arch_of(&name), host), name, url, size, updated, kind })
+                    fetch::offer(&url, Offer { repo: repo.into(), name: Some(name.clone()), size: Some(size), modified: Some(updated.clone()), sha256, signature: signature.clone(), release: true, from: Some(origin) });
+                    let downloads = a["download_count"].as_u64().unwrap_or(0);
+                    Some(Asset { why: assets::why_not(kind, assets::arch_of(&name), host), name, url, size, updated, kind, signed: signature.is_some(), downloads })
                 })
                 .collect();
             assets.sort_by_key(|a| (a.why.is_some(), assets::rank(a.kind, &a.name, assets::arch_of(&a.name), host)));
@@ -258,6 +283,16 @@ fn releases(repo: &str, host: Host, ttl: u64) -> Result<Vec<Release>, String> {
     let v: Value = serde_json::from_str(&api(&format!("/repos/{repo}/releases?per_page=10"), JSON, ttl)?).map_err(|e| e.to_string())?;
     let full = v[0]["html_url"].as_str().and_then(parse_repo).unwrap_or_else(|| repo.to_string());
     Ok(releases_from(&v, &full, host))
+}
+
+/// Porcentaje de cada lenguaje, de más a menos.
+fn languages(repo: &str) -> Vec<(String, f64)> {
+    let v: serde_json::Map<String, Value> = api(&format!("/repos/{repo}/languages"), JSON, 24 * HOUR).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let total: f64 = v.values().filter_map(Value::as_f64).sum();
+    let mut l: Vec<(String, f64)> = v.iter().filter_map(|(k, n)| Some((k.chars().take(40).collect(), (n.as_f64()? * 1000.0 / total).round() / 10.0))).filter(|x| x.1 >= 1.0).collect();
+    l.sort_by(|a, b| b.1.total_cmp(&a.1));
+    l.truncate(5);
+    l
 }
 
 /// Días desde 1970 de una fecha «2026-12-20T…».
@@ -286,6 +321,12 @@ pub fn signals(r: &Repo, releases: &[Release], today: i64) -> Vec<Signal> {
     }
     if releases.first().and_then(|x| age(&x.date)).is_some_and(|d| d > 730) {
         v.push(Signal::new("info", tr!("Su última versión tiene más de dos años.")));
+    }
+    if r.signed {
+        v.push(Signal {
+            detail: Some(tr!("Sirve para comprobar quién lo publicó. Linux Store avisa de que existe, pero no la comprueba.")),
+            ..Signal::new("ok", tr!("Publica una firma o un certificado de origen de sus archivos."))
+        });
     }
     v
 }
@@ -331,22 +372,68 @@ fn flathub_is(id: &str, repo: &str) -> bool {
 
 // ---------- Comandos ----------
 
-/// Busca proyectos. Sin texto, los que publican AppImage.
+/// Portada, categorías y filtros: del catálogo que lleva la app, sin red.
 #[tauri::command]
-pub async fn gh_search(query: String) -> Result<Vec<Repo>, String> {
+pub async fn gh_browse(state: St<'_>, filter: catalog::Filter) -> Result<catalog::Page, String> {
+    let st = state.inner().clone();
     blocking(move || {
-        let q = query.trim().chars().take(200).collect::<String>();
-        let path = if q.is_empty() { "/search/repositories?q=topic%3Aappimage&sort=stars&per_page=30".to_string() } else { format!("/search/repositories?q={}&per_page=30", encode(&q)) };
+        let p = catalog::browse(&filter, Host::detect(st.distro.family), today());
+        st.allowed_media.lock().unwrap().extend(p.repos.iter().filter_map(|r| r.icon.clone()));
+        Ok(p)
+    })
+    .await
+}
+
+/// Color de cada lenguaje.
+#[tauri::command]
+pub async fn gh_colors() -> Result<std::collections::HashMap<String, String>, String> {
+    blocking(|| Ok(catalog::colors().clone())).await
+}
+
+#[derive(Serialize)]
+pub struct Found {
+    repos: Vec<Repo>,
+    total: u64,
+    /// Hay más páginas (GitHub enseña como mucho mil resultados).
+    more: bool,
+}
+
+const PER_PAGE: u64 = 30;
+
+/// Busca en todo GitHub. `sort`: stars | updated | forks, o vacío (lo que más
+/// se parece).
+#[tauri::command]
+pub async fn gh_search(state: St<'_>, query: String, language: Option<String>, sort: String, page: u64) -> Result<Found, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let host = Host::detect(st.distro.family);
+        let text = query.trim().chars().take(200).collect::<String>();
+        let mut q = text.clone();
+        if let Some(l) = language.as_deref().filter(|l| !l.contains(['"', '\\'])) {
+            q.push_str(&format!(" language:\"{l}\""));
+        }
+        let sort = if ["stars", "updated", "forks"].contains(&sort.as_str()) { format!("&sort={sort}") } else { String::new() };
+        let page = page.clamp(1, 1000 / PER_PAGE);
+        let path = format!("/search/repositories?q={}{sort}&per_page={PER_PAGE}&page={page}", encode(&q));
         let v: Value = serde_json::from_str(&api(&path, JSON, HOUR)?).map_err(|e| e.to_string())?;
-        let mut out = vec![];
+        // Primero los que se llaman así y se sabe que se pueden instalar.
+        let mut out = if page == 1 && language.is_none() && sort.is_empty() { catalog::named(&text, host) } else { vec![] };
         for item in v["items"].as_array().into_iter().flatten() {
-            if let Some(r) = repo_from(item) {
+            if let Some(mut r) = repo_from(item) {
                 // Ya vale como respuesta de la ficha: una consulta menos.
                 store(&format!("{JSON} {API}/repos/{}", r.full_name), &item.to_string());
-                out.push(r);
+                if let Some(e) = catalog::find(&r.full_name) {
+                    e.enrich(&mut r, host);
+                }
+                match out.iter_mut().find(|x| x.full_name.eq_ignore_ascii_case(&r.full_name)) {
+                    Some(x) => *x = r,
+                    None => out.push(r),
+                }
             }
         }
-        Ok(out)
+        st.allowed_media.lock().unwrap().extend(out.iter().filter_map(|r| r.icon.clone()));
+        let total = v["total_count"].as_u64().unwrap_or(0);
+        Ok(Found { more: page * PER_PAGE < total.min(1000), repos: out, total })
     })
     .await
 }
@@ -363,7 +450,7 @@ pub async fn gh_project(state: St<'_>, repo: String) -> Result<Project, String> 
             let gone = || Err("—".to_string());
             (api(&format!("/repos/{full}"), JSON, HOUR), rel.join().unwrap_or_else(|_| gone()), read.join().unwrap_or_else(|_| gone()))
         });
-        let repo = serde_json::from_str(&info?).ok().and_then(|v| repo_from(&v)).ok_or_else(|| tr!("No es un proyecto de GitHub."))?;
+        let mut repo = serde_json::from_str(&info?).ok().and_then(|v| repo_from(&v)).ok_or_else(|| tr!("No es un proyecto de GitHub."))?;
         // El nombre bueno: GitHub redirige los proyectos que se han mudado.
         let full = repo.full_name.clone();
         let (releases, releases_error) = match rel {
@@ -374,7 +461,23 @@ pub async fn gh_project(state: St<'_>, repo: String) -> Result<Project, String> 
             Ok(t) => (readme::blocks(&t, &full), None),
             Err(e) => (vec![], Some(e)),
         };
-        st.allowed_media.lock().unwrap().extend(readme::images(&readme).chain(repo.avatar.clone()));
+        match catalog::find(&full) {
+            Some(e) => e.enrich(&mut repo, host),
+            None => {
+                // No está en el catálogo: cuesta una consulta más.
+                repo.languages = languages(&full);
+                if let Some(u) = readme::logo(&readme, &repo.name) {
+                    store(&format!("icono {full}"), &u);
+                    repo.icon = Some(u);
+                }
+            }
+        }
+        // Lo de ahora manda sobre lo del catálogo.
+        if let Some(r) = releases.iter().find(|r| !r.prerelease).or(releases.first()) {
+            repo.downloads = Some(r.assets.iter().map(|a| a.downloads).sum()).filter(|n| *n > 0);
+            repo.signed |= r.assets.iter().any(|a| a.signed);
+        }
+        st.allowed_media.lock().unwrap().extend(readme::images(&readme).chain(repo.avatar.clone()).chain(repo.icon.clone()));
         for l in readme::spans(&readme).filter_map(|s| s.link.as_ref()).filter(|l| matches!(l.kind, "file" | "maybe")) {
             fetch::offer(&l.url, Offer { repo: full.clone(), ..Default::default() });
         }
