@@ -70,7 +70,8 @@
   // Las demás pestañas se montan (ocultas) poco después de arrancar: así la
   // primera vez que se abren no se construyen durante la animación.
   $effect(() => {
-    if (!store.booted) return;
+    // En modo ligero, cuando se abran: cada una ocupa memoria.
+    if (!store.booted || store.env?.light) return;
     const t = setTimeout(() => order.forEach((o) => (visited[o] = true)), 900);
     return () => clearTimeout(t);
   });

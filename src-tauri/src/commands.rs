@@ -125,6 +125,8 @@ pub struct EnvInfo {
     settings: Settings,
     /// Idioma en uso (el elegido o el del sistema).
     language: &'static str,
+    /// Modo ligero activo (elegido o por el equipo).
+    light: bool,
 }
 
 #[tauri::command]
@@ -132,6 +134,8 @@ pub async fn get_env(state: St<'_>) -> Result<EnvInfo, String> {
     let st = state.inner().clone();
     blocking(move || {
         let status = st.status.lock().unwrap().clone();
+        // Fuera de la estructura: dos lock() en la misma expresión se bloquean.
+        let settings = st.settings.lock().unwrap().clone();
         Ok(EnvInfo {
             version: env!("CARGO_PKG_VERSION"),
             distro: st.distro.clone(),
@@ -146,7 +150,8 @@ pub async fn get_env(state: St<'_>) -> Result<EnvInfo, String> {
                 })
                 .collect(),
             titlebar: crate::titlebar::detect(),
-            settings: st.settings.lock().unwrap().clone(),
+            light: crate::perf::light(settings.performance),
+            settings,
             language: crate::i18n::current(),
         })
     })
@@ -219,11 +224,16 @@ pub async fn home(app: AppHandle, state: St<'_>, sources: Vec<String>) -> Result
     .await
 }
 
-/// Captura de la app del día (su ficha hay que pedirla a Flathub).
+/// Captura de la app del día (su ficha hay que pedirla a Flathub). El id sale
+/// de la lista: la tarjeta puede ser la misma app desde la distro, con otro id.
 #[tauri::command]
-pub async fn home_shot(state: St<'_>, id: String) -> Result<Option<String>, String> {
+pub async fn home_shot(state: St<'_>) -> Result<Option<String>, String> {
     let st = state.inner().clone();
-    blocking(move || Ok(day_shot(&st, &id))).await
+    blocking(move || {
+        let lists: crate::home::Lists = st.index.lock().unwrap().meta("home").and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+        lists.day.first().map_or(Ok(None), |id| day_shot(&st, id))
+    })
+    .await
 }
 
 /// ¿Hay una versión nueva de Linux Store?
@@ -780,12 +790,13 @@ pub async fn cancel_job(state: St<'_>, id: u64) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> Result<String, String> {
+pub async fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> Result<Applied, String> {
     crate::settings::save(&settings)?;
     let language = crate::i18n::set(settings.language.as_deref()).to_string();
     // Las fichas en caché llevan textos en el idioma anterior.
     state.details.lock().unwrap().clear();
     let turned_on = settings.reviews && !state.settings.lock().unwrap().reviews;
+    let light = crate::perf::light(settings.performance);
     *state.settings.lock().unwrap() = settings;
     if turned_on {
         // Al activar las reseñas, las valoraciones se descargan ya.
@@ -796,7 +807,14 @@ pub async fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> 
             let _ = app.emit("catalog-done", true);
         });
     }
-    Ok(language)
+    Ok(Applied { language, light })
+}
+
+/// Lo que queda en uso tras guardar los ajustes.
+#[derive(Serialize)]
+pub struct Applied {
+    language: String,
+    light: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -940,21 +958,21 @@ fn saved_shot(ix: &Index, id: &str) -> Option<String> {
 
 /// Primera captura de la app del día. Se guarda con el id de la app para no
 /// pedir la ficha cada vez que se abre, y se deja permitida para media://.
-fn day_shot(st: &AppState, id: &str) -> Option<String> {
+fn day_shot(st: &AppState, id: &str) -> Result<Option<String>, String> {
     let saved = saved_shot(&st.index.lock().unwrap(), id);
     let url = match saved {
         Some(url) => url,
         None => {
-            let d = compute_detail(st, "flatpak", id).ok()?;
+            let d = compute_detail(st, "flatpak", id)?;
             // La miniatura (~752 px) llena su hueco de sobra: la grande ocupa
             // ocho megas en memoria una vez descomprimida.
-            let url = d.screenshots.first()?.thumb.clone();
+            let Some(url) = d.screenshots.first().map(|s| s.thumb.clone()) else { return Ok(None) };
             st.writer.lock().unwrap().set_meta("home_shot", &format!("{id}\t{url}"));
             url
         }
     };
     st.allowed_media.lock().unwrap().insert(url.clone());
-    Some(url)
+    Ok(Some(url))
 }
 
 /// Listas de la portada (Flathub), cada 6 horas o al cambiar de día.
@@ -1106,6 +1124,9 @@ fn refresh_all_inner(app: &AppHandle, st: &Arc<AppState>, force: bool) {
     }
     // Iconos de las apps más populares a la caché, para que la portada
     // aparezca completa al instante la próxima vez.
+    if crate::perf::light(st.settings.lock().unwrap().performance) {
+        return;
+    }
     let icons = st.index.lock().unwrap().browse(None, &[], 48, 0).unwrap_or_default();
     crate::media::prefetch(icons.into_iter().rev().filter_map(|e| e.icon).filter(|i| i.starts_with("https://")).collect());
 }

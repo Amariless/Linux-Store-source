@@ -19,6 +19,8 @@ interface Glide {
 }
 const glides = new Map<HTMLElement, Glide>();
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+/** Sin movimiento: lo pide el sistema o el modo ligero. */
+const still = () => reduced.matches || document.documentElement.classList.contains("lite");
 
 const limit = (el: HTMLElement, axis: Axis) => (axis === "scrollTop" ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth);
 
@@ -32,7 +34,7 @@ export function stopGlide(el: HTMLElement) {
  *  frenada). Si ya iba en marcha conserva la velocidad: no da tirones. */
 export function glideTo(el: HTMLElement, axis: Axis, target: number, tau = 55, v = 0) {
   target = Math.max(0, Math.min(limit(el, axis), target));
-  if (reduced.matches) {
+  if (still()) {
     el[axis] = target;
     return;
   }
@@ -84,7 +86,7 @@ export function smoothWheel() {
   window.addEventListener(
     "wheel",
     (e) => {
-      if (e.defaultPrevented || e.ctrlKey || e.shiftKey || reduced.matches) return;
+      if (e.defaultPrevented || e.ctrlKey || e.shiftKey || still()) return;
       // Una muesca llega entera (120 o más); un touchpad empieza con valores
       // pequeños. Se decide al empezar el gesto y no cambia a la mitad.
       const now = performance.now();
@@ -120,8 +122,13 @@ export class Velocity {
   }
 }
 
-/** Arrastrar en horizontal con el ratón; al soltar, sigue con inercia. Un
- *  arrastre no cuenta como clic en lo que haya debajo. */
+/** Carrusel: se mueve arrastrando (ratón o dedo), con el panel táctil o con
+ *  Mayús + rueda; al soltar, sigue con inercia. Un arrastre no cuenta como
+ *  clic en lo que haya debajo.
+ *
+ *  El elemento debe llevar `overflow: hidden`. Con `auto`, WebKitGTK deja un
+ *  bucle de repintado en marcha aunque nada se mueva (un 4 % de CPU en reposo,
+ *  y a ratos la ventana entera). */
 export function dragScroll(el: HTMLElement) {
   let id = -1;
   let x0 = 0;
@@ -136,7 +143,7 @@ export function dragScroll(el: HTMLElement) {
   };
   function down(e: PointerEvent) {
     moved = false;
-    if (e.button !== 0 || e.pointerType !== "mouse") return;
+    if (e.button !== 0) return;
     // Parar lo que se estaba deslizando no es un clic.
     if (glides.has(el)) moved = true;
     stopGlide(el);
@@ -177,6 +184,19 @@ export function dragScroll(el: HTMLElement) {
     e.preventDefault();
     e.stopPropagation();
   }
+  function wheel(e: WheelEvent) {
+    const side = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+    if (e.ctrlKey || Math.abs(side) <= Math.abs(e.shiftKey ? 0 : e.deltaY)) return;
+    e.preventDefault();
+    if (e.shiftKey) glideTo(el, "scrollLeft", (glides.get(el)?.target ?? el.scrollLeft) + side);
+    else {
+      stopGlide(el);
+      el.scrollLeft += side;
+    }
+  }
+  // Los gestos verticales siguen siendo de la página.
+  el.style.touchAction = "pan-y";
+  el.addEventListener("wheel", wheel, { passive: false });
   el.addEventListener("pointerdown", down);
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);

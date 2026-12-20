@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type VerifyReport } from "../lib/api";
+  import { api, type Settings, type VerifyReport } from "../lib/api";
   import { SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import { LANGUAGES, setLocale, t } from "../lib/i18n.svelte";
@@ -8,14 +8,28 @@
 
   let reports = $state<Record<string, VerifyReport> | null>(null);
   $effect(() => {
-    api.verify().then((r) => (reports = r));
+    api.verify().then(
+      (r) => (reports = r),
+      (e) => store.showToast(String(e), "error"),
+    );
   });
   const close = () => (store.settingsOpen = false);
 
-  async function setReviews(on: boolean) {
+  /** Guarda los ajustes. Si no se puede, se dice y se vuelve a lo anterior. */
+  async function save(change: Partial<Settings>) {
     if (!store.env) return;
-    store.env.settings.reviews = on;
-    await api.setSettings($state.snapshot(store.env.settings));
+    const before = $state.snapshot(store.env.settings);
+    store.env.settings = { ...before, ...change };
+    try {
+      const r = await api.setSettings($state.snapshot(store.env.settings));
+      store.env.language = r.language;
+      store.env.light = r.light;
+      document.documentElement.classList.toggle("lite", r.light);
+      return r;
+    } catch (e) {
+      store.env.settings = before;
+      store.showToast(String(e), "error");
+    }
   }
 
   async function reload() {
@@ -27,20 +41,17 @@
     }
   }
 
-  async function setScope(s: "system" | "user") {
-    if (!store.env) return;
-    store.env.settings.flatpak_scope = s;
-    await api.setSettings($state.snapshot(store.env.settings));
-  }
-
   async function setLanguage(code: string) {
-    if (!store.env) return;
-    store.env.settings.language = code === "auto" ? null : code;
-    const lang = await api.setSettings($state.snapshot(store.env.settings));
-    store.env.language = lang;
-    await setLocale(lang);
+    const r = await save({ language: code === "auto" ? null : code });
+    if (!r) return;
+    await setLocale(r.language);
     reports = await api.verify();
   }
+  const MODES = $derived<{ id: Settings["performance"]; label: string }[]>([
+    { id: "auto", label: t("Automático") },
+    { id: "light", label: t("Ligero") },
+    { id: "full", label: t("Completo") },
+  ]);
 </script>
 
 <Modal onclose={close} width={560}>
@@ -80,19 +91,27 @@
   {#if store.env?.sources.some((s) => s.kind === "flatpak" && s.available)}
     <h3>{t("Flatpak: instalación predeterminada")}</h3>
     <div class="chips">
-      <button class="chip" class:on={store.env?.settings.flatpak_scope === "system"} onclick={() => setScope("system")}><Icon name="monitor" size={16} />{t("Todo el sistema")}</button>
-      <button class="chip" class:on={store.env?.settings.flatpak_scope === "user"} onclick={() => setScope("user")}><Icon name="user" size={16} />{t("Solo mi usuario")}</button>
+      <button class="chip" class:on={store.env?.settings.flatpak_scope === "system"} aria-pressed={store.env?.settings.flatpak_scope === "system"} onclick={() => save({ flatpak_scope: "system" })}><Icon name="monitor" size={16} />{t("Todo el sistema")}</button>
+      <button class="chip" class:on={store.env?.settings.flatpak_scope === "user"} aria-pressed={store.env?.settings.flatpak_scope === "user"} onclick={() => save({ flatpak_scope: "user" })}><Icon name="user" size={16} />{t("Solo mi usuario")}</button>
     </div>
     <p class="muted small">{t("Se puede cambiar en cada instalación.")}</p>
   {/if}
 
   <h3>{t("Valoraciones y reseñas")}</h3>
   <div class="chips">
-    <button class="chip" class:on={store.env?.settings.reviews} onclick={() => setReviews(!store.env?.settings.reviews)}>
+    <button class="chip" class:on={store.env?.settings.reviews} aria-pressed={store.env?.settings.reviews} onclick={() => save({ reviews: !store.env?.settings.reviews })}>
       <Icon name={store.env?.settings.reviews ? "check" : "close"} size={16} />{store.env?.settings.reviews ? t("Activadas") : t("Desactivadas")}
     </button>
   </div>
   <p class="muted small">{t("De ODRS (odrs.gnome.org), el servicio de GNOME Software y KDE Discover. Cada paquete tiene sus propios votos. Para leerlas no se envía ningún identificador tuyo, solo el id de la app, tu idioma y el nombre de la distro. Si publicas una reseña, se firma con un identificador aleatorio que solo se guarda en este equipo y te permite borrarla.")}</p>
+
+  <h3>{t("Rendimiento")}</h3>
+  <div class="chips" role="group" aria-label={t("Rendimiento")}>
+    {#each MODES as m (m.id)}
+      <button class="chip" class:on={store.env?.settings.performance === m.id} aria-pressed={store.env?.settings.performance === m.id} onclick={() => save({ performance: m.id })}>{m.label}</button>
+    {/each}
+  </div>
+  <p class="muted small">{store.env?.light ? t("Modo ligero activo: sin animaciones y con menos apps en la portada, para equipos modestos.") : t("El modo ligero quita las animaciones y reduce la memoria. En automático se activa con dos núcleos o menos de 4 GB. La memoria baja al volver a abrir la app.")}</p>
 
   <h3>{t("Privacidad")}</h3>
   <p class="muted small">{t("Sin telemetría, sin cuentas y sin cookies. Solo se contacta con flathub.org (metadatos), odrs.gnome.org (valoraciones, si están activadas), github.com (versiones nuevas de Linux Store) y los servidores de imágenes del catálogo, siempre por HTTPS y a través del backend.")}</p>

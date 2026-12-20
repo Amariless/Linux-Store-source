@@ -9,8 +9,10 @@
   import SkeletonGrid from "../components/SkeletonGrid.svelte";
 
   /** Categorías con estantería propia; las demás, en los chips de arriba. */
-  const FEATURED = ["Game", "AudioVideo", "Graphics", "Development"];
-  const SHELF = 16;
+  // La clase la pone Rust antes de cargar la página: env llega más tarde.
+  const light = document.documentElement.classList.contains("lite");
+  const FEATURED = light ? ["Game", "AudioVideo"] : ["Game", "AudioVideo", "Graphics", "Development"];
+  const SHELF = light ? 8 : 16;
 
   let lists = $state<HomeLists | null>(null);
   let popular = $state<AppEntry[]>([]);
@@ -58,12 +60,13 @@
     }
     if (my !== seq) return null;
     const day = l.day;
-    if (day && day.id !== lists?.day?.id) {
+    // Sin captura se vuelve a pedir: su ficha pudo no estar cargada todavía.
+    if (day && (day.id !== lists?.day?.id || !shot)) {
       shot = null;
-      Promise.resolve(l.day_shot ?? api.homeShot(day.id))
+      Promise.resolve(l.day_shot ?? api.homeShot())
         .then(preload)
         .then((u) => lists?.day?.id === day.id && (shot = u))
-        .catch(() => {});
+        .catch((e) => console.error("captura", e));
     }
     lists = l;
     waiting = false;
@@ -76,7 +79,7 @@
     const homeP = loadLists(my, srcs);
     let p: AppEntry[];
     try {
-      p = await api.browse(null, srcs, 0, 24);
+      p = await api.browse(null, srcs, 0, light ? 12 : 24);
     } catch (e) {
       if (my === seq) failed = String(e);
       store.booted = true;

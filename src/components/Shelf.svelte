@@ -76,14 +76,11 @@
     grid-template-rows: repeat(var(--rows), auto);
     grid-auto-columns: calc((100% - (var(--cols) - 1) * 14px) / var(--cols));
     gap: 14px;
-    overflow-x: auto;
-    scrollbar-width: none;
+    /* No «auto»: ver dragScroll. */
+    overflow: hidden;
     /* Sitio para la sombra y la subida de las tarjetas al pasar el ratón. */
     padding: 6px 0 22px;
     margin: -6px 0 -22px;
-  }
-  .row::-webkit-scrollbar {
-    display: none;
   }
   .row:global(.dragging) {
     cursor: grabbing;

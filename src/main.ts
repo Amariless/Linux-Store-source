@@ -57,6 +57,9 @@ document.addEventListener("mouseleave", leave);
 window.addEventListener("blur", leave);
 on("pointer-left", leave);
 
+// Ventana oculta o minimizada: nada se sigue animando.
+document.addEventListener("visibilitychange", () => root.classList.toggle("away", document.hidden));
+
 // Sin menú contextual del WebView (no es un navegador).
 window.addEventListener("contextmenu", (e) => {
   const t = e.target as HTMLElement;
@@ -64,10 +67,13 @@ window.addEventListener("contextmenu", (e) => {
 });
 
 // El idioma antes de pintar nada: sin un instante en español. Si falla,
-// la interfaz sale en español.
-await api
-  .env()
-  .then((env) => setLocale(env.language))
-  .catch(() => {});
+// la interfaz sale en español; si tarda, sale ya y cambia al llegar.
+await Promise.race([
+  api
+    .env()
+    .then((env) => setLocale(env.language))
+    .catch(() => {}),
+  new Promise((r) => setTimeout(r, 2000)),
+]);
 
 export default mount(App, { target: document.getElementById("app")! });

@@ -172,6 +172,8 @@ export interface EnvInfo {
   settings: Settings;
   /** Idioma en uso (el elegido o el del sistema). */
   language: string;
+  /** Modo ligero activo. */
+  light: boolean;
 }
 
 export interface Settings {
@@ -180,6 +182,8 @@ export interface Settings {
   reviews: boolean;
   /** Idioma elegido; null = el del sistema. */
   language: string | null;
+  /** Modo ligero: según el equipo, siempre o nunca. */
+  performance: "auto" | "light" | "full";
 }
 
 export interface Theme {
@@ -291,7 +295,7 @@ export const api = {
   browse: (category: string | null, sources: SourceKind[], offset = 0, limit = 48, order: SortOrder = "popular") =>
     invoke<AppEntry[]>("browse", { category, sources, offset, limit, order }),
   home: (sources: SourceKind[]) => invoke<HomeLists>("home", { sources }),
-  homeShot: (id: string) => invoke<string | null>("home_shot", { id }),
+  homeShot: () => invoke<string | null>("home_shot"),
   appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
   /** "restart", o el comando para terminar si la carpeta no es del usuario. */
   appUpdateInstall: () => invoke<"restart" | { command: string }>("app_update_install"),
@@ -325,8 +329,8 @@ export const api = {
   updates: (source: SourceKind) => invoke<UpdatesReport>("list_updates", { source }),
   verify: () => invoke<Record<string, VerifyReport>>("verify_sources"),
   refresh: (force: boolean) => invoke<void>("refresh_catalog", { force }),
-  /** Guarda los ajustes y devuelve el idioma que queda en uso. */
-  setSettings: (settings: Settings) => invoke<string>("set_settings", { settings }),
+  /** Guarda los ajustes y devuelve lo que queda en uso. */
+  setSettings: (settings: Settings) => invoke<{ language: string; light: boolean }>("set_settings", { settings }),
 };
 
 export function on<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {

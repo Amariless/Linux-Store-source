@@ -391,6 +391,27 @@ html.pi .chip:hover {
   white-space: nowrap;
 }
 
+/* Modo ligero: nada se mueve solo ni se funde. Sin sombras difusas, que sin
+   aceleración cuestan más que todo lo demás junto. */
+html.lite {
+  --shadow-card: 0 0 0 1px color-mix(in srgb, var(--outline-variant) 45%, transparent);
+  --shadow-lift: 0 0 0 1px var(--outline-variant);
+}
+html.lite *,
+html.lite *::before,
+html.lite *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+/* Con la ventana oculta o minimizada no se anima nada. */
+html.away *,
+html.away *::before,
+html.away *::after {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

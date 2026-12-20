@@ -14,6 +14,9 @@ pub struct Settings {
     /// Idioma de la interfaz (código de i18n::LANGUAGES); None = el del sistema.
     #[serde(default)]
     pub language: Option<String>,
+    /// Modo ligero: según el equipo, siempre o nunca.
+    #[serde(default)]
+    pub performance: crate::perf::Performance,
 }
 
 fn yes() -> bool {
@@ -26,7 +29,7 @@ fn default_scope() -> FlatpakScope {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { flatpak_scope: default_scope(), reviews: true, language: None }
+        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default() }
     }
 }
 

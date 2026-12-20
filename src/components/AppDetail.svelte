@@ -3,7 +3,7 @@
   import { fade, fly, scale } from "svelte/transition";
   import { api, mediaUrl, type AppDetail, type SourceKind } from "../lib/api";
   import { bytes, categoryLabel, SOURCE_SHORT } from "../lib/format";
-  import { dragScroll } from "../lib/scroll";
+  import { dragScroll, glideTo } from "../lib/scroll";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -25,6 +25,20 @@
     const img = e.currentTarget as HTMLImageElement;
     if (img.naturalWidth && img.naturalHeight) ratios[i] = img.naturalWidth / img.naturalHeight;
   }
+  // Flechas del carrusel: solo hacia donde queda algo.
+  let shotsEl = $state<HTMLDivElement>();
+  let shotsW = $state(0);
+  let shotsAt = $state({ start: true, end: true });
+  function measureShots() {
+    if (shotsEl) shotsAt = { start: shotsEl.scrollLeft < 8, end: shotsEl.scrollLeft > shotsEl.scrollWidth - shotsEl.clientWidth - 8 };
+  }
+  $effect(() => {
+    shotsW;
+    ratios;
+    d;
+    requestAnimationFrame(measureShots);
+  });
+  const shotsPage = (dir: number) => shotsEl && glideTo(shotsEl, "scrollLeft", shotsEl.scrollLeft + dir * shotsEl.clientWidth * 0.8, 90);
   $effect(() => {
     store.installedTick;
     const s = source,
@@ -165,15 +179,16 @@
 
       {#if d.screenshots.length}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="shots"
-          use:dragScroll
-        >
+        <div class="carousel">
+        <div class="shots" use:dragScroll bind:this={shotsEl} bind:clientWidth={shotsW} onscroll={measureShots}>
           {#each d.screenshots as s, i}
             <button class="shot" class:loaded={ratios[i]} style="--i:{i};--r:{ratio(i, s.w, s.h)}" onclick={() => (lightbox = i)}>
               <img src={mediaUrl(s.thumb)} alt={t("Captura {i}", { i: i + 1 })} loading={i < 3 ? "eager" : "lazy"} decoding="async" draggable="false" onload={(e) => shotLoaded(i, e)} />
             </button>
           {/each}
+        </div>
+        {#if !shotsAt.start}<button class="icon-btn prev" aria-label={t("Capturas anteriores")} onclick={() => shotsPage(-1)}><Icon name="back" size={20} /></button>{/if}
+        {#if !shotsAt.end}<button class="icon-btn next" aria-label={t("Capturas siguientes")} onclick={() => shotsPage(1)}><Icon name="back" size={20} /></button>{/if}
         </div>
         {#if d.borrowed_from}<p class="muted small borrowed">{t("Capturas e información de {source}: es la misma app.", { source: d.borrowed_from })}</p>{/if}
       {/if}
@@ -308,10 +323,30 @@
     font-weight: 600;
   }
 
+  .carousel {
+    position: relative;
+  }
+  .carousel > .icon-btn {
+    position: absolute;
+    top: calc(50% + 6px);
+    margin-top: -20px;
+    z-index: 2;
+    background: var(--surface-container-highest);
+    color: var(--on-surface);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+  }
+  .carousel > .prev {
+    left: 8px;
+  }
+  .carousel > .next {
+    right: 8px;
+    transform: rotate(180deg);
+  }
   .shots {
     display: flex;
     gap: 14px;
-    overflow-x: auto;
+    /* No «auto»: ver dragScroll. */
+    overflow: hidden;
     /* Desplazamiento libre (sin imán): se arrastra a cualquier posición.
        Un pequeño margen para que el zoom al pasar el ratón no se recorte,
        y la primera captura alineada con el contenido. */

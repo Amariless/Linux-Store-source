@@ -25,6 +25,7 @@ pub mod trash;
 pub mod media;
 pub mod model;
 pub mod paths;
+pub mod perf;
 pub mod pgp;
 pub mod reviews;
 pub mod selfupdate;
@@ -32,6 +33,7 @@ pub mod settings;
 pub mod sources;
 pub mod theme;
 pub mod titlebar;
+pub mod window;
 
 use commands::AppState;
 use distro::Family;
@@ -54,13 +56,21 @@ fn build_sources(family: Family) -> Vec<Arc<dyn Source>> {
 
 /// WebKitGTK + driver propietario de NVIDIA en Wayland muere con "Error 71
 /// (Error de protocolo)". La causa es la sincronización explícita de
-/// egl-wayland (ver la misma nota en Sonora): se apaga solo esa. Con
-/// LINUX_STORE_SAFE_RENDER=1 se usa el modo más compatible (sin DMA-BUF).
+/// egl-wayland (ver la misma nota en Sonora): se apaga solo esa.
+///
+/// El modo más compatible (sin DMA-BUF) es también el más ligero: sin cargar
+/// OpenGL, el proceso web ocupa la mitad (233 MB en vez de 481) y, si no hay
+/// GPU, el desplazamiento gasta un tercio. Por eso se usa en modo ligero y sin
+/// GPU. LINUX_STORE_SAFE_RENDER=1|0 lo fuerza.
 /// Debe ejecutarse antes de crear hilos o el webview.
 fn webkit_workarounds() {
-    SAFE_RENDER.get_or_init(|| std::env::var("LINUX_STORE_SAFE_RENDER").as_deref() == Ok("1"));
+    let safe = *SAFE_RENDER.get_or_init(|| match std::env::var("LINUX_STORE_SAFE_RENDER").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => perf::light(settings::load().performance) || !perf::has_gpu(),
+    });
     let mut own = launch::OWN_ENV.lock().unwrap();
-    if std::env::var("LINUX_STORE_SAFE_RENDER").as_deref() == Ok("1") {
+    if safe {
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             own.push("WEBKIT_DISABLE_DMABUF_RENDERER");
         }
@@ -81,7 +91,7 @@ pub fn release_memory() {
     }
 }
 
-/// Modo de render compatible (LINUX_STORE_SAFE_RENDER=1).
+/// Modo de render compatible (ver webkit_workarounds).
 static SAFE_RENDER: OnceLock<bool> = OnceLock::new();
 
 pub fn run() {
@@ -165,9 +175,20 @@ pub fn run() {
             // el modo compatible es opaca (y sin esquinas redondeadas).
             let safe = *SAFE_RENDER.get().unwrap_or(&false);
             let conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or_else(|| tr!("falta la ventana main"))?;
-            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &conf)?.transparent(!safe);
-            if safe {
-                builder = builder.initialization_script("document.documentElement.classList.add('opaque');");
+            // Opaca también si no hay transparencia de verdad: las esquinas
+            // saldrían negras.
+            let screen = window::screen();
+            let opaque = safe || !screen.transparent;
+            let light = perf::light(state.settings.lock().unwrap().performance);
+            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &conf)?.transparent(!opaque);
+            if let Some(work) = screen.work {
+                let (w, h) = window::initial_size(work);
+                builder = builder.inner_size(w, h).min_inner_size(conf.min_width.unwrap_or(760.0).min(w), conf.min_height.unwrap_or(520.0).min(h)).center();
+            }
+            // Las dos clases, antes del primer fotograma.
+            let classes: Vec<&str> = [(opaque, "opaque"), (light, "lite")].iter().filter(|c| c.0).map(|c| c.1).collect();
+            if !classes.is_empty() {
+                builder = builder.initialization_script(format!("document.documentElement.className += ' {}';", classes.join(" ")));
             }
             if let Ok(win) = builder.build() {
                 // Una app, no un navegador: sin caché de páginas para «atrás»
@@ -219,7 +240,8 @@ pub fn run() {
             let h = handle.clone();
             std::thread::spawn(move || {
                 let mut last = theme::scheme_mtime();
-                loop {
+                // Sin Caelestia no hay nada que vigilar.
+                while last.is_some() {
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     let m = theme::scheme_mtime();
                     if m != last {
