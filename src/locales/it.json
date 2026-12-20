@@ -735,5 +735,8 @@
  "No se ha podido preguntar a OpenSSF Scorecard.": "Impossibile interrogare OpenSSF Scorecard.",
  "Tu distro ya tiene un paquete «{name}» firmado: este ocuparía su lugar.": "La tua distro ha già un pacchetto «{name}» firmato: questo ne prenderebbe il posto.",
  "Ese archivo ya no existe.": "Quel file non esiste più.",
- "No se encontró xdg-open para abrir el navegador.": "xdg-open non trovato per aprire il browser."
+ "No se encontró xdg-open para abrir el navegador.": "xdg-open non trovato per aprire il browser.",
+ "Ver el proyecto {name}": "Vedi il progetto {name}",
+ "Revisar": "Controlla",
+ "No llevan firma comprobable: cada una se revisa antes de instalarla.": "Non hanno una firma verificabile: ognuna viene controllata prima dell’installazione."
 }

@@ -805,5 +805,8 @@
  "No se ha podido preguntar a OpenSSF Scorecard.": "Не удалось обратиться к OpenSSF Scorecard.",
  "Tu distro ya tiene un paquete «{name}» firmado: este ocuparía su lugar.": "В вашем дистрибутиве уже есть подписанный пакет «{name}»: этот займёт его место.",
  "Ese archivo ya no existe.": "Этого файла больше нет.",
- "No se encontró xdg-open para abrir el navegador.": "Не найден xdg-open, чтобы открыть браузер."
+ "No se encontró xdg-open para abrir el navegador.": "Не найден xdg-open, чтобы открыть браузер.",
+ "Ver el proyecto {name}": "Открыть проект {name}",
+ "Revisar": "Проверить",
+ "No llevan firma comprobable: cada una se revisa antes de instalarla.": "У них нет подписи, которую можно проверить: каждая проверяется перед установкой."
 }

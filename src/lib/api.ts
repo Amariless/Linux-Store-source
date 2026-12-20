@@ -404,6 +404,18 @@ export interface GhProject {
   signals: GhSignal[];
 }
 /** Qué es un enlace, antes de bajarlo. */
+/** Versión nueva de un AppImage instalado desde GitHub. */
+export interface GhUpdate {
+  desktop_id: string;
+  name: string;
+  icon: string | null;
+  repo: string;
+  current: string;
+  new: string;
+  date: string;
+  size: number;
+  url: string;
+}
 export interface GhLook {
   url: string;
   repo: string;
@@ -469,6 +481,7 @@ export const api = {
   ghCancel: (url: string) => invoke<void>("gh_cancel", { url }),
   /** El lanzador creado, o null si el paquete queda como tarea. */
   ghInstall: (url: string, sha256: string, replace: boolean) => invoke<string | null>("gh_install", { url, sha256, replace }),
+  ghUpdates: (now: boolean) => invoke<{ updates: GhUpdate[]; notes: string[] }>("gh_updates", { now }),
   ghSave: (url: string, sha256: string) => invoke<string>("gh_save", { url, sha256 }),
   ghDiscard: (url: string) => invoke<void>("gh_discard", { url }),
   openLink: (url: string) => invoke<void>("open_link", { url }),

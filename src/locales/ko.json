@@ -735,5 +735,8 @@
  "No se ha podido preguntar a OpenSSF Scorecard.": "OpenSSF Scorecard에 문의하지 못했습니다.",
  "Tu distro ya tiene un paquete «{name}» firmado: este ocuparía su lugar.": "배포판에 이미 서명된 “{name}” 패키지가 있습니다. 이 패키지가 그 자리를 대신하게 됩니다.",
  "Ese archivo ya no existe.": "그 파일은 더 이상 없습니다.",
- "No se encontró xdg-open para abrir el navegador.": "브라우저를 열 xdg-open을 찾지 못했습니다."
+ "No se encontró xdg-open para abrir el navegador.": "브라우저를 열 xdg-open을 찾지 못했습니다.",
+ "Ver el proyecto {name}": "{name} 프로젝트 보기",
+ "Revisar": "검토",
+ "No llevan firma comprobable: cada una se revisa antes de instalarla.": "확인할 수 있는 서명이 없으므로 설치하기 전에 하나씩 검토합니다."
 }

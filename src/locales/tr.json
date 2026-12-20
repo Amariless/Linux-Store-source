@@ -735,5 +735,8 @@
  "No se ha podido preguntar a OpenSSF Scorecard.": "OpenSSF Scorecard'a sorulamadı.",
  "Tu distro ya tiene un paquete «{name}» firmado: este ocuparía su lugar.": "Dağıtımında zaten imzalı bir “{name}” paketi var: bu onun yerini alır.",
  "Ese archivo ya no existe.": "O dosya artık yok.",
- "No se encontró xdg-open para abrir el navegador.": "Tarayıcıyı açmak için xdg-open bulunamadı."
+ "No se encontró xdg-open para abrir el navegador.": "Tarayıcıyı açmak için xdg-open bulunamadı.",
+ "Ver el proyecto {name}": "{name} projesini gör",
+ "Revisar": "İncele",
+ "No llevan firma comprobable: cada una se revisa antes de instalarla.": "Doğrulanabilir imzaları yok: her biri kurulmadan önce incelenir."
 }

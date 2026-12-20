@@ -56,7 +56,7 @@ Hard constraints future work must preserve:
 - **Privileges:** never ask for or store passwords. Root goes through polkit only.
 - **Network:**
   - HTTPS only, with verified certificates (rustls), to an allowlist: flathub.org, dl.flathub.org, odrs.gnome.org, and github.com for the store's own releases.
-  - The GitHub tab adds api.github.com and GitHub's file hosts, api.scorecard.dev, hashlookup.circl.lu and, only when the user downloads one, public hosts linked from a README. Nothing is contacted until the tab or its search is used.
+  - The GitHub tab adds api.github.com and GitHub's file hosts, api.scorecard.dev, hashlookup.circl.lu and, only when the user downloads one, public hosts linked from a README. Nothing is contacted until the tab is used; after that, only api.github.com, once a day per AppImage installed from it, to announce new versions.
   - No telemetry, no accounts, no third-party cookies.
   - Images pass through the backend's `media://` protocol, and the CSP enforces this.
 - **Dependencies:** minimal, and each crate or npm package is reviewed. There are no UI, icon or animation libraries: everything is Svelte and CSS.

@@ -735,5 +735,8 @@
  "No se ha podido preguntar a OpenSSF Scorecard.": "无法查询 OpenSSF Scorecard。",
  "Tu distro ya tiene un paquete «{name}» firmado: este ocuparía su lugar.": "你的发行版已有签名的软件包“{name}”：这个会取代它。",
  "Ese archivo ya no existe.": "该文件已不存在。",
- "No se encontró xdg-open para abrir el navegador.": "找不到用于打开浏览器的 xdg-open。"
+ "No se encontró xdg-open para abrir el navegador.": "找不到用于打开浏览器的 xdg-open。",
+ "Ver el proyecto {name}": "查看项目 {name}",
+ "Revisar": "检查",
+ "No llevan firma comprobable: cada una se revisa antes de instalarla.": "它们没有可验证的签名：每个都会在安装前检查。"
 }

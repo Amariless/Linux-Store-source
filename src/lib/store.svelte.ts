@@ -1,5 +1,5 @@
 import { t } from "./i18n.svelte";
-import { api, on, type AppEntry, type EnvInfo, type JobEvent, type Scope, type SortOrder, type SourceKind, type UpdatesReport } from "./api";
+import { api, on, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type UpdatesReport } from "./api";
 
 export type Tab = "explore" | "github" | "installed" | "updates";
 
@@ -108,11 +108,25 @@ class Store {
   /** La última consulta falló (la cajita del contador se cierra). */
   updatesFailed = $state(false);
   get updatesCount(): number | null {
-    return this.updates ? this.updates.updates.length : null;
+    return this.updates ? this.updates.updates.length + this.ghUpdates.length : null;
   }
 
   /** Cuándo se comprobó por última vez (ms). */
   updatesAt = 0;
+
+  /** Versiones nuevas de lo instalado desde GitHub. */
+  ghUpdates = $state.raw<GhUpdate[]>([]);
+  ghNotes = $state.raw<string[]>([]);
+  /** `now`: lo ha pedido la persona, no vale lo guardado de hoy. */
+  async checkGithub(now = false) {
+    try {
+      const r = await api.ghUpdates(now);
+      this.ghUpdates = r.updates;
+      this.ghNotes = r.notes;
+    } catch (e) {
+      this.ghNotes = [`GitHub: ${e}`];
+    }
+  }
 
   #reports: Partial<Record<SourceKind, UpdatesReport>> = {};
 
@@ -123,7 +137,8 @@ class Store {
 
   /** Pregunta a cada fuente por separado y enseña cada respuesta según
    *  llega: Flathub sin conexión no esconde lo que ya sabe APT. */
-  async checkUpdates(only?: SourceKind) {
+  async checkUpdates(only?: SourceKind, now = false) {
+    if (!only) this.checkGithub(now);
     const kinds = (only ? [only] : this.available).filter((k) => !this.updatesWaiting.includes(k));
     if (!kinds.length) return;
     this.updatesWaiting = [...this.updatesWaiting, ...kinds];
@@ -313,6 +328,15 @@ class Store {
     // Lo que pasara entre la primera consulta y el aviso de arriba.
     this.env = await api.env();
     on("home-changed", () => this.homeTick++);
+    $effect.root(() => {
+      // Instalar o quitar un AppImage cambia lo que hay que avisar.
+      let first = true;
+      $effect(() => {
+        this.installedTick;
+        if (!first && this.updates) this.checkGithub();
+        first = false;
+      });
+    });
     on("installed-changed", () => {
       this.installedTick++;
       // El backend vacía su caché de fichas: hay que volver a prepararlas.

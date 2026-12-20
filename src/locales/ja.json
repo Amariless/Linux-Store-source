@@ -735,5 +735,8 @@
  "No se ha podido preguntar a OpenSSF Scorecard.": "OpenSSF Scorecard に問い合わせできませんでした。",
  "Tu distro ya tiene un paquete «{name}» firmado: este ocuparía su lugar.": "ディストリビューションにはすでに署名済みのパッケージ「{name}」があります。これはそれを置き換えます。",
  "Ese archivo ya no existe.": "そのファイルはもう存在しません。",
- "No se encontró xdg-open para abrir el navegador.": "ブラウザーを開くための xdg-open が見つかりません。"
+ "No se encontró xdg-open para abrir el navegador.": "ブラウザーを開くための xdg-open が見つかりません。",
+ "Ver el proyecto {name}": "プロジェクト {name} を見る",
+ "Revisar": "確認する",
+ "No llevan firma comprobable: cada una se revisa antes de instalarla.": "検証できる署名がないため、インストール前に1つずつ確認します。"
 }

@@ -1,18 +1,18 @@
 <script lang="ts">
   import { t, tn } from "../lib/i18n.svelte";
   import { slide } from "svelte/transition";
-  import { api, type SourceKind, type UpdateInfo } from "../lib/api";
-  import { bytes, SOURCE_SHORT } from "../lib/format";
+  import { api, type GhUpdate, type SourceKind, type UpdateInfo } from "../lib/api";
+  import { bytes, date, SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import AppIcon from "../components/AppIcon.svelte";
   import Icon from "../components/Icon.svelte";
 
   const report = $derived(store.updates);
   const loading = $derived(store.updatesLoading);
-  const check = () => store.checkUpdates();
+  const check = () => store.checkUpdates(undefined, true);
 
   $effect(() => {
-    if (store.env && !store.updates && !store.updatesLoading) check();
+    if (store.env && !store.updates && !store.updatesLoading) store.checkUpdates();
   });
 
   const groups = $derived.by(() => {
@@ -34,6 +34,8 @@
   let folded = $state<Record<string, boolean>>(JSON.parse(localStorage.getItem("updates-folded") ?? "{}"));
   $effect(() => localStorage.setItem("updates-folded", JSON.stringify(folded)));
 
+  const count = $derived((report?.updates.length ?? 0) + store.ghUpdates.length);
+  const notes = $derived([...(report?.notes ?? []), ...store.ghNotes]);
   const total = $derived(Object.values(report?.download ?? {}).reduce((a, b) => a + (b ?? 0), 0));
 
   // Paquetes que solo se aplican del todo al reiniciar.
@@ -70,6 +72,26 @@
   </span>
 {/snippet}
 
+{#snippet github(u: GhUpdate)}
+  <div class="app">
+    <button class="who" onclick={() => ((store.repo = u.repo), (store.tab = "github"))} title={t("Ver el proyecto {name}", { name: u.repo })}>
+      <AppIcon src={u.icon} name={u.name} size={36} />
+      <span class="two"><span class="name">{u.name}</span><span class="muted from">{u.repo} · {date(u.date)}</span></span>
+    </button>
+    <span class="ver">
+      {#if u.new === u.current}
+        <span class="new">{t("nueva compilación")}</span>
+      {:else}
+        <span class="muted mono selectable">{u.current}</span>
+        <Icon name="chevron" size={14} />
+        <span class="new mono selectable">{u.new}</span>
+      {/if}
+    </span>
+    <span class="muted small size">{bytes(u.size)}</span>
+    <button class="btn small text" aria-label="{t('Revisar')}: {u.name}" onclick={() => (store.ghFile = u.url)}>{t("Revisar")}</button>
+  </div>
+{/snippet}
+
 {#snippet action(u: UpdateInfo, allOnly: boolean)}
   {@const job = store.busy[`${u.source}:${u.id}`]}
   {#if allOnly}
@@ -86,9 +108,9 @@
     <div>
       <h1 class="page-title">{t("Actualizaciones")}</h1>
       <p class="muted">
-        {#if loading}{report?.updates.length ? tn(report.updates.length, "{n} actualización disponible", "{n} actualizaciones disponibles") + " · " : ""}{t("Comprobando {sources}…", { sources: store.updatesWaiting.map((k) => SOURCE_SHORT[k]).join(", ") })}{:else if report}{report.updates.length === 0
+        {#if loading}{count ? tn(count, "{n} actualización disponible", "{n} actualizaciones disponibles") + " · " : ""}{t("Comprobando {sources}…", { sources: store.updatesWaiting.map((k) => SOURCE_SHORT[k]).join(", ") })}{:else if report}{count === 0
             ? t("Todo está al día")
-            : tn(report.updates.length, "{n} actualización disponible", "{n} actualizaciones disponibles") + (total ? ` · ${t("{size} de descarga", { size: bytes(total) })}` : "")}{/if}
+            : tn(count, "{n} actualización disponible", "{n} actualizaciones disponibles") + (total ? ` · ${t("{size} de descarga", { size: bytes(total) })}` : "")}{/if}
       </p>
     </div>
     <button class="btn tonal" onclick={check} disabled={loading}><span class:spinning={loading}><Icon name="refresh" size={18} /></span>{t("Comprobar")}</button>
@@ -98,9 +120,9 @@
     <p class="restart"><Icon name="warn" size={16} />{t("Incluye {list}: al terminar, reinicia el equipo para usar las versiones nuevas.", { list: restart.slice(0, 3).join(", ") + (restart.length > 3 ? "…" : "") })}</p>
   {/if}
 
-  {#if report?.notes.length}
+  {#if notes.length}
     <div class="notes">
-      {#each report.notes as n}<p><Icon name="warn" size={16} />{n}</p>{/each}
+      {#each notes as n}<p><Icon name="warn" size={16} />{n}</p>{/each}
     </div>
   {/if}
 
@@ -108,11 +130,23 @@
     {#each Array(2) as _}
       <div class="group card"><div class="skeleton" style="height:18px;width:30%;margin-bottom:14px"></div>{#each Array(4) as _}<div class="skeleton" style="height:12px;margin:10px 0;width:70%"></div>{/each}</div>
     {/each}
-  {:else if report && report.updates.length === 0 && (loading || store.updatesFailed)}
+  {:else if report && count === 0 && (loading || store.updatesFailed)}
     <!-- Aún no se puede decir que todo esté al día. -->
-  {:else if report && report.updates.length === 0}
+  {:else if report && count === 0}
     <div class="empty"><Icon name="check" /><p>{t("No hay actualizaciones pendientes.")}</p></div>
   {:else}
+    <!-- Arriba: los paquetes del sistema pueden ser cientos. -->
+    {#if store.ghUpdates.length}
+      <section class="group card">
+        <div class="ghead">
+          <h2 class="gh"><span class="badge github">GitHub</span>AppImage <span class="muted dl">· {store.ghUpdates.length}</span></h2>
+        </div>
+        <div class="body">
+          <p class="muted small note">{t("No llevan firma comprobable: cada una se revisa antes de instalarla.")}</p>
+          <div class="apps">{#each store.ghUpdates as u (u.desktop_id)}{@render github(u)}{/each}</div>
+        </div>
+      </section>
+    {/if}
     {#each groups as g (g.source)}
       {@const allOnly = !!report?.all_only.includes(g.source)}
       {@const dl = report?.download[g.source]}
@@ -306,6 +340,20 @@
   }
   .who .name {
     font-size: 14px;
+  }
+  .two {
+    display: grid;
+    min-width: 0;
+  }
+  .from {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .badge.github {
+    background: var(--surface-container-high);
+    color: var(--on-surface-variant);
   }
   :global(html.pi) .who:hover .name {
     text-decoration: underline;

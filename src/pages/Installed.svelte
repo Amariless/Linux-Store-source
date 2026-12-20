@@ -148,6 +148,9 @@
                 {#if a.needs_fuse2}
                   <button class="fuse" title={t("Este AppImage no abre sin FUSE 2: instálalo")} onclick={() => store.installFuse2()}><Icon name="warn" size={14} />{t("Necesita FUSE 2")}</button>
                 {/if}
+                {#if store.ghUpdates.some((u) => u.desktop_id === a.desktop_id)}
+                  <button class="upd" title={t("Hay una versión nueva: ver actualizaciones")} onclick={() => (store.tab = "updates")}><Icon name="download" size={14} />{t("Actualización")}</button>
+                {/if}
                 <span class="badge local">{a.kind === "appimage" ? "AppImage" : t("Programa")}</span>
                 <span class="muted small size">{a.size ? bytes(a.size) : ""}</span>
               </div>

@@ -52,7 +52,8 @@ El plan y la arquitectura están en [PLAN.md](PLAN.md).
   README y los archivos de la última versión (Releases) que sirven en este equipo, y
   dice por qué no sirven los demás. También reconoce los enlaces de descarga del
   README. Antes de instalar se revisa el archivo y tú decides: instalarlo, o solo
-  guardarlo en Descargas. Un aviso recuerda que casi nada lleva firma. Ver
+  guardarlo en Descargas. Un aviso recuerda que casi nada lleva firma. Los AppImage
+  instalados así avisan en Actualizaciones cuando hay versión nueva. Ver
   [GitHub: la excepción](#github-la-excepción).
 - **Atrás y adelante** con los botones laterales del ratón o Alt + flechas.
 - **Se actualiza sola**: avisa de versiones nuevas publicadas en GitHub, comprueba
@@ -96,7 +97,7 @@ Flathub funciona en todas. Snap y AUR quedan para después del MVP.
   ningún identificador, publicar usa uno aleatorio local), más las releases de
   Linux Store en `github.com`. Lo que se baja de ahí solo se instala si está
   firmado con la clave que va dentro de la app. La pestaña GitHub añade otros
-  servidores, solo cuando se usa (abajo). Las imágenes pasan por el protocolo
+  servidores, solo cuando se usa o si hay algo instalado desde ella (abajo). Las imágenes pasan por el protocolo
   `media://` del backend, así que el WebView no hace peticiones a terceros. No hay
   cookies, telemetría ni cuentas, y la CSP lo impone.
 - En Arch no hay actualizaciones parciales: solo «Actualizar todo» (`pacman -Syu`).
@@ -115,6 +116,10 @@ de siempre. A cambio:
 - Si hay una firma o un certificado de origen en GitHub, se dice, pero no se comprueba:
   no hay una clave de confianza. Por eso siempre hay que marcar una casilla para
   instalar. Los paquetes se instalan con el gestor de la distro y `pkexec`.
+- Las versiones nuevas de los AppImage solo se anuncian (una consulta al día por
+  proyecto): cada una pasa por la misma revisión y la misma casilla. De dónde vino
+  cada uno está apuntado en su lanzador (`X-LinuxStore-*`). La versión anterior va a
+  la papelera. Los `.deb`, `.rpm` y demás paquetes no avisan.
 - El README se convierte en bloques de texto: nunca llega HTML de fuera a la ventana.
 
 Ningún servicio certifica que un proyecto sea seguro. La ficha enseña lo que hay:
