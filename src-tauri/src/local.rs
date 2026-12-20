@@ -258,6 +258,21 @@ pub struct Orphan {
     pub name: String,
     /// Programa que falta.
     pub missing: String,
+    /// Está en la papelera: se puede recuperar.
+    pub trashed: bool,
+    /// La misma app, que sí tienes, con otro lanzador.
+    pub other: Option<String>,
+}
+
+/// ¿Es que falta el disco y no el archivo? Un enlace que no lleva a ningún
+/// sitio por el camino (`~/Descargas` → otro disco sin montar).
+fn unreachable(p: &Path) -> bool {
+    p.ancestors().skip(1).any(|a| a.symlink_metadata().is_ok() && a.metadata().is_err())
+}
+
+/// Nombre sin la versión: «ZCode (3.16.2)» y «ZCode» son la misma.
+fn plain(name: &str) -> String {
+    name.split(" (").next().unwrap_or(name).trim().to_lowercase()
 }
 
 pub fn orphans() -> Vec<Orphan> {
@@ -275,17 +290,40 @@ pub fn orphans() -> Vec<Orphan> {
             let k = entry_keys(&f);
             let prog = exec_program(k.get("Exec")?)?;
             let p = Path::new(&prog);
+            // Discord deja uno oculto por cada juego que habla con él, con la
+            // carpeta temporal de esa vez: no es una app ni un resto.
+            if prog.starts_with("/tmp/.mount_") && k.get("NoDisplay").is_some_and(|v| v == "true") {
+                return None;
+            }
             // Solo lo que es claramente de un AppImage: por su nombre, por las
             // marcas que dejan los instaladores, o por montarse en /tmp/.mount_*.
             let appimage = prog.to_ascii_lowercase().ends_with(".appimage")
                 || k.keys().any(|key| key.starts_with("X-AppImage") || key == "X-LinuxStore-AppImage")
                 || prog.starts_with("/tmp/.mount_");
-            let gone = p.is_absolute() && (p.starts_with(&home) || prog.starts_with("/tmp/.mount_")) && p.symlink_metadata().is_err();
-            (appimage && gone).then(|| Orphan { name: k.get("Name").cloned().unwrap_or_else(|| id.clone()), desktop_id: id, missing: prog })
+            let gone = p.is_absolute() && (p.starts_with(&home) || prog.starts_with("/tmp/.mount_")) && p.symlink_metadata().is_err() && !unreachable(p);
+            let trashed = appimage && gone && crate::trash::find(p).is_some();
+            (appimage && gone).then(|| Orphan { name: k.get("Name").cloned().unwrap_or_else(|| id.clone()), desktop_id: id, trashed, missing: prog, other: None })
         })
         .collect();
+    if !v.is_empty() {
+        let mut have: Vec<String> = scan().into_iter().map(|a| a.name).collect();
+        for dir in ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications"] {
+            have.extend(desktop_files(Path::new(dir)).iter().filter_map(|f| entry_keys(f).remove("Name")));
+        }
+        for o in &mut v {
+            o.other = have.iter().find(|n| plain(n) == plain(&o.name)).cloned();
+        }
+    }
     v.sort_by_key(|o| o.name.to_lowercase());
     v
+}
+
+/// Saca de la papelera el programa de un lanzador que se quedó sin él.
+/// Devuelve dónde queda.
+pub fn restore(desktop_id: &str) -> Result<String, String> {
+    let o = orphans().into_iter().find(|o| o.desktop_id == desktop_id).ok_or_else(|| tr!("Esa app ya no está en tu carpeta de lanzadores."))?;
+    crate::trash::restore(Path::new(&o.missing))?;
+    Ok(o.missing)
 }
 
 /// Qué se borraría al eliminar una de tus AppImages: el archivo, sus

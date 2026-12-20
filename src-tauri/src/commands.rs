@@ -896,6 +896,12 @@ pub async fn list_orphans() -> Result<Vec<crate::local::Orphan>, String> {
     blocking(|| Ok(crate::local::orphans())).await
 }
 
+/// Devuelve a su sitio un AppImage que está en la papelera.
+#[tauri::command]
+pub async fn restore_orphan(desktop_id: String) -> Result<String, String> {
+    blocking(move || crate::local::restore(&desktop_id)).await
+}
+
 /// Qué se iría al eliminar una de tus AppImages (nada se borra aún).
 #[tauri::command]
 pub async fn local_removal_plan(desktop_id: String) -> Result<crate::local::RemovalPlan, String> {
