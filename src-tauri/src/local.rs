@@ -1,7 +1,7 @@
 //! Tus propias apps: lanzadores de `~/.local/share/applications` que no
 //! vienen de ningún gestor de paquetes (AppImages, programas que compilas o
-//! descargas a tu carpeta). Solo se listan y se abren: la tienda no los
-//! borra, no los mueve ni los actualiza.
+//! descargas a tu carpeta). Se listan y se abren; los AppImage también se
+//! pueden eliminar. La tienda nunca los cambia por su cuenta.
 
 use crate::desktop::DesktopApp;
 use serde::Serialize;

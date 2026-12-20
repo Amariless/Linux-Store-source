@@ -381,7 +381,9 @@ pub fn inspect(path: &str) -> Result<AppImageInfo, String> {
     });
     let dir = dest_dir()?;
     let installed_as = crate::local::scan().into_iter().find(|a| Path::new(&a.path) == p).map(|a| a.desktop_id);
-    let dest = if p.parent() == Some(dir.as_path()) { p.to_path_buf() } else { free_path(&dir, &safe_file_name(&file_name), None) };
+    let replaces = if installed_as.is_some() { None } else { find_previous(&parsed, p) };
+    // Si se llama igual que la versión a la que sustituye, ocupará su sitio.
+    let dest = if p.parent() == Some(dir.as_path()) { p.to_path_buf() } else { free_path(&dir, &safe_file_name(&file_name), replaces.as_ref().map(|r| Path::new(&r.1))) };
     let d = &parsed.desktop;
     // En el idioma del sistema si lo trae (Name[es], Comment[es]).
     let lang = crate::paths::lang();
@@ -400,7 +402,7 @@ pub fn inspect(path: &str) -> Result<AppImageInfo, String> {
         origin: parsed.origin.clone(),
         signed: parsed.signed,
         dest: dest.to_string_lossy().into_owned(),
-        replaces: if installed_as.is_some() { None } else { find_previous(&parsed, p) },
+        replaces,
         installed_as,
         fuse2: fuse2_missing(p).then(|| (String::new(), String::new())),
         file_name,
@@ -467,7 +469,7 @@ pub fn desktop_entry(d: &BTreeMap<String, String>, exec_path: &Path, icon: &str,
 }
 
 /// Escribe un archivo de golpe (temporal + renombrar).
-fn write_atomic(path: &Path, data: &[u8], mode: u32) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8], mode: u32) -> Result<(), String> {
     let dir = path.parent().ok_or_else(|| tr!("Ruta no válida"))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tmp = dir.join(format!(".{}.tmp-{}", path.file_name().unwrap().to_string_lossy(), std::process::id()));
@@ -499,6 +501,14 @@ fn png_dir(b: &[u8]) -> &'static str {
     }
 }
 
+/// Su lanzador de arranque automático, si tiene y está activo.
+fn autostart_of(prog: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(crate::paths::config_home().join("autostart")).ok()?.flatten().map(|e| e.path()).find(|p| {
+        let k = crate::local::entry_keys(p);
+        k.get("Exec").and_then(|e| crate::local::exec_program(e)).is_some_and(|x| Path::new(&x) == prog) && k.get("Hidden").map(String::as_str) != Some("true")
+    })
+}
+
 /// Instala el AppImage revisado. `sha256` es el que vio el usuario: si el
 /// archivo cambió desde entonces, no se instala. Devuelve el id del lanzador.
 pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String> {
@@ -512,8 +522,10 @@ pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String
     let src = PathBuf::from(path);
     let parsed = parse(&src)?;
     // La versión anterior se va a la papelera (sus ajustes se quedan).
+    let mut autostart = None;
     if replace {
-        if let Some((old_id, _)) = &info.replaces {
+        if let Some((old_id, old_path)) = &info.replaces {
+            autostart = autostart_of(Path::new(old_path));
             let r = crate::local::remove(old_id, &[])?;
             if let Some(e) = r.failed.first() {
                 return Err(tr!("No se pudo quitar la versión anterior: {e}", e = e));
@@ -559,6 +571,10 @@ pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String
     }
     let entry = desktop_entry(&parsed.desktop, &dest, if parsed.icon.is_some() { &icon_name } else { "application-x-executable" }, info.version.as_deref());
     write_atomic(&apps.join(&id), entry.as_bytes(), 0o644)?;
+    // Si la anterior se abría al iniciar sesión, la nueva también.
+    if let Some(p) = autostart {
+        let _ = write_atomic(&p, entry.as_bytes(), 0o644);
+    }
     Ok(id)
 }
 

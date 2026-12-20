@@ -302,6 +302,7 @@ pub fn run() {
             github::gh_download,
             github::gh_cancel,
             github::gh_install,
+            github::gh_updates,
             github::gh_save,
             github::gh_discard,
             github::open_link,

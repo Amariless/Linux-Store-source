@@ -3,6 +3,7 @@
 //! o los enlaces de su README): la interfaz nunca manda una dirección suya.
 
 use super::assets::{self, Host, Kind};
+use super::track::Origin;
 use crate::appimage::AppImageInfo;
 use crate::http;
 use crate::localpkg::LocalPackage;
@@ -30,6 +31,8 @@ pub struct Offer {
     pub signature: Option<String>,
     /// Es un archivo de una versión publicada (no un enlace del README).
     pub release: bool,
+    /// De qué versión es.
+    pub from: Option<Origin>,
 }
 
 /// Qué es, antes de bajarlo.
@@ -103,6 +106,14 @@ pub fn offer(url: &str, o: Offer) {
 
 pub fn offered(url: &str) -> Result<Offer, String> {
     offers().lock().unwrap().get(url).cloned().ok_or_else(|| tr!("URL no permitida: {url}", url = url))
+}
+
+/// De qué versión salió lo descargado. Un enlace del README puede llevar al
+/// mismo archivo por otra dirección: entonces lo dice la suma.
+pub fn origin_of(url: &str, sha256: &str) -> Option<Origin> {
+    let m = offers().lock().unwrap();
+    let o = m.get(url)?;
+    o.from.clone().or_else(|| m.values().find(|x| x.repo == o.repo && x.sha256.as_deref() == Some(sha256)).and_then(|x| x.from.clone()))
 }
 
 pub fn dir() -> PathBuf {

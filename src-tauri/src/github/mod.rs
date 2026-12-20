@@ -1,11 +1,13 @@
 //! Pestaña GitHub: buscar proyectos, ver sus versiones y su README, y bajar
 //! lo que publican. Nada de esto está revisado por una distro ni por Flathub,
 //! así que cada paso dice lo que se sabe y lo que no. Solo se habla con GitHub
-//! cuando se abre la pestaña; sin cuenta ni token.
+//! cuando se abre la pestaña o si hay algo instalado desde ella (para avisar de
+//! versiones nuevas); sin cuenta ni token.
 
 pub mod assets;
 pub mod fetch;
 pub mod readme;
+pub mod track;
 
 use crate::commands::{blocking, St};
 use crate::http;
@@ -14,6 +16,7 @@ use assets::{Host, Kind};
 use fetch::{Look, Offer, Report};
 use serde::Serialize;
 use serde_json::Value;
+use track::{GhUpdate, Origin};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter};
@@ -211,6 +214,9 @@ pub fn releases_from(v: &Value, repo: &str, host: Host) -> Vec<Release> {
         .flatten()
         .filter(|r| r["draft"] != true)
         .map(|r| {
+            let tag = line(&r["tag_name"], 100);
+            let date = line(&r["published_at"], 30);
+            let prerelease = r["prerelease"] == true;
             let names: Vec<String> = r["assets"].as_array().into_iter().flatten().map(|a| line(&a["name"], 250)).collect();
             let mut assets: Vec<Asset> = r["assets"]
                 .as_array()
@@ -227,23 +233,31 @@ pub fn releases_from(v: &Value, repo: &str, host: Host) -> Vec<Release> {
                     let updated = line(&a["updated_at"], 30);
                     let sha256 = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(|h| h.to_ascii_lowercase());
                     let signature = assets::SIGNATURES.iter().map(|e| format!("{name}{e}")).find(|s| names.contains(s));
-                    fetch::offer(&url, Offer { repo: repo.into(), name: Some(name.clone()), size: Some(size), modified: Some(updated.clone()), sha256, signature, release: true });
+                    let origin = Origin { repo: repo.into(), tag: tag.clone(), date: date.clone(), prerelease, asset: name.clone(), updated: updated.clone() };
+                    fetch::offer(&url, Offer { repo: repo.into(), name: Some(name.clone()), size: Some(size), modified: Some(updated.clone()), sha256, signature, release: true, from: Some(origin) });
                     Some(Asset { why: assets::why_not(kind, assets::arch_of(&name), host), name, url, size, updated, kind })
                 })
                 .collect();
             assets.sort_by_key(|a| (a.why.is_some(), assets::rank(a.kind, &a.name, assets::arch_of(&a.name), host)));
-            let tag = line(&r["tag_name"], 100);
             let name = line(&r["name"], 120);
             Release {
                 name: if name.is_empty() { tag.clone() } else { name },
-                date: line(&r["published_at"], 30),
-                prerelease: r["prerelease"] == true,
+                date,
+                prerelease,
                 url: format!("https://github.com/{repo}/releases/tag/{}", encode(&tag)),
                 tag,
                 assets,
             }
         })
         .collect()
+}
+
+/// Las versiones de un proyecto por su nombre. Si se ha mudado, GitHub
+/// contesta con las del nombre nuevo.
+fn releases(repo: &str, host: Host, ttl: u64) -> Result<Vec<Release>, String> {
+    let v: Value = serde_json::from_str(&api(&format!("/repos/{repo}/releases?per_page=10"), JSON, ttl)?).map_err(|e| e.to_string())?;
+    let full = v[0]["html_url"].as_str().and_then(parse_repo).unwrap_or_else(|| repo.to_string());
+    Ok(releases_from(&v, &full, host))
 }
 
 /// Días desde 1970 de una fecha «2026-12-20T…».
@@ -462,7 +476,14 @@ pub async fn gh_install(state: St<'_>, url: String, sha256: String, replace: boo
             return Err(e);
         }
         let Some(p) = r.package else {
-            return crate::appimage::install(&r.path, &sha256, replace).map(Some);
+            let id = crate::appimage::install(&r.path, &sha256, replace)?;
+            // Sin esto solo se pierden los avisos de versiones nuevas.
+            if let Some(o) = fetch::origin_of(&url, &sha256) {
+                if let Err(e) = track::remember(&id, &o) {
+                    eprintln!("github: {e}");
+                }
+            }
+            return Ok(Some(id));
         };
         let src = st.source(p.source.as_deref().unwrap_or("flatpak"))?;
         // Lo que arrastre el paquete sí viene de los repositorios, firmado.
@@ -471,6 +492,25 @@ pub async fn gh_install(state: St<'_>, url: String, sha256: String, replace: boo
         let id = if p.id.is_empty() { p.name.clone() } else { p.id.clone() };
         st.jobs.enqueue(Job { kind: JobKind::Install, source: src, target: Some(id), name: p.name, steps })?;
         Ok(None)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct GhUpdates {
+    updates: Vec<GhUpdate>,
+    /// Proyectos que no han contestado.
+    notes: Vec<String>,
+}
+
+/// Versiones nuevas de los AppImage instalados desde aquí. Se pregunta una vez
+/// al día, o cada hora como mucho si se pide a mano.
+#[tauri::command]
+pub async fn gh_updates(state: St<'_>, now: bool) -> Result<GhUpdates, String> {
+    let host = Host::detect(state.distro.family);
+    blocking(move || {
+        let (updates, notes) = track::check(host, if now { HOUR } else { 24 * HOUR });
+        Ok(GhUpdates { updates, notes })
     })
     .await
 }
