@@ -1,0 +1,113 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Calculating upgrade...
+The following packages will be upgraded:
+  dpkg libc-bin libc6 libzstd1 login passwd perl-base tar
+dlstatus:1:0.0000:Retrieving file 1 of 8
+dlstatus:1:0.0000:Retrieving file 1 of 8
+dlstatus:1:0.0000:Retrieving file 1 of 8
+dlstatus:1:0.0000:Retrieving file 1 of 8
+dlstatus:1:0.0000:Retrieving file 1 of 8
+8 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+Need to get 8665 kB of archives.
+After this operation, 1024 B disk space will be freed.
+Get:1 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 tar amd64 1.35+dfsg-3ubuntu0.5 [259 kB]
+dlstatus:1:0.0107:Retrieving file 1 of 8
+dlstatus:1:0.6390:Retrieving file 1 of 8
+dlstatus:1:2.0829:Retrieving file 1 of 8
+dlstatus:2:4.8904:Retrieving file 2 of 8
+dlstatus:2:4.8904:Retrieving file 2 of 8
+Get:2 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 dpkg amd64 1.22.6ubuntu6.7 [1282 kB]
+dlstatus:2:4.9144:Retrieving file 2 of 8
+dlstatus:2:11.5989:Retrieving file 2 of 8
+dlstatus:3:19.2239:Retrieving file 3 of 8
+Get:3 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 login amd64 1:4.13+dfsg1-4ubuntu3.4 [203 kB]
+dlstatus:3:19.4886:Retrieving file 3 of 8
+dlstatus:4:23.5944:Retrieving file 4 of 8
+Get:4 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 perl-base amd64 5.38.2-3.2ubuntu0.9 [1830 kB]
+dlstatus:4:23.8262:Retrieving file 4 of 8
+dlstatus:5:42.9893:Retrieving file 5 of 8
+Get:5 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libc6 amd64 2.39-0ubuntu8.13 [3265 kB]
+dlstatus:5:43.2655:Retrieving file 5 of 8
+dlstatus:5:71.0697:Retrieving file 5 of 8
+dlstatus:6:75.6379:Retrieving file 6 of 8
+Get:6 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libc-bin amd64 2.39-0ubuntu8.13 [682 kB]
+dlstatus:6:75.6757:Retrieving file 6 of 8
+dlstatus:7:84.4310:Retrieving file 7 of 8
+Get:7 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 libzstd1 amd64 1.5.5+dfsg2-2ubuntu0.1 [300 kB]
+dlstatus:7:84.5646:Retrieving file 7 of 8
+dlstatus:8:89.7002:Retrieving file 8 of 8
+Get:8 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 passwd amd64 1:4.13+dfsg1-4ubuntu3.4 [845 kB]
+dlstatus:8:89.9598:Retrieving file 8 of 8
+dlstatus:8:100.0000:Retrieving file 8 of 8
+debconf: delaying package configuration, since apt-utils is not installed
+Fetched 8665 kB in 4s (2165 kB/s)
+pmstatus:dpkg-exec:0.0000:Running dpkg
+pmstatus:tar:0.0000:Preparing tar (amd64)
+pmstatus:tar:3.0303:Unpacking tar (amd64)
+pmstatus:tar:6.0606:Installing tar (amd64)
+pmstatus:dpkg-exec:6.0606:Running dpkg
+pmstatus:tar:6.0606:Preparing to configure tar (amd64)
+pmstatus:tar:9.0909:Configuring tar (amd64)
+pmstatus:tar:12.1212:Installed tar (amd64)
+pmstatus:dpkg-exec:12.1212:Running dpkg
+pmstatus:dpkg:12.1212:Preparing dpkg (amd64)
+pmstatus:dpkg:15.1515:Unpacking dpkg (amd64)
+pmstatus:dpkg:18.1818:Installing dpkg (amd64)
+pmstatus:dpkg-exec:18.1818:Running dpkg
+pmstatus:dpkg:18.1818:Preparing to configure dpkg (amd64)
+pmstatus:dpkg:21.2121:Configuring dpkg (amd64)
+pmstatus:dpkg:24.2424:Installed dpkg (amd64)
+pmstatus:dpkg-exec:24.2424:Running dpkg
+pmstatus:login:24.2424:Preparing login (amd64)
+pmstatus:login:27.2727:Unpacking login (amd64)
+pmstatus:login:30.3030:Installing login (amd64)
+pmstatus:dpkg-exec:30.3030:Running dpkg
+pmstatus:login:30.3030:Preparing to configure login (amd64)
+pmstatus:login:33.3333:Configuring login (amd64)
+pmstatus:login:36.3636:Installed login (amd64)
+pmstatus:dpkg-exec:36.3636:Running dpkg
+pmstatus:perl-base:36.3636:Preparing perl-base (amd64)
+pmstatus:perl-base:39.3939:Unpacking perl-base (amd64)
+pmstatus:perl-base:42.4242:Installing perl-base (amd64)
+pmstatus:dpkg-exec:42.4242:Running dpkg
+pmstatus:perl-base:42.4242:Preparing to configure perl-base (amd64)
+pmstatus:perl-base:45.4545:Configuring perl-base (amd64)
+pmstatus:perl-base:48.4848:Installed perl-base (amd64)
+pmstatus:dpkg-exec:48.4848:Running dpkg
+pmstatus:libc6:48.4848:Preparing libc6 (amd64)
+pmstatus:libc6:51.5152:Unpacking libc6 (amd64)
+pmstatus:libc6:54.5455:Installing libc6 (amd64)
+pmstatus:dpkg-exec:54.5455:Running dpkg
+pmstatus:libc6:54.5455:Preparing to configure libc6 (amd64)
+pmstatus:libc6:57.5758:Configuring libc6 (amd64)
+pmstatus:libc6:60.6061:Installed libc6 (amd64)
+pmstatus:dpkg-exec:60.6061:Running dpkg
+pmstatus:libc-bin:60.6061:Preparing libc-bin (amd64)
+pmstatus:libc-bin:63.6364:Unpacking libc-bin (amd64)
+pmstatus:libc-bin:66.6667:Installing libc-bin (amd64)
+pmstatus:dpkg-exec:66.6667:Running dpkg
+pmstatus:libc-bin:66.6667:Preparing to configure libc-bin (amd64)
+pmstatus:libc-bin:69.6970:Configuring libc-bin (amd64)
+pmstatus:libc-bin:72.7273:Installed libc-bin (amd64)
+pmstatus:dpkg-exec:72.7273:Running dpkg
+pmstatus:libzstd1:72.7273:Preparing libzstd1 (amd64)
+pmstatus:libzstd1:71.4286:Unpacking libzstd1 (amd64)
+pmstatus:libzstd1:74.2857:Installing libzstd1 (amd64)
+pmstatus:dpkg-exec:74.2857:Running dpkg
+pmstatus:libzstd1:74.2857:Preparing to configure libzstd1 (amd64)
+pmstatus:libzstd1:77.1429:Configuring libzstd1 (amd64)
+pmstatus:libzstd1:80.0000:Installed libzstd1 (amd64)
+pmstatus:dpkg-exec:80.0000:Running dpkg
+pmstatus:passwd:80.0000:Preparing passwd (amd64)
+pmstatus:passwd:82.8571:Unpacking passwd (amd64)
+pmstatus:passwd:85.7143:Installing passwd (amd64)
+pmstatus:dpkg-exec:85.7143:Running dpkg
+pmstatus:passwd:85.7143:Preparing to configure passwd (amd64)
+pmstatus:passwd:88.5714:Configuring passwd (amd64)
+pmstatus:passwd:91.4286:Installed passwd (amd64)
+pmstatus:dpkg-exec:91.4286:Running dpkg
+pmstatus:libc-bin:91.4286:Running post-installation trigger libc-bin (amd64)
+pmstatus:libc-bin:94.2857:Configuring libc-bin (amd64)
+pmstatus:libc-bin:97.1429:Installed libc-bin (amd64)

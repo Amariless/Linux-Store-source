@@ -1,0 +1,120 @@
+Updating and loading repositories:
+ Fedora 42 openh264 (From Cisco) - x86_ 100% | 422.0   B/s |   5.8 KiB |  00m14s
+ Fedora 42 - x86_64 - Updates           100% | 645.0 KiB/s |  18.6 MiB |  00m30s
+ Fedora 42 - x86_64                     100% | 472.8 KiB/s |  35.2 MiB |  01m16s
+Repositories loaded.
+Package                                        Arch   Version          Repository                            Size
+Upgrading:
+ dnf5                                          x86_64 5.2.18.0-3.fc42  updates                            2.8 MiB
+   replacing dnf5                              x86_64 5.2.18.0-2.fc42  4d50ae1e19014c5b9629dfcf8915b996   2.8 MiB
+ dnf5-plugins                                  x86_64 5.2.18.0-3.fc42  updates                            1.3 MiB
+   replacing dnf5-plugins                      x86_64 5.2.18.0-2.fc42  4d50ae1e19014c5b9629dfcf8915b996   1.3 MiB
+ elfutils-default-yama-scope                   noarch 0.195-1.fc42     updates                            1.8 KiB
+   replacing elfutils-default-yama-scope       noarch 0.194-1.fc42     4d50ae1e19014c5b9629dfcf8915b996   1.8 KiB
+ elfutils-libelf                               x86_64 0.195-1.fc42     updates                            1.2 MiB
+   replacing elfutils-libelf                   x86_64 0.194-1.fc42     4d50ae1e19014c5b9629dfcf8915b996   1.1 MiB
+ elfutils-libs                                 x86_64 0.195-1.fc42     updates                          687.5 KiB
+   replacing elfutils-libs                     x86_64 0.194-1.fc42     4d50ae1e19014c5b9629dfcf8915b996 687.4 KiB
+ fedora-release-common                         noarch 42-31            updates                           20.2 KiB
+   replacing fedora-release-common             noarch 42-30            4d50ae1e19014c5b9629dfcf8915b996  20.2 KiB
+ fedora-release-container                      noarch 42-31            updates                            0.0   B
+   replacing fedora-release-container          noarch 42-30            4d50ae1e19014c5b9629dfcf8915b996   0.0   B
+ fedora-release-identity-container             noarch 42-31            updates                            1.4 KiB
+   replacing fedora-release-identity-container noarch 42-30            4d50ae1e19014c5b9629dfcf8915b996   1.4 KiB
+ glibc                                         x86_64 2.41-18.fc42     updates                            6.6 MiB
+   replacing glibc                             x86_64 2.41-16.fc42     4d50ae1e19014c5b9629dfcf8915b996   6.6 MiB
+ glibc-common                                  x86_64 2.41-18.fc42     updates                            1.0 MiB
+   replacing glibc-common                      x86_64 2.41-16.fc42     4d50ae1e19014c5b9629dfcf8915b996   1.0 MiB
+ glibc-minimal-langpack                        x86_64 2.41-18.fc42     updates                            0.0   B
+   replacing glibc-minimal-langpack            x86_64 2.41-16.fc42     4d50ae1e19014c5b9629dfcf8915b996   0.0   B
+ krb5-libs                                     x86_64 1.21.3-7.fc42    updates                            2.3 MiB
+   replacing krb5-libs                         x86_64 1.21.3-6.fc42    4d50ae1e19014c5b9629dfcf8915b996   2.3 MiB
+ libdnf5                                       x86_64 5.2.18.0-3.fc42  updates                            3.8 MiB
+   replacing libdnf5                           x86_64 5.2.18.0-2.fc42  4d50ae1e19014c5b9629dfcf8915b996   3.8 MiB
+ libdnf5-cli                                   x86_64 5.2.18.0-3.fc42  updates                          920.8 KiB
+   replacing libdnf5-cli                       x86_64 5.2.18.0-2.fc42  4d50ae1e19014c5b9629dfcf8915b996 920.8 KiB
+ libsolv                                       x86_64 0.7.37-2.fc42    updates                          979.9 KiB
+   replacing libsolv                           x86_64 0.7.36-2.fc42    4d50ae1e19014c5b9629dfcf8915b996 979.6 KiB
+ openssl-libs                                  x86_64 1:3.2.6-4.fc42   updates                            7.8 MiB
+   replacing openssl-libs                      x86_64 1:3.2.6-3.fc42   4d50ae1e19014c5b9629dfcf8915b996   7.8 MiB
+ rpm-sequoia                                   x86_64 1.10.2-2.fc42    updates                            2.4 MiB
+   replacing rpm-sequoia                       x86_64 1.10.1-1.fc42    4d50ae1e19014c5b9629dfcf8915b996   2.4 MiB
+ tzdata                                        noarch 2026b-1.fc42     updates                            1.6 MiB
+   replacing tzdata                            noarch 2025c-1.fc42     4d50ae1e19014c5b9629dfcf8915b996   1.6 MiB
+ vim-data                                      noarch 2:9.2.390-1.fc42 updates                           10.2 KiB
+   replacing vim-data                          noarch 2:9.2.280-1.fc42 4d50ae1e19014c5b9629dfcf8915b996  10.2 KiB
+ vim-minimal                                   x86_64 2:9.2.390-1.fc42 updates                            1.7 MiB
+   replacing vim-minimal                       x86_64 2:9.2.280-1.fc42 4d50ae1e19014c5b9629dfcf8915b996   1.7 MiB
+
+Transaction Summary:
+ Upgrading:         20 packages
+ Replacing:         20 packages
+
+Total size of inbound packages is 12 MiB. Need to download 12 MiB.
+After this operation, 69 KiB extra will be used (install 35 MiB, remove 35 MiB).
+[ 1/20] libdnf5-cli-0:5.2.18.0-3.fc42.x 100% | 341.3 KiB/s | 347.2 KiB |  00m01s
+[ 2/20] libdnf5-0:5.2.18.0-3.fc42.x86_6 100% | 968.4 KiB/s |   1.3 MiB |  00m01s
+[ 3/20] elfutils-default-yama-scope-0:0 100% |  93.4 KiB/s |  11.2 KiB |  00m00s
+[ 4/20] elfutils-libelf-0:0.195-1.fc42. 100% | 826.3 KiB/s | 207.4 KiB |  00m00s
+[ 5/20] dnf5-plugins-0:5.2.18.0-3.fc42. 100% | 579.0 KiB/s | 468.4 KiB |  00m01s
+[ 6/20] fedora-release-common-0:42-31.n 100% | 192.1 KiB/s |  21.3 KiB |  00m00s
+[ 7/20] fedora-release-container-0:42-3 100% | 104.2 KiB/s |  10.4 KiB |  00m00s
+[ 8/20] fedora-release-identity-contain 100% | 112.2 KiB/s |  11.8 KiB |  00m00s
+[ 9/20] elfutils-libs-0:0.195-1.fc42.x8 100% | 467.1 KiB/s | 271.4 KiB |  00m01s
+[10/20] glibc-common-0:2.41-18.fc42.x86 100% | 381.5 KiB/s | 351.0 KiB |  00m01s
+[11/20] glibc-minimal-langpack-0:2.41-1 100% | 268.6 KiB/s |  63.9 KiB |  00m00s
+[12/20] krb5-libs-0:1.21.3-7.fc42.x86_6 100% | 254.3 KiB/s | 759.1 KiB |  00m03s
+[13/20] dnf5-0:5.2.18.0-3.fc42.x86_64   100% | 133.9 KiB/s | 932.6 KiB |  00m07s
+[14/20] libsolv-0:0.7.37-2.fc42.x86_64  100% | 125.3 KiB/s | 448.4 KiB |  00m04s
+[15/20] glibc-0:2.41-18.fc42.x86_64     100% | 223.5 KiB/s |   2.2 MiB |  00m10s
+[16/20] tzdata-0:2026b-1.fc42.noarch    100% | 174.5 KiB/s | 712.6 KiB |  00m04s
+[17/20] vim-data-2:9.2.390-1.fc42.noarc 100% |  60.2 KiB/s |  17.5 KiB |  00m00s
+[18/20] vim-minimal-2:9.2.390-1.fc42.x8 100% |   1.3 MiB/s | 861.5 KiB |  00m01s
+[19/20] rpm-sequoia-0:1.10.2-2.fc42.x86 100% | 103.6 KiB/s | 915.0 KiB |  00m09s
+[20/20] openssl-libs-1:3.2.6-4.fc42.x86 100% | 103.5 KiB/s |   2.3 MiB |  00m23s
+--------------------------------------------------------------------------------
+[20/20] Total                           100% | 411.2 KiB/s |  12.1 MiB |  00m30s
+Running transaction
+[ 1/42] Verify package files            100% | 645.0   B/s |  20.0   B |  00m00s
+[ 2/42] Prepare transaction             100% |   1.9 KiB/s |  40.0   B |  00m00s
+[ 3/42] Upgrading glibc-common-0:2.41-1 100% |  51.0 MiB/s |   1.0 MiB |  00m00s
+[ 4/42] Upgrading glibc-minimal-langpac 100% |  40.4 KiB/s | 124.0   B |  00m00s
+[ 5/42] Upgrading glibc-0:2.41-18.fc42. 100% | 110.9 MiB/s |   6.7 MiB |  00m00s
+[ 6/42] Upgrading openssl-libs-1:3.2.6- 100% | 460.1 MiB/s |   7.8 MiB |  00m00s
+[ 7/42] Upgrading elfutils-libelf-0:0.1 100% | 289.5 MiB/s |   1.2 MiB |  00m00s
+[ 8/42] Upgrading libsolv-0:0.7.37-2.fc 100% | 191.7 MiB/s | 981.7 KiB |  00m00s
+[ 9/42] Upgrading libdnf5-0:5.2.18.0-3. 100% | 348.6 MiB/s |   3.8 MiB |  00m00s
+[10/42] Upgrading libdnf5-cli-0:5.2.18. 100% | 150.7 MiB/s | 925.6 KiB |  00m00s
+[11/42] Upgrading dnf5-0:5.2.18.0-3.fc4 100% | 122.4 MiB/s |   2.8 MiB |  00m00s
+[12/42] Upgrading vim-data-2:9.2.390-1. 100% |   3.7 MiB/s |  11.3 KiB |  00m00s
+[13/42] Upgrading fedora-release-identi 100% | 627.6 KiB/s |   1.9 KiB |  00m00s
+[14/42] Upgrading fedora-release-contai 100% |  40.4 KiB/s | 124.0   B |  00m00s
+[15/42] Upgrading fedora-release-common 100% |   4.0 MiB/s |  24.5 KiB |  00m00s
+[16/42] Upgrading elfutils-default-yama 100% | 291.9 KiB/s |   2.0 KiB |  00m00s
+[17/42] Upgrading elfutils-libs-0:0.195 100% | 168.3 MiB/s | 689.3 KiB |  00m00s
+[18/42] Upgrading vim-minimal-2:9.2.390 100% | 115.7 MiB/s |   1.7 MiB |  00m00s
+[19/42] Upgrading dnf5-plugins-0:5.2.18 100% | 228.5 MiB/s |   1.4 MiB |  00m00s
+[20/42] Upgrading krb5-libs-0:1.21.3-7. 100% | 209.1 MiB/s |   2.3 MiB |  00m00s
+[21/42] Upgrading rpm-sequoia-0:1.10.2- 100% | 238.7 MiB/s |   2.4 MiB |  00m00s
+[22/42] Upgrading tzdata-0:2026b-1.fc42 100% |  28.3 MiB/s |   1.9 MiB |  00m00s
+[23/42] Removing krb5-libs-0:1.21.3-6.f 100% |  15.6 KiB/s |  64.0   B |  00m00s
+[24/42] Removing elfutils-libs-0:0.194- 100% |   2.9 KiB/s |  12.0   B |  00m00s
+[25/42] Removing rpm-sequoia-0:1.10.1-1 100% |   2.9 KiB/s |   9.0   B |  00m00s
+[26/42] Removing openssl-libs-1:3.2.6-3 100% |   4.2 KiB/s |  39.0   B |  00m00s
+[27/42] Removing vim-minimal-2:9.2.280- 100% |   1.6 KiB/s |  15.0   B |  00m00s
+[28/42] Removing dnf5-plugins-0:5.2.18. 100% |  21.3 KiB/s | 153.0   B |  00m00s
+[29/42] Removing fedora-release-common- 100% |   9.4 KiB/s |  29.0   B |  00m00s
+[30/42] Removing fedora-release-identit 100% |   1.0 KiB/s |   2.0   B |  00m00s
+[31/42] Removing fedora-release-contain 100% |  48.8 KiB/s | 100.0   B |  00m00s
+[32/42] Removing vim-data-2:9.2.280-1.f 100% |   3.4 KiB/s |   7.0   B |  00m00s
+[33/42] Removing elfutils-default-yama- 100% | 500.0   B/s |   1.0   B |  00m00s
+[34/42] Removing tzdata-0:2025c-1.fc42. 100% | 121.8 KiB/s |   1.8 KiB |  00m00s
+[35/42] Removing dnf5-0:5.2.18.0-2.fc42 100% |   9.5 KiB/s | 156.0   B |  00m00s
+[36/42] Removing libdnf5-cli-0:5.2.18.0 100% |   9.8 KiB/s |  30.0   B |  00m00s
+[37/42] Removing libdnf5-0:5.2.18.0-2.f 100% |  13.7 KiB/s |  56.0   B |  00m00s
+[38/42] Removing libsolv-0:0.7.36-2.fc4 100% |   3.9 KiB/s |  12.0   B |  00m00s
+[39/42] Removing elfutils-libelf-0:0.19 100% |   1.8 KiB/s |  15.0   B |  00m00s
+[40/42] Removing glibc-0:2.41-16.fc42.x 100% |   9.1 KiB/s | 103.0   B |  00m00s
+[41/42] Removing glibc-minimal-langpack 100% |   1.7 KiB/s | 100.0   B |  00m00s
+[42/42] Removing glibc-common-0:2.41-16 100% | 117.0   B/s |  53.0   B |  00m00s
+Complete!

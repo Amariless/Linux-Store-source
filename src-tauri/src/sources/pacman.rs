@@ -217,6 +217,24 @@ impl Pacman {
         self.db_path.join("sync").join(format!("{repo}.db"))
     }
 
+    /// Tamaño de descarga de cada paquete, según las bases de los repos.
+    fn sizes(&self, names: &[String]) -> HashMap<String, u64> {
+        let want: HashSet<&str> = names.iter().map(String::as_str).collect();
+        let mut map = HashMap::new();
+        for repo in &self.repos {
+            let _ = read_sync_db(&self.sync_db(repo), |t| {
+                // El primer repo que lo tiene es el que usa pacman.
+                let name = t.strip_prefix("%FILENAME%").and_then(|_| t.split("%NAME%\n").nth(1)).and_then(|r| r.lines().next()).unwrap_or("");
+                if want.contains(name) && !map.contains_key(name) {
+                    if let Ok(size) = first(&parse_desc(t), "CSIZE").parse() {
+                        map.insert(name.to_string(), size);
+                    }
+                }
+            });
+        }
+        map
+    }
+
     /// Busca el desc de un paquete en un repo concreto.
     fn find_desc(&self, repo: &str, name: &str) -> Option<Desc> {
         let mut found = None;
@@ -550,12 +568,14 @@ impl Source for Pacman {
         true
     }
 
-    fn progress(&self, line: &str) -> Progress {
-        pacman_progress(line)
-    }
-
     fn tracker(&self) -> Box<dyn Tracker + '_> {
-        Box::new(PacmanTracker::new(self.cache_dirs.clone()))
+        let parallel = self
+            .conf
+            .as_ref()
+            .and_then(|c| run_capture(&CommandSpec::new(c.clone(), &["ParallelDownloads"])).ok())
+            .and_then(|(_, out, _)| out.trim().parse().ok())
+            .unwrap_or(1);
+        Box::new(track::PacmanTracker::new(self.cache_dirs.clone(), parallel, Box::new(|names| self.sizes(names))))
     }
 
     fn can_interrupt(&self) -> bool {
@@ -595,186 +615,6 @@ pub fn build_interrupt(kill: &str, pid: u32) -> CommandSpec {
     CommandSpec::new(kill, &["-s", "INT", &pid.to_string()]).root()
 }
 
-/// Paquete que pacman va a descargar (de la lista que imprime antes).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Planned {
-    pub name: String,
-    pub version: String,
-    /// Tamaño de descarga, si lo dice (con VerbosePkgLists). Sin tamaño = ya
-    /// está en la caché o no se sabe.
-    pub size: Option<u64>,
-}
-
-/// Progreso de una tarea de pacman. Durante las descargas pacman no escribe
-/// nada (sin terminal no hay barras), así que se mira cada segundo qué
-/// paquetes de la lista ya han llegado a la caché: pacman los mueve allí al
-/// terminar cada uno.
-pub struct PacmanTracker {
-    cache_dirs: Vec<PathBuf>,
-    planned: Vec<Planned>,
-    in_list: bool,
-    verbose: bool,
-    downloading: bool,
-    /// Paquetes cuya descarga ya ha empezado.
-    started: usize,
-    total: Option<u64>,
-}
-
-impl PacmanTracker {
-    pub fn new(cache_dirs: Vec<PathBuf>) -> Self {
-        PacmanTracker { cache_dirs, planned: vec![], in_list: false, verbose: false, downloading: false, started: 0, total: None }
-    }
-
-    pub fn planned(&self) -> &[Planned] {
-        &self.planned
-    }
-
-    fn add_plain(&mut self, text: &str) {
-        for tok in text.split_whitespace() {
-            let mut it = tok.rsplitn(3, '-');
-            if let (Some(rel), Some(ver), Some(name)) = (it.next(), it.next(), it.next()) {
-                if valid_pacman_name(name) {
-                    self.planned.push(Planned { name: name.into(), version: format!("{ver}-{rel}"), size: None });
-                }
-            }
-        }
-    }
-
-    /// Fila de VerbosePkgLists: `repo/nombre  [versión vieja]  versión nueva  cambio neto  [descarga]`.
-    fn add_row(&mut self, row: &str) {
-        let toks: Vec<&str> = row.split_whitespace().collect();
-        let Some(first) = toks.first() else { return };
-        let name = first.rsplit('/').next().unwrap_or(first);
-        if !valid_pacman_name(name) {
-            return;
-        }
-        let unit = |u: &str| matches!(u, "B" | "KiB" | "MiB" | "GiB" | "TiB");
-        let mut sizes = vec![];
-        let mut versions = vec![];
-        let mut i = 1;
-        while i < toks.len() {
-            if i + 1 < toks.len() && unit(toks[i + 1]) {
-                if let Some(b) = parse_size(&format!("{} {}", toks[i], toks[i + 1])) {
-                    sizes.push(b);
-                }
-                i += 2;
-            } else {
-                versions.push(toks[i]);
-                i += 1;
-            }
-        }
-        let Some(version) = versions.last() else { return };
-        // Dos tamaños: cambio neto y descarga. Uno solo: no hay que descargar.
-        let size = (sizes.len() >= 2).then(|| *sizes.last().unwrap());
-        self.planned.push(Planned { name: name.into(), version: version.to_string(), size });
-    }
-
-    fn cached(&self) -> HashSet<String> {
-        let mut out = HashSet::new();
-        for d in &self.cache_dirs {
-            if let Ok(rd) = std::fs::read_dir(d) {
-                for e in rd.flatten() {
-                    let n = e.file_name().to_string_lossy().to_string();
-                    if n.contains(".pkg.tar") && !n.ends_with(".sig") && !n.ends_with(".part") {
-                        out.insert(n);
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    fn download_progress(&self) -> Progress {
-        if self.planned.is_empty() {
-            return (Some(0.08), Some(tr!("Descargando paquetes")));
-        }
-        let files = self.cached();
-        // Con la tabla de VerbosePkgLists, sin tamaño de descarga = no hay que
-        // descargarlo (ya está en la caché).
-        let have = |p: &Planned| {
-            let prefix = format!("{}-{}-", p.name, p.version);
-            (self.verbose && p.size.is_none()) || files.iter().any(|f| f.starts_with(&prefix))
-        };
-        let done: Vec<&Planned> = self.planned.iter().filter(|p| have(p)).collect();
-        let known: u64 = self.planned.iter().filter_map(|p| p.size).sum();
-        let total = self.total.filter(|t| *t > 0).unwrap_or(known);
-        let done_bytes: u64 = done.iter().filter_map(|p| p.size).sum();
-        let n = self.planned.len();
-        // pacman 7 descarga en una carpeta privada y no mueve nada a la caché
-        // hasta acabar con todo: mientras, solo se sabe cuántas descargas han
-        // empezado.
-        if self.started > done.len() {
-            let k = self.started.min(n);
-            return (Some(0.08 + 0.22 * (k - 1) as f32 / n as f32), Some(tr!("Descargando: paquete {k} de {n}", k = k, n = n)));
-        }
-        let frac = if total > 0 && known > 0 { done_bytes as f32 / total as f32 } else { done.len() as f32 / n as f32 };
-        let mb = |b: u64| b as f64 / 1_048_576.0;
-        let label = if total > 0 && known > 0 {
-            tr!("Descargando: {done} de {n} paquetes · {mb} de {total} MiB", done = done.len(), n = n, mb = format!("{:.0}", mb(done_bytes)), total = format!("{:.0}", mb(total)))
-        } else {
-            tr!("Descargando: {done} de {n} paquetes", done = done.len(), n = n)
-        };
-        (Some(0.08 + 0.22 * frac.clamp(0.0, 1.0)), Some(label))
-    }
-}
-
-impl Tracker for PacmanTracker {
-    fn line(&mut self, line: &str) -> Progress {
-        let t = line.trim();
-        let l = t.to_ascii_lowercase();
-        if l.starts_with("packages (") || l.starts_with("package (") {
-            self.planned.clear();
-            self.in_list = true;
-            self.verbose = l.contains("version");
-            if !self.verbose {
-                self.add_plain(t.split_once(')').map(|x| x.1).unwrap_or(""));
-            }
-            return (None, None);
-        }
-        if self.in_list {
-            if t.is_empty() || l.starts_with("total ") || l.starts_with("::") {
-                self.in_list = false;
-            } else {
-                if self.verbose {
-                    self.add_row(t);
-                } else {
-                    self.add_plain(t);
-                }
-                return (None, None);
-            }
-        }
-        if let Some(v) = l.strip_prefix("total download size:") {
-            self.total = parse_size(v.trim());
-        }
-        if l.starts_with(":: retrieving packages") {
-            self.downloading = true;
-            return self.download_progress();
-        }
-        if l.contains("downloading...") {
-            return if self.downloading {
-                self.started += 1;
-                self.download_progress()
-            } else {
-                // Durante -Sy se descargan las bases de datos de cada repo.
-                (Some(0.02), Some(tr!("Sincronizando bases de datos")))
-            };
-        }
-        let p = pacman_progress(line);
-        if p.1.is_some() {
-            self.downloading = false;
-        }
-        p
-    }
-
-    fn tick(&mut self) -> Progress {
-        if self.downloading {
-            self.download_progress()
-        } else {
-            (None, None)
-        }
-    }
-}
-
 /// «812.34 MiB» → bytes.
 pub fn parse_size(s: &str) -> Option<u64> {
     let mut it = s.split_whitespace();
@@ -800,38 +640,6 @@ pub fn build_remove(bin: &str, name: &str) -> CommandSpec {
 
 pub fn build_upgrade_all(bin: &str) -> CommandSpec {
     CommandSpec::new(bin, &["-Syu", "--noconfirm", "--noprogressbar"]).root()
-}
-
-/// Progreso de pacman (salida en inglés por LC_ALL=C).
-pub fn pacman_progress(line: &str) -> Progress {
-    let l = line.trim().to_ascii_lowercase();
-    let frac = find_fraction(&l).map(|(a, b)| a as f32 / b as f32);
-    let stage = |base: f32, span: f32| frac.map(|f| base + span * f).or(Some(base));
-    if l.starts_with(":: synchronizing") {
-        return (Some(0.02), Some(tr!("Sincronizando bases de datos")));
-    }
-    if l.starts_with(":: retrieving packages") || l.contains("downloading") {
-        return (Some(0.08), Some(tr!("Descargando paquetes")));
-    }
-    if l.contains("checking keys in keyring") {
-        return (stage(0.30, 0.05), Some(tr!("Comprobando claves")));
-    }
-    if l.contains("checking package integrity") {
-        return (stage(0.35, 0.05), Some(tr!("Verificando firmas e integridad")));
-    }
-    if l.contains("loading package files") || l.contains("checking for file conflicts") || l.contains("checking available disk space") {
-        return (stage(0.40, 0.10), Some(tr!("Preparando la transacción")));
-    }
-    for (kw, label) in [("installing", tk!("Instalando {pkg}")), ("upgrading", tk!("Actualizando {pkg}")), ("reinstalling", tk!("Reinstalando {pkg}")), ("removing", tk!("Desinstalando {pkg}")), ("downgrading", tk!("Cambiando versión de {pkg}"))] {
-        if frac.is_some() && l.contains(kw) {
-            let pkg = l.split_whitespace().last().unwrap_or("").trim_end_matches("...");
-            return (stage(0.50, 0.42), Some(crate::i18n::fill(crate::i18n::tr(label), &[("pkg", pkg.to_string())])));
-        }
-    }
-    if l.contains("running post-transaction hooks") || l.contains("post-transaction") {
-        return (Some(0.94), Some(tr!("Ejecutando hooks")));
-    }
-    (None, None)
 }
 
 #[cfg(test)]
@@ -935,14 +743,6 @@ mod tests {
         assert_eq!(p[0].size, Some(1745837));
     }
 
-    #[test]
-    fn progreso() {
-        assert_eq!(pacman_progress(":: Retrieving packages...").0, Some(0.08));
-        let (p, ph) = pacman_progress("(2/4) installing gimp");
-        assert!((p.unwrap() - 0.71).abs() < 0.01);
-        assert_eq!(ph.unwrap(), "Instalando gimp");
-        assert!(pacman_progress("random text").0.is_none());
-    }
 }
 
 /// Prueba contra el sistema real (solo lectura). `cargo test -- --ignored`.
@@ -951,56 +751,7 @@ mod system_tests {
     use super::*;
 
     #[test]
-    fn mide_las_descargas_por_la_cache() {
-        let dir = std::env::temp_dir().join(format!("ls-pkgcache-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut t = PacmanTracker::new(vec![dir.clone()]);
-        // Lista con VerbosePkgLists (tabla) y paquete ya en caché (sin descarga).
-        for l in [
-            "Package (3)        Old Version  New Version  Net Change  Download Size",
-            "",
-        ] {
-            t.line(l);
-        }
-        let mut t = PacmanTracker::new(vec![dir.clone()]);
-        for l in [
-            "Package (3)        Old Version  New Version  Net Change  Download Size",
-            "extra/ollama-cuda  0.40.17-1    0.40.18-1     1.00 MiB    300.00 MiB",
-            "core/glibc         2.41-1       2.41-2        0.10 MiB    100.00 MiB",
-            "extra/nuevo                     1:2.0-1       5.00 MiB",
-            "",
-            "Total Download Size:   400.00 MiB",
-        ] {
-            assert_eq!(t.line(l), (None, None));
-        }
-        assert_eq!(t.planned().len(), 3);
-        assert_eq!(t.planned()[1], Planned { name: "glibc".into(), version: "2.41-2".into(), size: Some(100 * 1_048_576) });
-        assert_eq!(t.planned()[2].version, "1:2.0-1");
-        assert_eq!(t.planned()[2].size, None);
-        let (p, ph) = t.line(":: Retrieving packages...");
-        assert_eq!(p, Some(0.08));
-        assert!(ph.unwrap().contains("1 de 3"), "el que no se descarga cuenta como hecho");
-        std::fs::write(dir.join("glibc-2.41-2-x86_64_v4.pkg.tar.zst"), b"x").unwrap();
-        std::fs::write(dir.join("ollama-cuda-0.40.18-1-x86_64.pkg.tar.zst.sig"), b"x").unwrap();
-        let (p, ph) = t.tick();
-        assert!((p.unwrap() - (0.08 + 0.22 * 0.25)).abs() < 1e-4);
-        assert_eq!(ph.unwrap(), "Descargando: 2 de 3 paquetes · 100 de 400 MiB");
-        // Las líneas de cada descarga mantienen la fase de descarga.
-        assert!(t.line(" ollama-cuda-0.40.18-1-x86_64.pkg.tar.zst downloading...").1.unwrap().starts_with("Descargando"));
-        // Al verificar, se acaba la descarga y los ticks dejan de medir.
-        assert_eq!(t.line("(3/3) checking keys in keyring").1.as_deref(), Some("Comprobando claves"));
-        assert_eq!(t.tick(), (None, None));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn lista_sin_tabla_y_bases_de_datos() {
-        let mut t = PacmanTracker::new(vec![]);
-        assert_eq!(t.line(" core downloading...").1.as_deref(), Some("Sincronizando bases de datos"));
-        t.line("Packages (2) glibc-2.41-2  lib32-glibc-1:2.41-2");
-        t.line("");
-        assert_eq!(t.planned()[1], Planned { name: "lib32-glibc".into(), version: "1:2.41-2".into(), size: None });
+    fn tamanos() {
         assert_eq!(parse_size("812.5 MiB"), Some(851_968_000));
     }
 

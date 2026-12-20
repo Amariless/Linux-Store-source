@@ -23,6 +23,7 @@ pub mod localpkg;
 pub mod squashfs;
 pub mod trash;
 pub mod media;
+pub mod meter;
 pub mod model;
 pub mod paths;
 pub mod perf;

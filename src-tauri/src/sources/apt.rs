@@ -509,23 +509,9 @@ impl Source for Apt {
         }
     }
 
-    fn progress(&self, line: &str) -> Progress {
-        apt_progress(line)
+    fn tracker(&self) -> Box<dyn Tracker + '_> {
+        Box::new(track::AptTracker::new(Box::new(|names| self.sizes(names))))
     }
-}
-
-/// APT::Status-Fd: "dlstatus:n:pct:desc" y "pmstatus:pkg:pct:desc".
-pub fn apt_progress(line: &str) -> Progress {
-    let parts: Vec<&str> = line.splitn(4, ':').collect();
-    if parts.len() == 4 {
-        let pct = parts[2].parse::<f32>().ok().map(|p| (p / 100.0).clamp(0.0, 1.0));
-        match parts[0] {
-            "dlstatus" => return (pct.map(|p| p * 0.4), Some(tr!("Descargando paquetes"))),
-            "pmstatus" => return (pct.map(|p| 0.4 + p * 0.6), Some(format!("Procesando {}", parts[1]))),
-            _ => {}
-        }
-    }
-    (None, None)
 }
 
 #[cfg(test)]
@@ -578,15 +564,6 @@ mod tests {
             assert!(a.install_steps(&mk(bad), &Default::default()).is_err(), "{bad}");
         }
         assert_eq!(a.update_steps(None, &Default::default()).unwrap().len(), 2);
-    }
-
-    #[test]
-    fn progreso_status_fd() {
-        assert_eq!(apt_progress("dlstatus:1:50.0:Retrieving file 1 of 2").0, Some(0.2));
-        let (p, ph) = apt_progress("pmstatus:vlc:50:Installing vlc");
-        assert!((p.unwrap() - 0.7).abs() < 0.001);
-        assert_eq!(ph.unwrap(), "Procesando vlc");
-        assert_eq!(apt_progress("Reading package lists...").0, None);
     }
 
     #[test]

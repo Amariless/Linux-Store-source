@@ -370,22 +370,8 @@ impl Source for Dnf {
         }
     }
 
-    fn progress(&self, line: &str) -> Progress {
-        let l = line.trim();
-        let frac = find_fraction(l).map(|(a, b)| a as f32 / b as f32);
-        let lower = l.to_ascii_lowercase();
-        if lower.starts_with("downloading packages") {
-            return (Some(0.05), Some(tr!("Descargando paquetes")));
-        }
-        if lower.contains("importing") && lower.contains("key") {
-            return (None, Some(tr!("Importando clave GPG del repositorio")));
-        }
-        for (kw, label) in [("installing", tk!("Instalando")), ("upgrading", tk!("Actualizando")), ("erasing", tk!("Desinstalando")), ("removing", tk!("Desinstalando")), ("verifying", tk!("Verificando"))] {
-            if lower.contains(kw) && frac.is_some() {
-                return (frac.map(|f| 0.4 + 0.58 * f), Some(crate::i18n::tr(label)));
-            }
-        }
-        (None, None)
+    fn tracker(&self) -> Box<dyn Tracker + '_> {
+        Box::new(track::DnfTracker::default())
     }
 }
 

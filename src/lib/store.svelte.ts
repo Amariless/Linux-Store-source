@@ -84,17 +84,31 @@ class Store {
           this.#reports[k] = { updates: [], notes: [`${label}: ${e}`], all_only: [], download: {} };
         }
         this.updatesWaiting = this.updatesWaiting.filter((w) => w !== k);
-        const all = this.available.map((x) => this.#reports[x]).filter((r) => r !== undefined);
-        this.updates = {
-          updates: all.flatMap((r) => r.updates),
-          notes: all.flatMap((r) => r.notes),
-          all_only: all.flatMap((r) => r.all_only),
-          download: Object.assign({}, ...all.map((r) => r.download)),
-        };
+        this.#mergeReports();
       }),
     );
     this.updatesAt = Date.now();
     this.updatesFailed = failed === kinds.length && !this.updates?.updates.length;
+  }
+  #mergeReports() {
+    const all = this.available.map((x) => this.#reports[x]).filter((r) => r !== undefined);
+    this.updates = {
+      updates: all.flatMap((r) => r.updates),
+      notes: all.flatMap((r) => r.notes),
+      all_only: all.flatMap((r) => r.all_only),
+      download: Object.assign({}, ...all.map((r) => r.download)),
+    };
+  }
+
+  /** Paquetes recién actualizados: salen ya de la lista, sin esperar a que
+   *  termine la tarea. Al terminar se vuelve a preguntar al gestor. */
+  #applied(source: SourceKind, ids: string[]) {
+    const r = this.#reports[source];
+    const left = r?.updates.filter((u) => !ids.includes(u.id));
+    if (!r || !left || left.length === r.updates.length) return;
+    const gone = r.updates.reduce((n, u) => n + (ids.includes(u.id) ? (u.size ?? 0) : 0), 0);
+    this.#reports[source] = { ...r, updates: left, download: { ...r.download, [source]: Math.max(0, (r.download[source] ?? 0) - gone) } };
+    this.#mergeReports();
   }
   toast = $state<{ text: string; kind: "ok" | "error" } | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -259,13 +273,17 @@ class Store {
         this.#logTick++;
       }
       this.jobs[ev.id] = { ...ev, line: null, startedAt: prev?.startedAt ?? Date.now(), progress: ev.progress ?? prev?.progress ?? null };
+      if (ev.kind !== "remove" && ev.finished.length) this.#applied(ev.source, ev.finished);
       if (ev.state === "done") {
         const msg = ev.kind === "install" ? t("{name}: instalado", { name: ev.name }) : ev.kind === "remove" ? t("{name}: desinstalado", { name: ev.name }) : t("{name}: actualizado", { name: ev.name });
         this.showToast(msg);
         if (ev.kind === "update") this.checkUpdates(ev.source);
       } else if (ev.state === "failed") {
+        // Lo que se llegó a actualizar, y lo que no, según el gestor.
+        if (ev.kind === "update") this.checkUpdates(ev.source);
         this.showToast(`${ev.name}: ${ev.error ?? t("error")}`, "error");
       } else if (ev.state === "cancelled") {
+        if (ev.kind === "update" && ev.error) this.checkUpdates(ev.source);
         // Si estaba en marcha, el aviso explica qué ha quedado: más tiempo.
         setTimeout(() => this.dismissJob(ev.id), ev.error ? 9000 : 2500);
       }

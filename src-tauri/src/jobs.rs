@@ -2,6 +2,7 @@
 //! gestores de paquetes bloquean su base de datos. El progreso se emite en
 //! vivo al frontend.
 
+use crate::meter::{Live, Stage};
 use crate::exec::{pkexec_error, run_streaming_pid, CommandSpec};
 use crate::model::SourceKind;
 use crate::sources::Source;
@@ -31,6 +32,14 @@ pub struct JobEvent {
     pub state: String,
     pub progress: Option<f32>,
     pub phase: Option<String>,
+    /// prepare | download | install: hasta «install» no se ha cambiado nada.
+    pub stage: Stage,
+    /// Bytes por segundo de la descarga, si se ha podido medir.
+    pub speed: Option<u64>,
+    /// Segundos que quedan de la etapa, si hay con qué calcularlos.
+    pub eta: Option<u64>,
+    /// Paquetes que se acaban de terminar.
+    pub finished: Vec<String>,
     /// Líneas nuevas del registro desde el evento anterior (separadas por '\n').
     pub line: Option<String>,
     pub error: Option<String>,
@@ -162,56 +171,83 @@ fn event(id: u64, j: &Job, state: &str, progress: Option<f32>, phase: Option<Str
         state: state.into(),
         progress,
         phase,
+        stage: Stage::Prepare,
+        speed: None,
+        eta: None,
+        finished: vec![],
         line,
         error,
         cancellable: state == "queued" || (state == "running" && j.source.can_interrupt()),
     }
 }
 
-/// Aplica un progreso nuevo (que nunca retrocede dentro de un paso) y una
-/// fase. Devuelve si la fase ha cambiado.
-fn apply(step: usize, steps: f32, p: Option<f32>, ph: Option<String>, progress: &mut f32, phase: &mut Option<String>) -> bool {
-    if let Some(p) = p {
-        *progress = progress.max((step as f32 + p.clamp(0.0, 1.0)) / steps);
+/// Estado de la tarea en marcha, compartido entre las líneas y los ticks.
+struct State {
+    progress: f32,
+    phase: Option<String>,
+    live: Live,
+    /// Parte de la barra del paso en curso.
+    span: (f32, f32),
+}
+
+impl State {
+    /// Aplica un progreso nuevo (que nunca retrocede) y una fase. Devuelve si
+    /// la fase ha cambiado.
+    fn apply(&mut self, p: Option<f32>, ph: Option<String>, live: Live) -> bool {
+        if let Some(p) = p {
+            let (a, b) = self.span;
+            self.progress = self.progress.max(a + (b - a) * p.clamp(0.0, 1.0));
+        }
+        // Los terminados se acumulan hasta que salga el siguiente evento.
+        let mut finished = std::mem::take(&mut self.live.finished);
+        finished.extend(live.finished);
+        let changed = ph.is_some() && ph != self.phase;
+        self.live = Live { finished, ..live };
+        if ph.is_some() {
+            self.phase = ph;
+        }
+        changed
     }
-    let changed = ph.is_some() && ph != *phase;
-    if ph.is_some() {
-        *phase = ph;
+
+    fn event(&mut self, id: u64, job: &Job, state: &str, line: Option<String>, error: Option<String>) -> JobEvent {
+        JobEvent {
+            stage: self.live.stage,
+            speed: self.live.speed,
+            eta: self.live.eta,
+            finished: std::mem::take(&mut self.live.finished),
+            ..event(id, job, state, Some(self.progress), self.phase.clone(), line, error)
+        }
     }
-    changed
 }
 
 fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &AtomicBool) -> bool {
     use std::cell::RefCell;
-    let n = job.steps.len() as f32;
-    // (progreso, fase), compartidos entre las líneas y los ticks.
-    let state = RefCell::new((0.0f32, Some(tr!("Esperando autorización"))));
-    emit(&event(id, job, "running", Some(0.0), state.borrow().1.clone(), None, None));
+    let n = job.steps.len();
+    let state = RefCell::new(State { progress: 0.0, phase: Some(tr!("Esperando autorización")), live: Live::default(), span: (0.0, 1.0) });
+    emit(&state.borrow_mut().event(id, job, "running", None, None));
     let tracker = RefCell::new(job.source.tracker());
     for (i, step) in job.steps.iter().enumerate() {
+        state.borrow_mut().span = tracker.borrow_mut().step(i, n);
         let mut tail: Vec<String> = Vec::new();
         // Líneas del registro aún no enviadas: se mandan juntas en el
         // siguiente evento, así no se pierde ninguna por limitar la frecuencia.
         let pending: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let mut last_emit = Instant::now() - Duration::from_secs(1);
-        let snapshot = || {
-            let s = state.borrow();
-            (Some(s.0), s.1.clone())
+        let take = || {
+            let mut pend = pending.borrow_mut();
+            (!pend.is_empty()).then(|| std::mem::take(&mut *pend).join("\n"))
         };
+        let last_emit = std::cell::Cell::new(Instant::now() - EVERY);
         let res = run_streaming_pid(
             step,
             pid,
             |line, is_err| {
                 let (p, ph) = tracker.borrow_mut().line(line);
-                let phase_changed = {
-                    let mut s = state.borrow_mut();
-                    let (pr, phase) = &mut *s;
-                    apply(i, n, p, ph, pr, phase)
-                };
+                let live = tracker.borrow_mut().live();
                 // Ruido para el registro: las líneas de estado de APT y las
                 // barras de progreso (ya se ven en la barra y el porcentaje).
                 let bar = p.is_some() && line.contains('%');
                 let visible = !(line.starts_with("pmstatus:") || line.starts_with("dlstatus:") || bar);
+                let phase_changed = state.borrow_mut().apply(p, ph, live);
                 if is_err || visible {
                     tail.push(line.to_string());
                     if tail.len() > 6 {
@@ -222,49 +258,40 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
                         pend.push(line.to_string());
                     }
                 }
-                if phase_changed || last_emit.elapsed() > Duration::from_millis(80) || is_err {
-                    last_emit = Instant::now();
-                    let lines = {
-                        let mut pend = pending.borrow_mut();
-                        (!pend.is_empty()).then(|| std::mem::take(&mut *pend).join("\n"))
-                    };
-                    let (pr, ph) = snapshot();
-                    emit(&event(id, job, "running", pr, ph, lines, None));
+                let quiet = last_emit.get().elapsed();
+                if quiet > EVERY || (phase_changed && quiet > EVERY / 3) {
+                    last_emit.set(Instant::now());
+                    emit(&state.borrow_mut().event(id, job, "running", take(), None));
                 }
             },
             || {
-                // Cada segundo: progreso que no sale de las líneas (descargas).
+                // Cada segundo: lo que no sale de las líneas (descargas,
+                // velocidad y tiempo que queda) y lo que quedara por enviar.
                 let (p, ph) = tracker.borrow_mut().tick();
-                if p.is_none() && ph.is_none() {
+                let live = tracker.borrow_mut().live();
+                let idle = p.is_none() && ph.is_none() && live == state.borrow().live && pending.borrow().is_empty();
+                state.borrow_mut().apply(p, ph, live);
+                if idle && last_emit.get().elapsed() < Duration::from_secs(5) {
                     return;
                 }
-                {
-                    let mut s = state.borrow_mut();
-                    let (pr, phase) = &mut *s;
-                    apply(i, n, p, ph, pr, phase);
-                }
-                let (pr, ph) = snapshot();
-                emit(&event(id, job, "running", pr, ph, None, None));
+                last_emit.set(Instant::now());
+                emit(&state.borrow_mut().event(id, job, "running", take(), None));
             },
         );
-        let rest = pending.into_inner();
-        if !rest.is_empty() {
-            let (pr, ph) = snapshot();
-            emit(&event(id, job, "running", pr, ph, Some(rest.join("\n")), None));
+        if let Some(rest) = take() {
+            emit(&state.borrow_mut().event(id, job, "running", Some(rest), None));
         }
-        let (pr, ph) = snapshot();
+        let fail = |s: &str, e: String| {
+            emit(&state.borrow_mut().event(id, job, s, None, Some(e)));
+            false
+        };
         // Se pidió parar: lo que ya estaba hecho se queda y no se sigue.
         if interrupted.load(Ordering::SeqCst) {
-            let msg = tr!("Cancelada. Lo que ya se había completado se queda; lo que faltaba no se ha aplicado.");
-            emit(&event(id, job, "cancelled", pr, ph, None, Some(msg)));
-            return false;
+            return fail("cancelled", tr!("Cancelada. Lo que ya se había completado se queda; lo que faltaba no se ha aplicado."));
         }
         let code = match res {
             Ok(c) => c,
-            Err(e) => {
-                emit(&event(id, job, "failed", pr, ph, None, Some(e)));
-                return false;
-            }
+            Err(e) => return fail("failed", e),
         };
         if code != 0 {
             let msg = if step.privileged { pkexec_error(code) } else { None }.unwrap_or_else(|| {
@@ -275,11 +302,14 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
                     t
                 }
             });
-            emit(&event(id, job, "failed", pr, ph, None, Some(msg)));
-            return false;
+            return fail("failed", msg);
         }
-        state.borrow_mut().0 = (i as f32 + 1.0) / n;
+        let mut s = state.borrow_mut();
+        s.progress = s.span.1;
     }
     emit(&event(id, job, "done", Some(1.0), Some(tr!("Completado")), None, None));
     true
 }
+
+/// Como mucho, unos cinco avisos por segundo: cada uno repinta la ventana.
+const EVERY: Duration = Duration::from_millis(200);

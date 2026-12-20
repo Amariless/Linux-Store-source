@@ -3,7 +3,7 @@
   import { flip } from "svelte/animate";
   import { fly, slide } from "svelte/transition";
   import { api } from "../lib/api";
-  import { SOURCE_SHORT } from "../lib/format";
+  import { bytes, remaining, SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
 
@@ -14,11 +14,11 @@
   let stopping = $state<Record<number, boolean>>({});
 
   type J = (typeof store.jobs)[number];
-  // Mientras pacman descarga (o espera la contraseña) aún no ha tocado nada.
-  const downloading = (j: J) => (j.progress ?? 0) < 0.3 && !/^(Instalando|Actualizando|Desinstalando|Reinstalando|Cambiando)/.test(j.phase ?? "");
+  /** Velocidad y tiempo que queda, si se han podido medir. */
+  const pace = (j: J) => [j.speed != null ? `${bytes(j.speed)}/s` : "", j.eta != null ? remaining(j.eta) : ""].filter(Boolean).join(" · ");
   function stopNote(j: J): string {
     if (j.source === "flatpak") return t("Las apps que ya se han actualizado se quedan así; la que estaba a medias no se aplica.");
-    if (downloading(j)) return t("Todavía está descargando: si paras ahora, no se cambia ningún programa. Pedirá tu contraseña, porque pacman corre como administrador.");
+    if (j.stage !== "install") return t("Todavía está descargando: si paras ahora, no se cambia ningún programa. Pedirá tu contraseña, porque pacman corre como administrador.");
     return t("Ya se están instalando paquetes: se terminará el que está en curso y se parará. Lo ya actualizado se queda y el resto sigue como estaba. Los pasos finales (como regenerar el initramfs si se actualizó el kernel) no se ejecutan, así que conviene terminar la actualización pronto. Pedirá tu contraseña.");
   }
   async function stop(id: number) {
@@ -80,6 +80,7 @@
             <span class="badge {j.source}">{SOURCE_SHORT[j.source]}</span>
             {#if j.state === "failed" || (j.state === "cancelled" && j.error)}{j.error?.split("\n")[0]}{:else if j.state === "queued"}{t("En cola")}{:else if stopping[j.id] && j.state === "running"}{t("Parando…")}{:else}{j.phase ?? ""}{/if}
           </div>
+          {#if j.state === "running" && !stopping[j.id] && pace(j)}<div class="sub muted pace">{pace(j)}</div>{/if}
         </div>
         {#if j.state === "done" && openable[j.id]}
           <button class="btn small tonal" in:fly={{ x: 8, duration: 200 }} onclick={() => openApp(j)}><Icon name="external" size={16} />{t("Abrir")}</button>

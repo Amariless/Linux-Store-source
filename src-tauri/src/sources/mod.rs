@@ -5,9 +5,11 @@ pub mod apt;
 pub mod dnf;
 pub mod flatpak;
 pub mod pacman;
+pub mod track;
 
 use crate::appstream::{self, Component};
 use crate::exec::CommandSpec;
+use crate::meter::Live;
 use crate::model::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -60,11 +62,8 @@ pub trait Source: Send + Sync {
     fn update_all_only(&self) -> bool {
         false
     }
-    /// Seguimiento del progreso de una tarea: por defecto, línea a línea con
-    /// `progress`. Pacman además mide las descargas, que no escriben nada.
-    fn tracker(&self) -> Box<dyn Tracker + '_> {
-        Box::new(Lines(self))
-    }
+    /// Seguimiento de una tarea a partir de lo que escribe el gestor.
+    fn tracker(&self) -> Box<dyn Tracker + '_>;
     /// Se puede parar una tarea en marcha de esta fuente de forma ordenada,
     /// sin dejar un paquete a medias.
     fn can_interrupt(&self) -> bool {
@@ -75,29 +74,31 @@ pub trait Source: Send + Sync {
     fn interrupt(&self, _pid: u32) -> Result<(), String> {
         Err(tr!("Esta tarea no se puede parar sin riesgo una vez empezada."))
     }
-    /// Interpreta una línea de salida del gestor durante una tarea.
-    fn progress(&self, line: &str) -> Progress {
-        (find_fraction(line).map(|(a, b)| a as f32 / b as f32).or_else(|| find_percent(line)), None)
-    }
 }
 
 /// Progreso de una línea de salida: (fracción 0..1 si se conoce, fase legible).
 pub type Progress = (Option<f32>, Option<String>);
 
 /// Progreso de una tarea a partir de su salida y, cada segundo, de otras
-/// señales (p. ej. los archivos ya descargados).
+/// señales (p. ej. los bytes que van llegando).
 pub trait Tracker {
+    /// Empieza el paso `i` de `n`. Devuelve qué parte de la barra ocupa.
+    fn step(&mut self, i: usize, n: usize) -> (f32, f32) {
+        (i as f32 / n as f32, (i + 1) as f32 / n as f32)
+    }
     fn line(&mut self, line: &str) -> Progress;
     fn tick(&mut self) -> Progress {
         (None, None)
     }
+    /// Velocidad, tiempo que queda y paquetes ya terminados.
+    fn live(&mut self) -> Live {
+        Live::default()
+    }
 }
 
-struct Lines<'a, S: Source + ?Sized>(&'a S);
-impl<S: Source + ?Sized> Tracker for Lines<'_, S> {
-    fn line(&mut self, line: &str) -> Progress {
-        self.0.progress(line)
-    }
+/// «Instalando gimp», «Actualizando gimp»…
+pub fn doing(label: &str, pkg: &str) -> Option<String> {
+    Some(crate::i18n::fill(crate::i18n::tr(label), &[("pkg", pkg.to_string())]))
 }
 
 /// Rutas de `.desktop` de menú dentro de una lista de archivos de un paquete
@@ -116,7 +117,7 @@ pub fn desktop_paths<'a>(files: impl Iterator<Item = &'a str>) -> Vec<PathBuf> {
 /// Busca "n/m" (también "(n/m)" o "[n/m]") en una línea.
 pub fn find_fraction(line: &str) -> Option<(u32, u32)> {
     for tok in line.split_whitespace() {
-        let t = tok.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | ':' | ',' | '…' | '.'));
+        let t = tok.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | ':' | ',' | '…' | '.' | '?'));
         if let Some((a, b)) = t.split_once('/') {
             if let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>()) {
                 if b > 0 && a <= b {

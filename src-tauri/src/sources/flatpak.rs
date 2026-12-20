@@ -633,29 +633,8 @@ impl Source for Flatpak {
         }
     }
 
-    fn progress(&self, line: &str) -> Progress {
-        let l = line.trim();
-        let pct = find_percent(l);
-        let frac = find_fraction(l);
-        let phase = ["Installing", "Updating", "Uninstalling", "Downloading"]
-            .iter()
-            .find(|k| l.starts_with(*k))
-            .map(|k| match *k {
-                "Installing" => tr!("Instalando"),
-                "Updating" => tr!("Actualizando"),
-                "Uninstalling" => tr!("Desinstalando"),
-                _ => tr!("Descargando"),
-            });
-        // «0/2» también es una fracción válida: sin restar por debajo de cero.
-        let p = match (frac, pct) {
-            (Some((a, b)), Some(p)) => Some((a.saturating_sub(1) as f32 + p) / b as f32),
-            (Some((a, b)), None) => Some(a.saturating_sub(1) as f32 / b as f32),
-            (None, p) => p,
-        };
-        (p, phase.map(|ph| match frac {
-            Some((a, b)) => tr!("{phase} {a} de {b}", phase = ph, a = a, b = b),
-            None => ph,
-        }))
+    fn tracker(&self) -> Box<dyn Tracker + '_> {
+        Box::new(track::FlatpakTracker::default())
     }
 }
 
@@ -746,19 +725,6 @@ mod tests {
         let bad = serde_json::json!({"app_id": "org.x.Y", "icon": "https://tracker.example/i.png"});
         assert!(hit_to_entry(serde_json::from_value(bad).unwrap()).unwrap().icon.is_none());
         assert!(hit_to_entry(serde_json::from_value(serde_json::json!({"app_id": "--help"})).unwrap()).is_none());
-    }
-
-    #[test]
-    fn progreso_flatpak() {
-        let f = Flatpak { bin: None, details: Default::default() };
-        let (p, ph) = f.progress("Installing 2/4… ████▌               45%  1.2 MB/s  00:03");
-        assert!((p.unwrap() - (1.45 / 4.0)).abs() < 0.001);
-        assert_eq!(ph.unwrap(), "Instalando 2 de 4");
-        let (p, _) = f.progress("Updating… ██████ 100%");
-        assert_eq!(p, Some(1.0));
-        // Antes «0/2» desbordaba (y en depuración, se caía).
-        let (p, _) = f.progress("Installing 0/2… 50%");
-        assert_eq!(p, Some(0.25));
     }
 
     #[test]

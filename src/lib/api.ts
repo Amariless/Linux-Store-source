@@ -202,6 +202,14 @@ export interface JobEvent {
   state: "queued" | "running" | "done" | "failed" | "cancelled";
   progress: number | null;
   phase: string | null;
+  /** Hasta «install» no se ha cambiado ningún programa. */
+  stage: "prepare" | "download" | "install";
+  /** Bytes por segundo, si se están descargando y ya se ha medido. */
+  speed: number | null;
+  /** Segundos que quedan de la etapa, si hay con qué calcularlos. */
+  eta: number | null;
+  /** Paquetes que se acaban de terminar. */
+  finished: string[];
   line: string | null;
   error: string | null;
   /** Se puede cancelar ahora (en cola, o en marcha si la fuente sabe parar). */

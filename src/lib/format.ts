@@ -1,4 +1,4 @@
-import { t, tk } from "./i18n.svelte";
+import { t, tk, tn } from "./i18n.svelte";
 import type { SourceKind } from "./api";
 
 export const CATEGORIES: { id: string; label: string; icon: string }[] = [
@@ -36,6 +36,14 @@ export function bytes(n: number | null | undefined): string {
     i++;
   }
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
+}
+
+/** Tiempo que queda, redondeado: más precisión sería inventada. */
+export function remaining(seconds: number): string {
+  if (seconds < 45) return t("quedan unos segundos");
+  const min = Math.max(1, Math.round(seconds / 60));
+  if (min < 60) return tn(min, "queda {n} min aprox.", "quedan {n} min aprox.");
+  return t("quedan {h} h {m} min aprox.", { h: Math.floor(min / 60), m: min % 60 });
 }
 
 /** Inicial para el avatar cuando no hay icono. */
