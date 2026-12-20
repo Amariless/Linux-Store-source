@@ -23,13 +23,13 @@ The interface has to stay simple for the first group while keeping the details o
 
 One store for every source a Linux system has: the distro's official repositories (pacman, APT, DNF), Flathub, and local files (AppImages and signed packages). It searches, shows, installs, updates and uninstalls apps from all of them, and security comes first.
 
-It succeeds when a user can install or remove any app without opening a terminal, always knows what is about to happen to their system, and never ends up with unsigned software or leftover files they did not choose to keep.
+It succeeds when a user can install or remove any app without opening a terminal, always knows what is about to happen to their system, and never ends up with unsigned software or leftover files they did not knowingly choose.
 
 ## Positioning
 
 What it does differently from KDE Discover and GNOME Software:
 
-1. **Visible security.** Before any install the user sees the origin, version, signing method, key fingerprint, size, dependencies, Flatpak permissions and the exact command. If a source cannot verify signatures, the install is blocked and the reason is shown.
+1. **Visible security.** Before any install the user sees the origin, version, signing method, key fingerprint, size, dependencies, Flatpak permissions and the exact command. If a source cannot verify signatures, the install is blocked and the reason is shown. The one exception is the GitHub tab, where almost nothing is signed: there the user is warned, sees what could be checked, and decides.
 2. **One card per app.** The same app from the native repo, Flathub, the AUR or an AppImage appears once. The user can switch between sources on the detail page and compare the reviews for each.
 3. **Speed and design.** Search is instant because it runs against a local SQLite FTS5 index with no network calls. The UI follows the system palette (Caelestia Material 3 scheme, live) and the system light or dark mode.
 4. **Local apps handled properly.** AppImages and loose packages are installed into known places with launchers and icons. They are uninstalled with their related files (config, cache, data) sent to the trash, and leftovers from apps removed elsewhere can be cleaned up.
@@ -51,9 +51,12 @@ Hard constraints future work must preserve:
   - A command is always a fixed absolute binary plus an array of arguments, with no shell and `--` before the target. Names and IDs are validated strictly.
   - The frontend only sends `source + id`, never commands.
 - **Signatures:** a source that cannot verify signatures must not install. The error must be shown.
+  - Only exception, decided by the owner on 2026-12-20: files reached through the GitHub tab. The user must tick a box first. Files opened from disk still follow the rule.
+  - Never present a project as safe. No service certifies that; show only what each one actually says.
 - **Privileges:** never ask for or store passwords. Root goes through polkit only.
 - **Network:**
   - HTTPS only, with verified certificates (rustls), to an allowlist: flathub.org, dl.flathub.org, odrs.gnome.org, and github.com for the store's own releases.
+  - The GitHub tab adds api.github.com and GitHub's file hosts, api.scorecard.dev, hashlookup.circl.lu and, only when the user downloads one, public hosts linked from a README. Nothing is contacted until the tab or its search is used.
   - No telemetry, no accounts, no third-party cookies.
   - Images pass through the backend's `media://` protocol, and the CSP enforces this.
 - **Dependencies:** minimal, and each crate or npm package is reviewed. There are no UI, icon or animation libraries: everything is Svelte and CSS.

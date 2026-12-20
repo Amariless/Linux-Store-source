@@ -48,6 +48,12 @@ El plan y la arquitectura están en [PLAN.md](PLAN.md).
   Las apps instaladas se pueden **abrir** desde la tienda (`flatpak run` o
   `gtk-launch` con su `.desktop`), y las tareas que aún esperan en la cola se
   pueden cancelar.
+- **GitHub**: pestaña aparte para buscar proyectos o pegar su dirección. Muestra el
+  README y los archivos de la última versión (Releases) que sirven en este equipo, y
+  dice por qué no sirven los demás. También reconoce los enlaces de descarga del
+  README. Antes de instalar se revisa el archivo y tú decides: instalarlo, o solo
+  guardarlo en Descargas. Un aviso recuerda que casi nada lleva firma. Ver
+  [GitHub: la excepción](#github-la-excepción).
 - **Atrás y adelante** con los botones laterales del ratón o Alt + flechas.
 - **Se actualiza sola**: avisa de versiones nuevas publicadas en GitHub, comprueba
   su firma y se reinicia. Si está en una carpeta del sistema, da el comando. Ver
@@ -89,10 +95,39 @@ Flathub funciona en todas. Snap y AUR quedan para después del MVP.
   `flathub.org`, `dl.flathub.org` y `odrs.gnome.org` (reseñas; leer no envía
   ningún identificador, publicar usa uno aleatorio local), más las releases de
   Linux Store en `github.com`. Lo que se baja de ahí solo se instala si está
-  firmado con la clave que va dentro de la app. Las imágenes pasan por el protocolo
+  firmado con la clave que va dentro de la app. La pestaña GitHub añade otros
+  servidores, solo cuando se usa (abajo). Las imágenes pasan por el protocolo
   `media://` del backend, así que el WebView no hace peticiones a terceros. No hay
   cookies, telemetría ni cuentas, y la CSP lo impone.
 - En Arch no hay actualizaciones parciales: solo «Actualizar todo» (`pacman -Syu`).
+
+### GitHub: la excepción
+
+Es el único sitio donde se puede instalar algo sin firma, porque casi ningún
+proyecto firma sus archivos. Los paquetes que abres desde el disco siguen la regla
+de siempre. A cambio:
+
+- Solo se descarga lo que el backend ha encontrado en ese proyecto: el frontend no
+  puede pedir una dirección cualquiera. Se rechazan las direcciones de la red local.
+- El tipo se decide por el contenido, no por el nombre. Si no coinciden, no se instala.
+- Se calcula el SHA-256 y se compara con el que publica GitHub. Si no coincide, el
+  archivo se borra. Coincidir prueba que llegó entero, **no que sea seguro**.
+- Si hay una firma o un certificado de origen en GitHub, se dice, pero no se comprueba:
+  no hay una clave de confianza. Por eso siempre hay que marcar una casilla para
+  instalar. Los paquetes se instalan con el gestor de la distro y `pkexec`.
+- El README se convierte en bloques de texto: nunca llega HTML de fuera a la ventana.
+
+Ningún servicio certifica que un proyecto sea seguro. La ficha enseña lo que hay:
+
+| Servicio | Qué se le envía | Qué dice |
+|---|---|---|
+| `api.github.com` | la búsqueda o el proyecto | archivado, copia de otro, muy nuevo o sin versiones recientes |
+| `api.scorecard.dev` (OpenSSF) | el nombre del proyecto | nota de 0 a 10 de sus prácticas; no detecta malware |
+| `hashlookup.circl.lu` (CIRCL) | el SHA-256 del archivo | si está en listas de malware; en ese caso no se instala |
+| `flathub.org` | el id de la app | si la misma app está allí, firmada |
+
+VirusTotal es solo un enlace que abre el navegador. Sin cuenta, GitHub permite 60
+consultas por hora y 10 búsquedas por minuto; las respuestas se guardan una hora.
 
 ### Dependencias (revisadas)
 
@@ -104,6 +139,7 @@ Flathub funciona en todas. Snap y AUR quedan para después del MVP.
 | ureq 2 (rustls + webpki-roots) | HTTPS | síncrono y pequeño, sin hyper ni tokio propio |
 | flate2 (miniz, Rust puro) | bases `.db` y AppStream `.gz` | — |
 | ruzstd | bases `.db` con zstd (CachyOS) | decodificador en Rust puro |
+| lzma-rust2 (solo `xz`) | AppImage y paquetes comprimidos con xz | Rust puro, sin `unsafe`; solo depende de `sha2`, que ya estaba |
 | quick-xml | AppStream | — |
 | base64, sha1_smol | leer firmas OpenPGP y huellas v4 | sin dependencias propias; solo se usan para mostrar la clave, nunca para verificar |
 | minisign-verify | firma de las actualizaciones de la app | sin dependencias ni `unsafe`; el mismo que usa el actualizador de Tauri |
