@@ -45,9 +45,39 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm", "appimage"],
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
     "category": "Utility",
     "shortDescription": "Tienda de aplicaciones para Linux",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "publisher": "Alejo",
+    "homepage": "https://github.com/Amariless/Linux-Store",
+    "longDescription": "Busca, instala y actualiza apps de los repositorios oficiales de tu distro y de Flathub, con las firmas comprobadas.",
+    "linux": {
+      "deb": {
+        "section": "admin",
+        "desktopTemplate": "../packaging/linux-store.desktop",
+        "recommends": [
+          "flatpak",
+          "polkitd | policykit-1",
+          "libglib2.0-bin"
+        ]
+      },
+      "rpm": {
+        "desktopTemplate": "../packaging/linux-store.desktop",
+        "recommends": [
+          "flatpak",
+          "polkit"
+        ]
+      }
+    }
   }
 }

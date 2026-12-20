@@ -2,10 +2,12 @@
 Type=Application
 Name=Linux Store
 GenericName=Tienda de aplicaciones
+GenericName[en]=App store
 Comment=Busca, instala y actualiza apps de los repositorios oficiales y Flathub
+Comment[en]=Find, install and update apps from the official repositories and Flathub
 Exec=linux-store
 Icon=linux-store
 Terminal=false
 Categories=System;PackageManager;Settings;
-Keywords=apps;store;tienda;flatpak;flathub;pacman;apt;dnf;paquetes;
+Keywords=apps;store;tienda;flatpak;flathub;pacman;apt;dnf;paquetes;Alejo;
 StartupWMClass=linux-store
