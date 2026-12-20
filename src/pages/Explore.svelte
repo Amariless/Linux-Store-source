@@ -112,7 +112,9 @@
   {#if store.catalogErrors.length && !store.catalogLoading && store.env?.sources.some((s) => s.status.count > 0)}
     <div class="stale" role="status">
       <Icon name="warn" size={16} />
-      <span>{t("{sources} no se ha podido actualizar: se muestra lo último que se guardó.", { sources: store.catalogErrors.map((e) => e.label).join(", ") })}</span>
+      <span>{store.catalogErrors.some((e) => e.count > 0)
+          ? t("{sources} no se ha podido actualizar: se muestra lo último que se guardó.", { sources: store.catalogErrors.map((e) => e.label).join(", ") })
+          : t("{sources} no se ha podido cargar.", { sources: store.catalogErrors.map((e) => e.label).join(", ") })}</span>
       <button class="btn small text" title={store.catalogErrors.map((e) => e.error).join("\n")} onclick={() => store.reloadCatalog()}>{t("Reintentar")}</button>
     </div>
   {/if}

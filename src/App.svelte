@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { api } from "./lib/api";
   import { store, type Tab } from "./lib/store.svelte";
   import AppDetail from "./components/AppDetail.svelte";
   import AppImageDialog from "./components/AppImageDialog.svelte";
@@ -125,6 +126,10 @@
   $effect(() => {
     if (!store.catalogLoading) setTimeout(count, 1000);
   });
+  api.openedFile().then(
+    (p) => p && installable(p) && (store.localFile = p),
+    () => {},
+  );
   store.init().catch((e) => {
     broken = String(e);
     hideSplash();

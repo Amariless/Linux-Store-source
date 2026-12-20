@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LANGUAGES, setLocale, t } from "../lib/i18n.svelte";
+  import { setLocale, t } from "../lib/i18n.svelte";
   import { api, type Settings } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
@@ -79,7 +79,7 @@
       </label>
       <select id="wlang" value={store.env?.settings.language ?? "auto"} onchange={(e) => save({ language: e.currentTarget.value === "auto" ? null : e.currentTarget.value })}>
         <option value="auto">{t("El del sistema")}</option>
-        {#each LANGUAGES as l}<option value={l.code}>{l.name}</option>{/each}
+        {#each store.env?.languages ?? [] as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
       </select>
     </div>
 

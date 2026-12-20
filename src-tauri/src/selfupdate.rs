@@ -242,13 +242,15 @@ mod tests {
     fn release_preparada() {
         let dir = PathBuf::from(std::env::var("LS_RELEASE_DIR").unwrap());
         let v = serde_json::from_slice(&std::fs::read(dir.join("latest.json")).unwrap()).unwrap();
-        let r = parse(&v, "linux-x86_64").expect("latest.json no es válido");
-        let data = std::fs::read(dir.join(r.url.rsplit('/').next().unwrap())).unwrap();
         let d = tmp("release");
         let exe = d.join("linux-store");
-        std::fs::write(&exe, b"vieja").unwrap();
-        assert_eq!(apply(&data, &r, PUBKEY, &exe, &d), Ok(Installed::Restart));
-        assert_eq!(std::fs::read(&exe).unwrap(), data);
+        for platform in ["linux-x86_64", "linux-x86_64-appimage"] {
+            let r = parse(&v, platform).unwrap_or_else(|| panic!("latest.json no trae {platform}"));
+            let data = std::fs::read(dir.join(r.url.rsplit('/').next().unwrap())).unwrap();
+            std::fs::write(&exe, b"vieja").unwrap();
+            assert_eq!(apply(&data, &r, PUBKEY, &exe, &d), Ok(Installed::Restart));
+            assert_eq!(std::fs::read(&exe).unwrap(), data);
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -157,8 +157,8 @@ class Store {
   }
 
   /** Fuentes que no se han podido cargar o actualizar, con su motivo. */
-  get catalogErrors(): { kind: SourceKind; label: string; error: string }[] {
-    return (this.env?.sources ?? []).filter((s) => s.available && s.status.error).map((s) => ({ kind: s.kind, label: s.label, error: s.status.error! }));
+  get catalogErrors(): { kind: SourceKind; label: string; error: string; count: number }[] {
+    return (this.env?.sources ?? []).filter((s) => s.available && s.status.error).map((s) => ({ kind: s.kind, label: s.label, error: s.status.error!, count: s.status.count }));
   }
 
   /** Vuelve a cargar el catálogo. Si ya hay una carga en marcha, al terminar. */

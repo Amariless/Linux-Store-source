@@ -227,6 +227,10 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
     let n = job.steps.len();
     let state = RefCell::new(State { progress: 0.0, phase: Some(tr!("Esperando autorización")), live: Live::default(), span: (0.0, 1.0) });
     emit(&state.borrow_mut().event(id, job, "running", None, None));
+    if job.steps.iter().any(|s| s.privileged) && !std::path::Path::new(crate::exec::PKEXEC).exists() {
+        emit(&state.borrow_mut().event(id, job, "failed", None, Some(tr!("Falta polkit, que es lo que pide la autorización de administrador. Instala «polkitd» y «pkexec» (Debian, Ubuntu) o «polkit» (las demás)."))));
+        return false;
+    }
     let tracker = RefCell::new(job.source.tracker());
     for (i, step) in job.steps.iter().enumerate() {
         state.borrow_mut().span = tracker.borrow_mut().step(i, n);

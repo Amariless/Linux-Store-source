@@ -172,6 +172,8 @@ export interface EnvInfo {
   settings: Settings;
   /** Idioma en uso (el elegido o el del sistema). */
   language: string;
+  /** Idiomas con traducción, con su nombre en su propio idioma. */
+  languages: { code: string; name: string }[];
   /** Modo ligero activo. */
   light: boolean;
   /** Si se pueden instalar apps de Flathub en este equipo. */
@@ -341,6 +343,7 @@ export const api = {
     invoke<AppEntry[]>("browse", { category, sources, offset, limit, order }),
   home: (sources: SourceKind[]) => invoke<HomeLists>("home", { sources }),
   /** Este AppImage de Linux Store, si aún no está en el menú. */
+  openedFile: () => invoke<string | null>("opened_file"),
   ownAppImage: () => invoke<string | null>("own_appimage"),
   flathubPlan: () => invoke<FlathubPlan>("flathub_plan"),
   flathubAdd: () => invoke<void>("flathub_add"),

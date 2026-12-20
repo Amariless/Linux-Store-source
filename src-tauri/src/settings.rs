@@ -11,7 +11,7 @@ pub struct Settings {
     /// Mostrar valoraciones y reseñas de ODRS (odrs.gnome.org).
     #[serde(default = "yes")]
     pub reviews: bool,
-    /// Idioma de la interfaz (código de i18n::LANGUAGES); None = el del sistema.
+    /// Idioma de la interfaz (código de i18n::languages); None = el del sistema.
     #[serde(default)]
     pub language: Option<String>,
     /// Modo ligero: según el equipo, siempre o nunca.

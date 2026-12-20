@@ -58,7 +58,7 @@
       "icons/128x128@2x.png",
       "icons/icon.png"
     ],
-    "publisher": "Alejo",
+    "publisher": "Amariless",
     "homepage": "https://github.com/Amariless/Linux-Store",
     "longDescription": "Busca, instala y actualiza apps de los repositorios oficiales de tu distro y de Flathub, con las firmas comprobadas.",
     "linux": {

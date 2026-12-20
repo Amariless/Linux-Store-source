@@ -22,7 +22,7 @@
     items;
     measure();
   });
-  const page = (d: number) => glideTo(row, "scrollLeft", row.scrollLeft + d * (row.clientWidth + GAP), 90);
+  const page = (d: number) => glideTo(row, "scrollLeft", row.scrollLeft + d * (row.clientWidth - 2 + GAP), 90);
 </script>
 
 {#if items.length}
@@ -79,8 +79,8 @@
     /* No «auto»: ver dragScroll. */
     overflow: hidden;
     /* Sitio para la sombra y la subida de las tarjetas al pasar el ratón. */
-    padding: 6px 0 22px;
-    margin: -6px 0 -22px;
+    padding: 6px 1px 22px;
+    margin: -6px -1px -22px;
   }
   .row:global(.dragging) {
     cursor: grabbing;

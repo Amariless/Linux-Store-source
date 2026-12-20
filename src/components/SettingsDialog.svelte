@@ -2,7 +2,7 @@
   import { api, type Settings, type VerifyReport } from "../lib/api";
   import { SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
-  import { LANGUAGES, setLocale, t } from "../lib/i18n.svelte";
+  import { setLocale, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -61,7 +61,7 @@
   <h3><label for="lang">{t("Idioma")}</label></h3>
   <select id="lang" class="select" value={store.env?.settings.language ?? "auto"} onchange={(e) => setLanguage(e.currentTarget.value)}>
     <option value="auto">{t("El del sistema")}</option>
-    {#each LANGUAGES as l}<option value={l.code}>{l.name}</option>{/each}
+    {#each store.env?.languages ?? [] as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
   </select>
 
   <h3>{t("Fuentes y verificación de firmas")}</h3>

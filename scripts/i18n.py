@@ -9,6 +9,11 @@ código: t(), tn() y tk() en la interfaz, y tr!() / tk!() en el backend. Cada id
                                    {marcadores} coinciden (sale con error si
                                    hay problemas)
   python3 scripts/i18n.py prune    quita de los catálogos lo que ya no se usa
+  python3 scripts/i18n.py new CÓDIGO NOMBRE
+                                   crea src/locales/CÓDIGO.json para traducir
+                                   los valores (con el inglés de partida)
+  python3 scripts/i18n.py add CÓDIGO ARCHIVO
+                                   añade a un catálogo los textos de otro JSON
 """
 
 import json
@@ -18,6 +23,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOCALES = ROOT / "src" / "locales"
+NAME = "_name"
 
 STR = r'"((?:[^"\\]|\\.)*)"'
 PATTERNS = [
@@ -60,22 +66,38 @@ def load(code: str) -> dict:
     return json.loads((LOCALES / f"{code}.json").read_text(encoding="utf-8"))
 
 
+def save(code: str, cat: dict) -> None:
+    (LOCALES / f"{code}.json").write_text(json.dumps(cat, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "check"
     ks = keys()
     if cmd == "keys":
         print(json.dumps(ks, ensure_ascii=False, indent=1))
         return 0
+    if cmd == "new":
+        code, name = sys.argv[2:4]
+        path = LOCALES / f"{code}.json"
+        if path.exists():
+            sys.exit(f"{path} ya existe")
+        save(code, {NAME: name, **{k: v for k, v in load("en").items() if k != NAME}})
+        print(f"{path}: traduce los valores, no las claves, y deja los {{marcadores}} igual")
+        return 0
+    if cmd == "add":
+        code = sys.argv[2]
+        save(code, {**load(code), **json.loads(pathlib.Path(sys.argv[3]).read_text(encoding="utf-8"))})
+        return 0
     bad = 0
     for f in sorted(LOCALES.glob("*.json")):
         cat = load(f.stem)
         missing = [k for k in ks if k not in cat]
-        extra = [k for k in cat if k not in ks]
+        extra = [k for k in cat if k not in ks and k != NAME]
         wrong = [k for k in ks if k in cat and markers(cat[k]) - markers(k)]
         if cmd == "prune" and extra:
             for k in extra:
                 del cat[k]
-            f.write_text(json.dumps(cat, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            save(f.stem, cat)
             print(f"{f.stem}: {len(extra)} quitadas")
             continue
         print(f"{f.stem}: {len(ks) - len(missing)}/{len(ks)}" + (f", sobran {len(extra)}" if extra else ""))

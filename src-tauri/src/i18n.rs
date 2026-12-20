@@ -4,49 +4,63 @@
 
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{OnceLock, RwLock};
+use std::sync::RwLock;
 
-/// Idiomas con catálogo. «es» es el idioma del código y no lo necesita.
-pub const LANGUAGES: &[&str] = &["es", "en", "pt", "fr", "de", "it", "pl", "ru", "tr", "zh", "ja", "ko"];
+/// (código, contenido) de cada archivo de src/locales (lo escribe build.rs).
+const CATALOGS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
-const CATALOGS: &[(&str, &str)] = &[
-    ("en", include_str!("../../src/locales/en.json")),
-    ("pt", include_str!("../../src/locales/pt.json")),
-    ("fr", include_str!("../../src/locales/fr.json")),
-    ("de", include_str!("../../src/locales/de.json")),
-    ("it", include_str!("../../src/locales/it.json")),
-    ("pl", include_str!("../../src/locales/pl.json")),
-    ("ru", include_str!("../../src/locales/ru.json")),
-    ("tr", include_str!("../../src/locales/tr.json")),
-    ("zh", include_str!("../../src/locales/zh.json")),
-    ("ja", include_str!("../../src/locales/ja.json")),
-    ("ko", include_str!("../../src/locales/ko.json")),
-];
+#[derive(serde::Serialize, Clone)]
+pub struct Language {
+    pub code: &'static str,
+    pub name: String,
+}
+
+/// Idiomas con catálogo: el español va escrito en el código.
+pub fn languages() -> Vec<Language> {
+    let first = [("es", "Español".to_string())];
+    let rest = CATALOGS.iter().map(|(c, t)| (*c, name_in(t).unwrap_or_else(|| c.to_string())));
+    first.into_iter().chain(rest).map(|(code, name)| Language { code, name }).collect()
+}
+
+/// Es la primera línea del archivo: no hace falta leerlo entero.
+fn name_in(text: &str) -> Option<String> {
+    let line = text.lines().find(|l| l.trim_start().starts_with("\"_name\""))?;
+    serde_json::from_str(line.split_once(':')?.1.trim().trim_end_matches(',')).ok()
+}
+
+fn known(code: &str) -> Option<&'static str> {
+    if code == "es" { Some("es") } else { CATALOGS.iter().map(|c| c.0).find(|c| *c == code) }
+}
 
 static CURRENT: RwLock<&'static str> = RwLock::new("es");
 
-fn catalog(lang: &str) -> Option<&'static HashMap<String, String>> {
-    static PARSED: OnceLock<HashMap<&'static str, HashMap<String, String>>> = OnceLock::new();
-    PARSED
-        .get_or_init(|| {
-            CATALOGS
-                .iter()
-                .map(|(code, text)| {
-                    let raw: HashMap<String, Value> = serde_json::from_str(text).unwrap_or_default();
-                    // Las entradas con plural guardan un objeto; aquí basta «other».
-                    let map = raw
-                        .into_iter()
-                        .filter_map(|(k, v)| match v {
-                            Value::String(s) => Some((k, s)),
-                            Value::Object(o) => o.get("other").and_then(Value::as_str).map(|s| (k, s.to_string())),
-                            _ => None,
-                        })
-                        .collect();
-                    (*code, map)
-                })
-                .collect()
+type Catalog = HashMap<String, String>;
+
+/// Solo se lee el catálogo del idioma en uso.
+fn catalog(lang: &str) -> Option<&'static Catalog> {
+    static PARSED: RwLock<Vec<(&'static str, &'static Catalog)>> = RwLock::new(Vec::new());
+    let find = |v: &[(&'static str, &'static Catalog)]| v.iter().find(|c| c.0 == lang).map(|c| c.1);
+    if let Some(c) = find(&PARSED.read().unwrap()) {
+        return Some(c);
+    }
+    let (code, text) = CATALOGS.iter().find(|c| c.0 == lang)?;
+    let mut v = PARSED.write().unwrap();
+    if let Some(c) = find(&v) {
+        return Some(c);
+    }
+    let raw: HashMap<String, Value> = serde_json::from_str(text).unwrap_or_default();
+    // Las entradas con plural guardan un objeto; aquí basta «other».
+    let map = raw
+        .into_iter()
+        .filter_map(|(k, v)| match v {
+            Value::String(s) => Some((k, s)),
+            Value::Object(o) => o.get("other").and_then(Value::as_str).map(|s| (k, s.to_string())),
+            _ => None,
         })
-        .get(lang)
+        .collect();
+    let map: &'static Catalog = Box::leak(Box::new(map));
+    v.push((code, map));
+    Some(map)
 }
 
 /// Idioma del sistema (LANGUAGE, LC_ALL, LC_MESSAGES, LANG) si hay catálogo;
@@ -60,7 +74,7 @@ pub fn system_language() -> &'static str {
             if code == "c" || code == "posix" || code.is_empty() {
                 continue;
             }
-            if let Some(l) = LANGUAGES.iter().find(|l| **l == code) {
+            if let Some(l) = known(&code) {
                 return l;
             }
         }
@@ -68,9 +82,9 @@ pub fn system_language() -> &'static str {
     "en"
 }
 
-/// Fija el idioma: un código de LANGUAGES, o «auto»/vacío para el del sistema.
+/// Fija el idioma: un código con catálogo, o «auto»/vacío para el del sistema.
 pub fn set(choice: Option<&str>) -> &'static str {
-    let lang = choice.and_then(|c| LANGUAGES.iter().find(|l| **l == c).copied()).unwrap_or_else(system_language);
+    let lang = choice.and_then(known).unwrap_or_else(system_language);
     *CURRENT.write().unwrap() = lang;
     lang
 }

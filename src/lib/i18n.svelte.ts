@@ -4,27 +4,13 @@
 //
 // Para añadir textos: envuélvelos en t() / tn() y ejecuta
 // `python3 scripts/i18n.py check`, que lista lo que falta en cada idioma.
+// Para añadir un idioma: `python3 scripts/i18n.py new nl Nederlands` crea el
+// archivo; con él traducido y en src/locales, ya sale en la lista.
 
 type Plural = Partial<Record<Intl.LDMLPluralRule, string>>;
 type Entry = string | Plural;
 
 const loaders = import.meta.glob<{ default: Record<string, Entry> }>("../locales/*.json");
-
-/** Idiomas con catálogo, con su nombre en su propio idioma. */
-export const LANGUAGES: { code: string; name: string }[] = [
-  { code: "es", name: "Español" },
-  { code: "en", name: "English" },
-  { code: "pt", name: "Português (Brasil)" },
-  { code: "fr", name: "Français" },
-  { code: "de", name: "Deutsch" },
-  { code: "it", name: "Italiano" },
-  { code: "pl", name: "Polski" },
-  { code: "ru", name: "Русский" },
-  { code: "tr", name: "Türkçe" },
-  { code: "zh", name: "中文（简体）" },
-  { code: "ja", name: "日本語" },
-  { code: "ko", name: "한국어" },
-];
 
 class I18n {
   locale = $state("es");

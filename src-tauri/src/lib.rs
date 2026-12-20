@@ -265,6 +265,7 @@ pub fn run() {
             commands::app_update_install,
             commands::app_restart,
             commands::own_appimage,
+            commands::opened_file,
             commands::app_detail,
             commands::prefetch_detail,
             commands::app_reviews,

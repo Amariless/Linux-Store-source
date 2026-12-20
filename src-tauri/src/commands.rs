@@ -127,6 +127,7 @@ pub struct EnvInfo {
     settings: Settings,
     /// Idioma en uso (el elegido o el del sistema).
     language: &'static str,
+    languages: Vec<crate::i18n::Language>,
     /// Modo ligero activo (elegido o por el equipo).
     light: bool,
     /// Si se pueden instalar apps de Flathub.
@@ -158,6 +159,7 @@ pub async fn get_env(state: St<'_>) -> Result<EnvInfo, String> {
             flathub: flathub_state(),
             settings,
             language: crate::i18n::current(),
+            languages: crate::i18n::languages(),
         })
     })
     .await
@@ -267,6 +269,17 @@ pub fn app_restart(app: AppHandle) {
         }
     }
     app.restart();
+}
+
+/// Archivo con el que se ha abierto la app («Abrir con» del gestor de archivos).
+/// Solo se enseña para revisarlo: nada se instala sin confirmar.
+#[tauri::command]
+pub async fn opened_file() -> Result<Option<String>, String> {
+    blocking(|| {
+        let arg = std::env::args_os().nth(1).filter(|a| !a.to_string_lossy().starts_with('-'));
+        Ok(arg.and_then(|a| std::fs::canonicalize(a).ok()).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned()))
+    })
+    .await
 }
 
 /// Este AppImage, si aún no está en el menú de aplicaciones.

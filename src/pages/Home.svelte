@@ -208,12 +208,32 @@
   {#each cats as c (c.id)}
     <Shelf title={categoryLabel(c.id)} items={c.items} onmore={() => (store.category = c.id)} />
   {/each}
+  {#if store.env?.flathub === "no-flatpak" || store.env?.flathub === "no-remote"}
+    <div class="more-apps card">
+      <p>{t("Flathub publica miles de apps que funcionan igual en cualquier distribución. Cada una trae sus propias dependencias y no toca los paquetes del sistema.")}</p>
+      <button class="btn tonal" onclick={() => (store.flathubOpen = true)}><Icon name="globe" size={18} />{t("Activar Flathub")}</button>
+    </div>
+  {/if}
   <div class="end"><button class="btn tonal" onclick={() => (store.category = "all")}><Icon name="grid" />{t("Ver todas las apps")}</button></div>
 {/if}
 
 <style>
   .wait {
     margin-top: 28px;
+  }
+  .more-apps {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    margin-top: 32px;
+    padding: 16px 20px;
+  }
+  .more-apps p {
+    max-width: 65ch;
+  }
+  .more-apps .btn {
+    flex: none;
   }
   .loading {
     margin-bottom: 14px;
