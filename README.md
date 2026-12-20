@@ -47,8 +47,17 @@ El plan y la arquitectura están en [PLAN.md](PLAN.md).
 - **Instaladas** y **Actualizaciones**, con progreso en vivo y registro de cada tarea.
   Las apps instaladas se pueden **abrir** desde la tienda (`flatpak run` o
   `gtk-launch` con su `.desktop`), y las tareas que aún esperan en la cola se
-  pueden cancelar.
-- **GitHub**: pestaña aparte para buscar proyectos o pegar su dirección. Muestra el
+  pueden cancelar. Tus apps, los lanzadores que ya no abren nada y las de la tienda
+  van en secciones plegables. Si el AppImage de un lanzador está en la papelera
+  (también la de otro disco), se puede recuperar desde ahí; si existe una versión
+  más nueva, se dice.
+- **GitHub**: pestaña aparte para buscar proyectos o pegar su dirección. La portada
+  sale de una lista de unos 2.000 proyectos con algo que instalar en Linux, que va
+  dentro de la app (`src-tauri/data/github.jsonl`): filas de los más descargados,
+  con más estrellas, en auge, que publican firma o recién actualizados; categorías;
+  y filtros por lenguaje, por firma y por orden, sin gastar consultas a GitHub. Cada
+  ficha enseña el icono de la app cuando lo hay (de Flathub o del README), los
+  lenguajes con su porcentaje y los temas. La búsqueda en todo GitHub se pagina. Muestra el
   README y los archivos de la última versión (Releases) que sirven en este equipo, y
   dice por qué no sirven los demás. También reconoce los enlaces de descarga del
   README. Antes de instalar se revisa el archivo y tú decides: instalarlo, o solo
@@ -121,6 +130,10 @@ de siempre. A cambio:
   cada uno está apuntado en su lanzador (`X-LinuxStore-*`). La versión anterior va a
   la papelera. Los `.deb`, `.rpm` y demás paquetes no avisan.
 - El README se convierte en bloques de texto: nunca llega HTML de fuera a la ventana.
+  Sus imágenes se abren en el visor de la app y los bloques de código tienen un botón
+  para copiarlos.
+- Los iconos de la lista vienen de `raw.githubusercontent.com`,
+  `avatars.githubusercontent.com` y `dl.flathub.org`, también por `media://`.
 
 Ningún servicio certifica que un proyecto sea seguro. La ficha enseña lo que hay:
 
@@ -194,7 +207,14 @@ cd ~/Documentos/"Mis apps"/"Linux Store"; install -Dm755 src-tauri/target/releas
 scripts/release.sh 1.2.0 "Qué cambia en esta versión"
 ```
 
-Compila, firma, comprueba la firma y publica en `Amariless/Linux-Store-releases`.
+Antes, refresca la lista de proyectos de la pestaña GitHub (usa tu sesión de `gh`,
+solo lectura, unos 13 minutos):
+
+```bash
+python3 scripts/github-catalog.py
+```
+
+`release.sh` compila, firma, comprueba la firma y publica en `Amariless/Linux-Store-releases`.
 Las apps ya instaladas avisan al abrirse (y cada 6 horas) y se actualizan desde
 dentro. La clave privada está en `~/.tauri/linux-store-updater.key`: **guarda una
 copia**, porque sin ella las apps instaladas no aceptarán versiones nuevas.
