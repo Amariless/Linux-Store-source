@@ -174,6 +174,17 @@ export interface EnvInfo {
   language: string;
   /** Modo ligero activo. */
   light: boolean;
+  /** Si se pueden instalar apps de Flathub en este equipo. */
+  flathub: "ready" | "no-remote" | "no-flatpak" | "blocked";
+}
+
+/** Lo que haría «Activar Flathub». */
+export interface FlathubPlan {
+  /** El paquete flatpak de la distro, si falta. */
+  package: InstallPlan | null;
+  url: string;
+  key: string;
+  command: string[];
 }
 
 export interface Settings {
@@ -184,6 +195,8 @@ export interface Settings {
   language: string | null;
   /** Modo ligero: según el equipo, siempre o nunca. */
   performance: "auto" | "light" | "full";
+  /** Ya se ha visto la bienvenida. */
+  welcomed: boolean;
 }
 
 export interface Theme {
@@ -195,7 +208,7 @@ export interface Theme {
 
 export interface JobEvent {
   id: number;
-  kind: "install" | "remove" | "update";
+  kind: "install" | "remove" | "update" | "repair";
   source: SourceKind;
   target: string | null;
   name: string;
@@ -290,6 +303,30 @@ export interface RemovalPlan {
   running: boolean;
 }
 
+/** Qué haría «Reparar». `home`: la parte del programa que está en tu carpeta
+ *  personal (Steam), con su tamaño. */
+export interface RepairPlan {
+  commands: string[][];
+  needs_root: boolean;
+  home: { dir: string; size: number; items: RemovalItem[] } | null;
+  running: boolean;
+}
+
+export interface AppBackup {
+  /** Fecha: «20261220-031500». */
+  id: string;
+  size: number;
+  paths: string[];
+}
+
+export interface ResetPlan {
+  items: RemovalItem[];
+  running: boolean;
+  /** Por qué no se ofrece. */
+  blocked: string | null;
+  backups: AppBackup[];
+}
+
 export interface VerifyReport {
   ok: boolean;
   problems: string[];
@@ -303,6 +340,16 @@ export const api = {
   browse: (category: string | null, sources: SourceKind[], offset = 0, limit = 48, order: SortOrder = "popular") =>
     invoke<AppEntry[]>("browse", { category, sources, offset, limit, order }),
   home: (sources: SourceKind[]) => invoke<HomeLists>("home", { sources }),
+  /** Este AppImage de Linux Store, si aún no está en el menú. */
+  ownAppImage: () => invoke<string | null>("own_appimage"),
+  flathubPlan: () => invoke<FlathubPlan>("flathub_plan"),
+  flathubAdd: () => invoke<void>("flathub_add"),
+  repairPlan: (source: SourceKind, id: string, scope: Scope | null) => invoke<RepairPlan>("repair_plan", { source, id, scope }),
+  repair: (source: SourceKind, id: string, scope: Scope | null, home: boolean) => invoke<number>("repair", { source, id, scope, home }),
+  resetPlan: (source: SourceKind, id: string) => invoke<ResetPlan>("reset_plan", { source, id }),
+  resetData: (source: SourceKind, id: string, paths: string[]) => invoke<AppBackup>("reset_data", { source, id, paths }),
+  restoreBackup: (source: SourceKind, id: string, backup: string) => invoke<void>("restore_backup", { source, id, backup }),
+  discardBackup: (source: SourceKind, id: string, backup: string) => invoke<void>("discard_backup", { source, id, backup }),
   homeShot: () => invoke<string | null>("home_shot"),
   appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
   /** "restart", o el comando para terminar si la carpeta no es del usuario. */

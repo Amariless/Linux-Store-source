@@ -100,7 +100,7 @@
       // Escribiendo (p. ej. una reseña): Esc no cierra la ficha.
       if ((e.target as HTMLElement)?.closest("input, textarea")) return;
       if (lightbox !== null) lightbox = null;
-      else if (!store.installTarget && !store.removeTarget) close();
+      else if (!store.installTarget && !store.removeTarget && !store.repairTarget && !store.resetTarget) close();
     }
   }
 </script>
@@ -230,6 +230,18 @@
               </dd>
             {/if}
           </dl>
+          {#if installed && !job}
+            {@const me = { source: d.entry.source, id: d.entry.id, name: d.entry.name }}
+            <div class="care">
+              <h3>{t("Si no funciona bien")}</h3>
+              {#if d.entry.repo !== "local"}
+                <button class="btn tonal small" onclick={() => (store.repairTarget = { ...me, scope: null })}><Icon name="tool" size={16} />{t("Reparar")}</button>
+              {/if}
+              {#if d.can_open}
+                <button class="btn text small" onclick={() => (store.resetTarget = me)}>{t("Restablecer datos…")}</button>
+              {/if}
+            </div>
+          {/if}
         </aside>
       </div>
     {/if}
@@ -241,6 +253,21 @@
 {/if}
 
 <style>
+  .care {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--outline-variant);
+  }
+  .care h3 {
+    flex-basis: 100%;
+    margin-bottom: 4px;
+    font-size: 13px;
+    font-weight: 600;
+  }
   .detail {
     position: absolute;
     inset: 0;

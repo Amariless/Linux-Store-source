@@ -361,6 +361,16 @@ impl Source for Dnf {
         Ok(vec![build_remove(&self.bin()?, id)])
     }
 
+    fn repair_steps(&self, id: &str, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
+        if !valid_rpm_name(id) {
+            return Err(tr!("Nombre de paquete no válido: {id}", id = id));
+        }
+        let rpm = system_bin("rpm").ok_or_else(|| tr!("rpm no está instalado"))?;
+        let (_, rows, _) = run_capture(&CommandSpec::new(rpm, &["-qa", "--qf", "%{NAME}\t%{SOURCERPM}\t%{EVR}\n"]))?;
+        let c = CommandSpec::new(self.bin()?, &["reinstall", "-y"]).root();
+        Ok(vec![same_build(id, &rows, valid_rpm_name).into_iter().fold(c, |c, p| c.arg(p))])
+    }
+
     fn update_steps(&self, id: Option<&str>, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
         let b = self.bin()?;
         match id {

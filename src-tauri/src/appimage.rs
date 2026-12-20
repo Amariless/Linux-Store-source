@@ -408,6 +408,25 @@ pub fn inspect(path: &str) -> Result<AppImageInfo, String> {
     })
 }
 
+// ---------- La propia Linux Store ----------
+
+/// Adónde se ha movido este AppImage al añadirlo al menú.
+static MOVED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// El archivo de esta Linux Store, si se está ejecutando como AppImage.
+pub fn own() -> Option<PathBuf> {
+    if let Some(p) = MOVED.lock().unwrap().clone() {
+        return Some(p);
+    }
+    std::env::var_os("APPDIR")?;
+    std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+/// Su archivo, si todavía no está en el menú.
+pub fn own_loose() -> Option<PathBuf> {
+    own().filter(|p| p.is_file() && !crate::local::scan().iter().any(|a| Path::new(&a.path) == p))
+}
+
 // ---------- Instalación ----------
 
 /// El lanzador: valores fijos y textos saneados; la orden es siempre la
@@ -520,6 +539,9 @@ pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String
         let _ = std::fs::remove_file(&src);
     }
     std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", dest.display()))?;
+    if own().as_deref() == Some(&src) {
+        *MOVED.lock().unwrap() = Some(dest.clone());
+    }
 
     let data = crate::paths::data_home();
     let stem = slug(if parsed.desktop_stem.is_empty() { &info.name } else { &parsed.desktop_stem });

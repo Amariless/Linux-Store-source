@@ -19,6 +19,8 @@ pub enum JobKind {
     Install,
     Remove,
     Update,
+    /// Volver a poner los archivos del programa.
+    Repair,
 }
 
 #[derive(Serialize, Clone, Debug)]

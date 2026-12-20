@@ -80,6 +80,9 @@
         {#if s.available}
           <p class="muted small">{s.status.count ? t("{n} entradas en el índice", { n: s.status.count.toLocaleString() }) : t("Comprobando el catálogo…")}{s.status.count && s.status.state === "loading" ? ` · ${t("actualizando…")}` : ""}{s.status.error ? ` · ${s.status.error}` : ""}</p>
         {/if}
+        {#if s.kind === "flatpak" && (store.env?.flathub === "no-flatpak" || store.env?.flathub === "no-remote")}
+          <button class="btn small tonal" onclick={() => ((store.flathubOpen = true), close())}>{t("Activar Flathub")}</button>
+        {/if}
         {#if r}
           {#each r.problems as p}<p class="bad small">{p}</p>{/each}
           {#each r.notes as n}<p class="muted small">{n}</p>{/each}

@@ -40,6 +40,11 @@ impl<'a> AptTracker<'a> {
     }
 
     fn plan(&mut self, download: u64) {
+        // Al reinstalar, APT no dice qué paquetes son: cuenta como uno.
+        if self.names.is_empty() {
+            self.meter.plan([(String::new(), download)], download);
+            return;
+        }
         let sizes = (self.sizes)(&self.names);
         self.meter.plan(self.names.drain(..).map(|n| (n.clone(), sizes.get(&n).copied().unwrap_or(0))), download);
     }
@@ -90,6 +95,7 @@ impl Tracker for AptTracker<'_> {
         if !self.meter.planned() && !self.names.is_empty() {
             self.plan(0);
         }
+        self.meter.single(pct);
         self.meter.installing(Instant::now());
         let pkg = parts[1];
         let (done, phase) = match text.split_whitespace().next().unwrap_or("") {

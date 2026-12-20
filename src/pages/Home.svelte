@@ -145,9 +145,14 @@
     {:else if store.sources.length}
       <p>{t("No hay apps aquí con estas fuentes.")}</p>
     {:else}
-      <p>{t("No hay apps en el catálogo todavía.")}</p>
+      <p>{t("{distro} no incluye una lista de apps con nombre, icono y descripción.", { distro: store.env?.distro.name })}</p>
+      <p class="muted small">{t("Cualquier paquete se puede buscar por su nombre, arriba.")}</p>
     {/if}
-    <button class="btn tonal" onclick={() => store.reloadCatalog()}><Icon name="refresh" size={18} />{t("Reintentar")}</button>
+    {#if !store.catalogErrors.length && (store.env?.flathub === "no-flatpak" || store.env?.flathub === "no-remote")}
+      <button class="btn filled" onclick={() => (store.flathubOpen = true)}><Icon name="globe" size={18} />{t("Activar Flathub")}</button>
+    {:else}
+      <button class="btn tonal" onclick={() => store.reloadCatalog()}><Icon name="refresh" size={18} />{t("Reintentar")}</button>
+    {/if}
   </div>
 {:else}
   {#if waiting}

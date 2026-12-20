@@ -209,6 +209,11 @@ pub fn key_fingerprints(data: &[u8]) -> Vec<String> {
     out
 }
 
+/// Base64 de un campo de configuración a bytes.
+pub fn decode(b64: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()
+}
+
 /// Formatea una huella en bloques de 4 para leerla mejor.
 pub fn pretty(fp: &str) -> String {
     fp.as_bytes()

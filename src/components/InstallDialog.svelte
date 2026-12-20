@@ -86,6 +86,9 @@
 
   {#if error}
     <div class="error selectable" transition:slide><Icon name="shield" size={20} /><pre>{error}</pre></div>
+    {#if isFlatpak && store.env?.flathub === "no-remote"}
+      <button class="btn tonal" style="margin-top:12px" onclick={() => ((store.flathubOpen = true), close())}><Icon name="globe" size={18} />{t("Activar Flathub")}</button>
+    {/if}
   {:else if !plan}
     <div class="facts">
       {#each Array(4) as _}<div class="skeleton" style="height:42px;border-radius:12px"></div>{/each}

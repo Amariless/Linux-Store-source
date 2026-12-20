@@ -347,7 +347,7 @@ html.pi .chip:hover {
   padding: 80px 20px;
   color: var(--on-surface-variant);
 }
-.empty svg {
+.empty > svg {
   width: 56px;
   height: 56px;
   opacity: 0.5;

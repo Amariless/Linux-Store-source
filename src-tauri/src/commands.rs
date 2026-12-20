@@ -2,10 +2,12 @@
 //! (fuente, id, ámbito); todo lo demás se decide aquí.
 
 use crate::distro::DistroInfo;
+use crate::exec::CommandSpec;
 use crate::index::Index;
 use crate::jobs::{Job, JobKind, Jobs};
 use crate::model::*;
 use crate::settings::Settings;
+use crate::sources::flatpak::{flathub_state, Flathub};
 use crate::sources::Source;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -127,6 +129,8 @@ pub struct EnvInfo {
     language: &'static str,
     /// Modo ligero activo (elegido o por el equipo).
     light: bool,
+    /// Si se pueden instalar apps de Flathub.
+    flathub: Flathub,
 }
 
 #[tauri::command]
@@ -151,6 +155,7 @@ pub async fn get_env(state: St<'_>) -> Result<EnvInfo, String> {
                 .collect(),
             titlebar: crate::titlebar::detect(),
             light: crate::perf::light(settings.performance),
+            flathub: flathub_state(),
             settings,
             language: crate::i18n::current(),
         })
@@ -252,7 +257,22 @@ pub async fn app_update_install() -> Result<crate::selfupdate::Installed, String
 
 #[tauri::command]
 pub fn app_restart(app: AppHandle) {
+    // Como AppImage, el archivo puede haberse movido al añadirlo al menú.
+    if let Some(p) = crate::appimage::own() {
+        let mut c = std::process::Command::new(p);
+        crate::launch::without_appimage(&mut c);
+        if c.spawn().is_ok() {
+            app.exit(0);
+            return;
+        }
+    }
     app.restart();
+}
+
+/// Este AppImage, si aún no está en el menú de aplicaciones.
+#[tauri::command]
+pub async fn own_appimage() -> Result<Option<String>, String> {
+    blocking(|| Ok(crate::appimage::own_loose().map(|p| p.to_string_lossy().into_owned()))).await
 }
 
 /// Calcula la ficha (o la saca de la caché). Si la app nativa no trae
@@ -500,6 +520,48 @@ pub async fn plan_install(state: St<'_>, source: String, id: String, scope: Opti
     .await
 }
 
+/// Lo que haría «Activar Flathub»: instalar flatpak desde la distro si falta y
+/// añadir el repositorio para este usuario.
+#[derive(Serialize)]
+pub struct FlathubPlan {
+    package: Option<InstallPlan>,
+    url: &'static str,
+    key: String,
+    command: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn flathub_plan(state: St<'_>) -> Result<FlathubPlan, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        use crate::sources::flatpak as fp;
+        let package = if flathub_state() == Flathub::NoFlatpak {
+            let src = st.sources.iter().find(|s| s.kind() != SourceKind::Flatpak && s.available()).cloned();
+            let src = src.ok_or_else(|| tr!("Instala flatpak con el gestor de paquetes de tu distribución y vuelve a abrir Linux Store."))?;
+            require_verified(&src)?;
+            let entry = st.entry(src.kind().as_str(), "flatpak")?;
+            Some(src.plan_install(&entry, &ActionOptions { scope: None })?)
+        } else {
+            None
+        };
+        Ok(FlathubPlan { package, url: fp::REMOTE_URL, key: crate::pgp::pretty(fp::FLATHUB_KEY), command: fp::build_remote_add("flatpak", fp::REPO_FILE).argv() })
+    })
+    .await
+}
+
+/// Añade Flathub para este usuario y lo deja como instalación predeterminada.
+#[tauri::command]
+pub async fn flathub_add(state: St<'_>) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        crate::sources::flatpak::add_flathub()?;
+        let mut s = st.settings.lock().unwrap();
+        s.flatpak_scope = FlatpakScope::User;
+        crate::settings::save(&s)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn install(state: St<'_>, source: String, id: String, scope: Option<FlatpakScope>) -> Result<u64, String> {
     let st = state.inner().clone();
@@ -549,6 +611,106 @@ pub async fn update(state: St<'_>, source: String, id: Option<String>, scope: Op
             None => tr!("Todo ({source})", source = src.kind().label()),
         };
         st.jobs.enqueue(Job { kind: JobKind::Update, source: src, target: id, name, steps })
+    })
+    .await
+}
+
+/// Qué haría «Reparar» (no cambia nada).
+#[derive(Serialize)]
+pub struct RepairPlan {
+    commands: Vec<Vec<String>>,
+    needs_root: bool,
+    /// Parte del programa que vive en tu carpeta personal (Steam).
+    home: Option<crate::repair::HomeParts>,
+    running: bool,
+}
+
+/// Comprueba que está instalada y prepara los pasos para reinstalarla.
+fn repair_steps(st: &AppState, source: &str, id: &str, scope: Option<FlatpakScope>) -> Result<(Arc<dyn Source>, String, Vec<CommandSpec>), String> {
+    let src = st.source(source)?;
+    require_verified(&src)?;
+    let (entry, _) = st.entry_or_installed(&src, id)?;
+    let steps = src.repair_steps(id, &ActionOptions { scope })?;
+    Ok((src, entry.name, steps))
+}
+
+#[tauri::command]
+pub async fn repair_plan(state: St<'_>, source: String, id: String, scope: Option<FlatpakScope>) -> Result<RepairPlan, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let (_, _, steps) = repair_steps(&st, &source, &id, scope)?;
+        Ok(RepairPlan {
+            needs_root: steps.iter().any(|s| s.privileged) || source == "flatpak" && steps.iter().any(|s| s.args.iter().any(|a| a == "--system")),
+            commands: steps.iter().map(|s| s.argv()).collect(),
+            home: crate::repair::home_parts(&source, &id),
+            running: crate::repair::is_running(&source, &id),
+        })
+    })
+    .await
+}
+
+/// `home`: también la parte del programa que está en tu carpeta (a la papelera,
+/// para que su lanzador la descargue de nuevo).
+#[tauri::command]
+pub async fn repair(state: St<'_>, source: String, id: String, scope: Option<FlatpakScope>, home: bool) -> Result<u64, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let (src, name, steps) = repair_steps(&st, &source, &id, scope)?;
+        if crate::repair::is_running(&source, &id) {
+            return Err(tr!("Está abierta: ciérrala y vuelve a intentarlo."));
+        }
+        if home {
+            crate::repair::clear_home_parts(&source, &id)?;
+        }
+        st.jobs.enqueue(Job { kind: JobKind::Repair, source: src, target: Some(id), name, steps })
+    })
+    .await
+}
+
+fn data_plan(st: &AppState, source: &str, id: &str) -> Result<crate::repair::ResetPlan, String> {
+    let src = st.source(source)?;
+    let (entry, _) = st.entry_or_installed(&src, id)?;
+    let launchable = {
+        let ix = st.index.lock().unwrap();
+        launchable_of(entry.extra.as_deref()).or_else(|| ix.link_desktop(source, id))
+    };
+    let desktop = match crate::launch::resolve(source, id, launchable.as_deref()) {
+        Some(crate::launch::Target::Desktop(p)) => Some(p),
+        Some(crate::launch::Target::Flatpak(_)) => None,
+        None => return Err(tr!("No es una app con ventana: no se sabe qué datos son suyos.")),
+    };
+    crate::repair::reset_plan(source, id, &entry.name, desktop.as_deref())
+}
+
+/// Datos de la app que se apartarían, y copias que ya hay.
+#[tauri::command]
+pub async fn reset_plan(state: St<'_>, source: String, id: String) -> Result<crate::repair::ResetPlan, String> {
+    let st = state.inner().clone();
+    blocking(move || data_plan(&st, &source, &id)).await
+}
+
+#[tauri::command]
+pub async fn reset_data(state: St<'_>, source: String, id: String, paths: Vec<String>) -> Result<crate::repair::Backup, String> {
+    let st = state.inner().clone();
+    blocking(move || crate::repair::reset(&source, &id, &data_plan(&st, &source, &id)?, &paths)).await
+}
+
+#[tauri::command]
+pub async fn restore_backup(state: St<'_>, source: String, id: String, backup: String) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        st.source(&source)?;
+        crate::repair::restore(&source, &id, &backup)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn discard_backup(state: St<'_>, source: String, id: String, backup: String) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        st.source(&source)?;
+        crate::repair::discard(&source, &id, &backup)
     })
     .await
 }

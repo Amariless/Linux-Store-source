@@ -29,8 +29,8 @@
     setTimeout(() => (stopping[id] = false), 1500);
   }
   const jobs = $derived(Object.values(store.jobs).sort((a, b) => b.id - a.id));
-  const verb = { install: tk("Instalando"), remove: tk("Desinstalando"), update: tk("Actualizando") } as const;
-  const done = { install: tk("Instalado"), remove: tk("Desinstalado"), update: tk("Actualizado") } as const;
+  const verb = { install: tk("Instalando"), remove: tk("Desinstalando"), update: tk("Actualizando"), repair: tk("Reparando") } as const;
+  const done = { install: tk("Instalado"), remove: tk("Desinstalado"), update: tk("Actualizado"), repair: tk("Reparado") } as const;
 
   /** Instalaciones terminadas que se pueden abrir ya. */
   let openable = $state<Record<number, boolean>>({});

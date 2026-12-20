@@ -557,6 +557,36 @@ impl Source for Pacman {
         Ok(vec![build_remove(&self.bin()?, id)])
     }
 
+    /// Solo si la versión instalada es la del repositorio: con otra más nueva,
+    /// `pacman -S` la subiría a ella sola (una actualización parcial).
+    fn repair_steps(&self, id: &str, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
+        if !valid_pacman_name(id) {
+            return Err(tr!("Nombre de paquete no válido: {id}", id = id));
+        }
+        let (repo, desc) = self.repos.iter().find_map(|r| Some((r, self.find_desc(r, id)?))).ok_or_else(|| tr!("«{id}» no está en los repositorios (es del AUR o se instaló a mano): no se puede volver a descargar desde aquí.", id = id))?;
+        let here = self.installed()?.into_iter().find(|a| a.id == id).map(|a| a.version).ok_or_else(|| tr!("«{id}» no figura como instalado.", id = id))?;
+        let there = first(&desc, "VERSION");
+        if here != there {
+            return Err(tr!("Hay otra versión en los repositorios ({v}). Actualiza el sistema: al hacerlo también se reponen sus archivos.", v = there));
+        }
+        let rows: String = self.local_descs().iter().map(|d| format!("{}\t{}\t{}\n", first(d, "NAME"), first(d, "BASE"), first(d, "VERSION"))).collect();
+        let pkgs = same_build(id, &rows, valid_pacman_name);
+        // Los que siguen en el repositorio con esa misma versión.
+        let mut same = HashSet::new();
+        let _ = read_sync_db(&self.sync_db(repo), |t| {
+            let d = parse_desc(t);
+            if first(&d, "VERSION") == here {
+                same.insert(first(&d, "NAME"));
+            }
+        });
+        let targets: Vec<String> = pkgs
+            .into_iter()
+            .filter(|n| n == id || same.contains(n))
+            .map(|n| format!("{repo}/{n}"))
+            .collect();
+        Ok(vec![build_repair(&self.bin()?, &targets)])
+    }
+
     fn update_steps(&self, id: Option<&str>, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
         if id.is_some() {
             return Err(tr!("En Arch no se admiten actualizaciones parciales: se actualiza todo el sistema a la vez."));
@@ -632,6 +662,11 @@ pub fn parse_size(s: &str) -> Option<u64> {
 
 pub fn build_install(bin: &str, target: &str) -> CommandSpec {
     CommandSpec::new(bin, &["-S", "--needed", "--noconfirm", "--noprogressbar", "--", target]).root()
+}
+
+/// Sin --needed: vuelve a poner el paquete aunque esté al día.
+pub fn build_repair(bin: &str, targets: &[String]) -> CommandSpec {
+    targets.iter().fold(CommandSpec::new(bin, &["-S", "--noconfirm", "--noprogressbar", "--"]).root(), |c, t| c.arg(t))
 }
 
 pub fn build_remove(bin: &str, name: &str) -> CommandSpec {

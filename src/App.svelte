@@ -11,6 +11,10 @@
   import AppUpdate from "./components/AppUpdate.svelte";
   import InstallDialog from "./components/InstallDialog.svelte";
   import JobsPanel from "./components/JobsPanel.svelte";
+  import RepairDialog from "./components/RepairDialog.svelte";
+  import ResetDialog from "./components/ResetDialog.svelte";
+  import FlathubDialog from "./components/FlathubDialog.svelte";
+  import Welcome from "./components/Welcome.svelte";
   import RemoveDialog from "./components/RemoveDialog.svelte";
   import SettingsDialog from "./components/SettingsDialog.svelte";
   import TitleBar from "./components/TitleBar.svelte";
@@ -154,8 +158,12 @@
   </main>
 
   {#if store.installTarget}<InstallDialog app={store.installTarget} />{/if}
+  {#if store.repairTarget}<RepairDialog target={store.repairTarget} />{/if}
+  {#if store.resetTarget}<ResetDialog target={store.resetTarget} />{/if}
   {#if store.removeTarget}<RemoveDialog target={store.removeTarget} />{/if}
   {#if store.settingsOpen}<SettingsDialog />{/if}
+  {#if store.booted && store.env && !store.env.settings.welcomed && !store.flathubOpen && !store.localFile}<Welcome />{/if}
+  {#if store.flathubOpen}<FlathubDialog />{/if}
   {#if store.localFile}
     {#if isAppImage(store.localFile)}<AppImageDialog path={store.localFile} />{:else}<PackageFileDialog path={store.localFile} />{/if}
   {/if}

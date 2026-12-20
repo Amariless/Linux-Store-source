@@ -96,7 +96,7 @@
   <section class="hero">
     <div>
       <h1 class="page-title">{t("Explorar")}</h1>
-      <p class="muted">{t("Apps de los repositorios oficiales de {distro} y de Flathub, con firmas verificadas.", { distro })}</p>
+      <p class="muted">{store.available.includes("flatpak") ? t("Apps de los repositorios oficiales de {distro} y de Flathub, con firmas verificadas.", { distro }) : t("Apps de los repositorios oficiales de {distro}, con firmas verificadas.", { distro })}</p>
     </div>
     <SourceFilter />
   </section>

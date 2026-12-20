@@ -172,7 +172,7 @@ fn desktop_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Tamaño de un archivo o carpeta (sin seguir enlaces).
-fn size_of(p: &Path) -> u64 {
+pub(crate) fn size_of(p: &Path) -> u64 {
     let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
     if !m.is_dir() {
         return m.len();
@@ -199,7 +199,7 @@ fn size_of(p: &Path) -> u64 {
 /// Nombres con los que una app guarda sus datos: (nombre, fiable). Los que
 /// salen de la clase de ventana o del id son fiables; los del nombre visible,
 /// no tanto (otro programa puede llamarse igual).
-fn data_names(keys: &[std::collections::HashMap<String, String>], desktop_ids: &[String], display: &str) -> Vec<(String, bool)> {
+pub(crate) fn data_names(keys: &[std::collections::HashMap<String, String>], desktop_ids: &[String], display: &str) -> Vec<(String, bool)> {
     let mut v: Vec<(String, bool)> = Vec::new();
     let mut add = |n: &str, strong: bool| {
         let n = n.trim();
@@ -229,7 +229,7 @@ fn data_names(keys: &[std::collections::HashMap<String, String>], desktop_ids: &
 }
 
 /// Carpetas que nunca son de una sola app.
-const SHARED_DIRS: &[&str] = &[
+pub(crate) const SHARED_DIRS: &[&str] = &[
     "applications", "icons", "trash", "flatpak", "autostart", "systemd", "fontconfig", "fonts", "gtk-2.0", "gtk-3.0", "gtk-4.0", "dconf",
     "mime", "menus", "themes", "pulse", "pipewire", "wireplumber", "environment.d", "user-places.xbel", "recently-used.xbel", "kde",
     "kde.org", "kdeconnect", "plasma", "kwin", "konsole", "dolphin", "baloo", "keyrings", "gnupg", "nvim", "vim", "fish", "bash", "zsh",

@@ -192,10 +192,21 @@ fn parse_installed(out: &str, auto: &HashSet<(String, String)>) -> Vec<Installed
 }
 
 pub fn build_install(apt_get: &str, pkg: &str) -> CommandSpec {
-    root_apt(apt_get, &["install", "-y", "-q", "-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "--", pkg])
+    changes(root_apt(apt_get, &["install", "-y", "-q"])).arg("--").arg(pkg)
+}
+/// Además de los archivos del programa, repone los de /etc que falten.
+pub fn build_repair(apt_get: &str, pkgs: &[String]) -> CommandSpec {
+    let c = changes(root_apt(apt_get, &["install", "--reinstall", "-y", "-q", "-o", "Dpkg::Options::=--force-confmiss"])).arg("--");
+    pkgs.iter().fold(c, |c, p| c.arg(p))
 }
 pub fn build_remove(apt_get: &str, pkg: &str) -> CommandSpec {
     root_apt(apt_get, &["remove", "-y", "-q", "-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "--", pkg])
+}
+/// Opciones de todo lo que instala o actualiza. Los ajustes de /etc que hayas
+/// cambiado se quedan: sin decirlo, dpkg lo pregunta por la terminal, que aquí
+/// no existe, y la actualización se queda a medias.
+fn changes(c: CommandSpec) -> CommandSpec {
+    ["-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"].into_iter().fold(c, |c, a| c.arg(a))
 }
 fn root_apt(apt_get: &str, args: &[&str]) -> CommandSpec {
     let mut c = CommandSpec::new(apt_get, args).root();
@@ -495,15 +506,37 @@ impl Source for Apt {
         Ok(vec![build_remove(&self.apt_get()?, id)])
     }
 
+    fn repair_steps(&self, id: &str, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
+        if !valid_deb_name(id) {
+            return Err(tr!("Nombre de paquete no válido: {id}", id = id));
+        }
+        let ag = self.apt_get()?;
+        let dq = system_bin("dpkg-query").ok_or_else(|| tr!("dpkg-query no está instalado"))?;
+        let (_, rows, _) = run_capture(&CommandSpec::new(dq, &["-W", "-f=${Package}\t${source:Package}\t${source:Version}\n"]))?;
+        let pkgs = same_build(id, &rows, valid_deb_name);
+        // Si la versión instalada ya no está en ningún repositorio, APT no hace
+        // nada y termina sin error: se comprueba antes.
+        let mut sim = CommandSpec::new(ag.as_str(), &["-s", "-q", "-o", "Debug::NoLocking=1", "install", "--reinstall", "--"]);
+        sim = pkgs.iter().fold(sim, |c, p| c.arg(p));
+        let (code, out, err) = run_capture(&sim)?;
+        if code != 0 {
+            return Err(err);
+        }
+        if !out.lines().any(|l| l.strip_prefix("Inst ").is_some_and(|r| r.split_whitespace().next() == Some(id))) {
+            return Err(tr!("«{id}» no está en los repositorios con esta versión: no se puede volver a descargar desde aquí.", id = id));
+        }
+        Ok(vec![build_repair(&ag, &pkgs)])
+    }
+
     fn update_steps(&self, id: Option<&str>, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
         let ag = self.apt_get()?;
         match id {
             None => Ok(vec![
                 root_apt(&ag, &["update", "-q", "-o", "APT::Status-Fd=1"]),
-                root_apt(&ag, &["upgrade", "-y", "-q", "-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0"]),
+                changes(root_apt(&ag, &["upgrade", "-y", "-q"])),
             ]),
             Some(id) if valid_deb_name(id) => {
-                Ok(vec![root_apt(&ag, &["install", "--only-upgrade", "-y", "-q", "-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "--", id])])
+                Ok(vec![changes(root_apt(&ag, &["install", "--only-upgrade", "-y", "-q"])).arg("--").arg(id)])
             }
             Some(id) => Err(tr!("Nombre de paquete no válido: {id}", id = id)),
         }
@@ -554,7 +587,7 @@ mod tests {
             build_install("/usr/bin/apt-get", "vlc").argv(),
             vec![
                 "/usr/bin/pkexec", "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "install", "-y", "-q", "-o",
-                "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "--", "vlc"
+                "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "--", "vlc"
             ]
         );
         let a = Apt { apt_get: Some("/usr/bin/apt-get".into()), apt_cache: None };

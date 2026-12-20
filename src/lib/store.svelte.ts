@@ -31,8 +31,28 @@ class Store {
   sources = $state<SourceKind[]>([]);
   detail = $state<{ source: SourceKind; id: string } | null>(null);
   installTarget = $state<AppEntry | null>(null);
+  repairTarget = $state<{ source: SourceKind; id: string; name: string; scope: Scope | null } | null>(null);
+  resetTarget = $state<{ source: SourceKind; id: string; name: string } | null>(null);
   removeTarget = $state<{ source: SourceKind; id: string; name: string; scope: Scope | null } | null>(null);
   settingsOpen = $state(false);
+  /** Diálogo «Activar Flathub». */
+  flathubOpen = $state(false);
+  /** Flatpak se está instalando para después añadir Flathub. */
+  #flathubAfter: SourceKind | null = null;
+
+  /** Activa Flathub: primero flatpak, si falta, y después el repositorio. */
+  async setupFlathub(native: SourceKind | null) {
+    if (native) {
+      await api.install(native, "flatpak", null);
+      this.#flathubAfter = native;
+    } else await this.#addFlathub();
+  }
+  async #addFlathub() {
+    await api.flathubAdd();
+    this.env = await api.env();
+    this.showToast(t("Flathub está activado. Sus apps aparecen en un momento."));
+    await api.refresh(false);
+  }
   /** Archivo que se está revisando para instalar (AppImage o paquete). */
   localFile = $state<string | null>(null);
 
@@ -275,9 +295,13 @@ class Store {
       this.jobs[ev.id] = { ...ev, line: null, startedAt: prev?.startedAt ?? Date.now(), progress: ev.progress ?? prev?.progress ?? null };
       if (ev.kind !== "remove" && ev.finished.length) this.#applied(ev.source, ev.finished);
       if (ev.state === "done") {
-        const msg = ev.kind === "install" ? t("{name}: instalado", { name: ev.name }) : ev.kind === "remove" ? t("{name}: desinstalado", { name: ev.name }) : t("{name}: actualizado", { name: ev.name });
+        const msg = ev.kind === "install" ? t("{name}: instalado", { name: ev.name }) : ev.kind === "remove" ? t("{name}: desinstalado", { name: ev.name }) : ev.kind === "repair" ? t("{name}: reparado", { name: ev.name }) : t("{name}: actualizado", { name: ev.name });
         this.showToast(msg);
         if (ev.kind === "update") this.checkUpdates(ev.source);
+        if (ev.kind === "install" && ev.target === "flatpak" && ev.source === this.#flathubAfter) {
+          this.#flathubAfter = null;
+          this.#addFlathub().catch((e) => this.showToast(String(e), "error"));
+        }
       } else if (ev.state === "failed") {
         // Lo que se llegó a actualizar, y lo que no, según el gestor.
         if (ev.kind === "update") this.checkUpdates(ev.source);

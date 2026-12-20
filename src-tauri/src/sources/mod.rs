@@ -52,6 +52,8 @@ pub trait Source: Send + Sync {
     fn remove_steps(&self, id: &str, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
     /// `id = None` = actualizar todo lo de esta fuente.
     fn update_steps(&self, id: Option<&str>, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
+    /// Vuelve a instalar la misma versión, sin tocar los datos ni los ajustes.
+    fn repair_steps(&self, id: &str, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
     /// Archivos `.desktop` de los paquetes instalados indicados, para
     /// reconocer apps sin AppStream (repos de terceros, AUR). Por defecto
     /// ninguno.
@@ -112,6 +114,20 @@ pub fn desktop_paths<'a>(files: impl Iterator<Item = &'a str>) -> Vec<PathBuf> {
             (name.ends_with(".desktop") && !name.contains('/') && crate::launch::valid_desktop_id(name)).then(|| PathBuf::from("/").join(rel))
         })
         .collect()
+}
+
+/// Paquetes instalados que salen del mismo código y versión que `id` (con él
+/// el primero): gimp y gimp-data, vlc y sus complementos… Reparar solo el
+/// principal dejaría rotos los archivos de los demás. `rows` son líneas
+/// «nombre, origen, versión» separadas por tabuladores.
+pub fn same_build(id: &str, rows: &str, valid: fn(&str) -> bool) -> Vec<String> {
+    let rows: Vec<Vec<&str>> = rows.lines().map(|l| l.split('\t').map(str::trim).collect()).filter(|r: &Vec<&str>| r.len() == 3 && !r[1].is_empty()).collect();
+    let mut out = vec![id.to_string()];
+    if let Some(me) = rows.iter().find(|r| r[0] == id) {
+        out.extend(rows.iter().filter(|r| r[0] != id && r[1..] == me[1..] && valid(r[0])).map(|r| r[0].to_string()));
+    }
+    out.dedup();
+    out
 }
 
 /// Busca "n/m" (también "(n/m)" o "[n/m]") en una línea.
@@ -265,6 +281,29 @@ pub fn truthy(v: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Para probar en un contenedor: LS_PKG=vlc, con vlc instalado. Solo
+    /// escribe la orden, no la ejecuta.
+    #[test]
+    #[ignore]
+    fn reparar_en_este_sistema() {
+        let id = std::env::var("LS_PKG").expect("LS_PKG");
+        let all: Vec<Box<dyn Source>> = vec![Box::new(apt::Apt::new()), Box::new(dnf::Dnf::new()), Box::new(pacman::Pacman::new())];
+        for s in all.iter().filter(|s| s.available()) {
+            for c in s.repair_steps(&id, &ActionOptions { scope: None }).unwrap() {
+                println!("ORDEN {}", c.argv().join(" "));
+            }
+        }
+    }
+
+    #[test]
+    fn reparar_con_sus_hermanos() {
+        let rows = "gimp-data\tgimp\t2.10-3\ngimp\tgimp\t2.10-3\nlibgimp2.0\tgimp\t2.10-3\ngimp-viejo\tgimp\t2.8-1\nvlc\tvlc\t2.10-3\n-mala\tgimp\t2.10-3\nsin-origen\t\t1\n";
+        let ok = crate::exec::valid_deb_name;
+        assert_eq!(same_build("gimp", rows, ok), ["gimp", "gimp-data", "libgimp2.0"]);
+        assert_eq!(same_build("sin-origen", rows, ok), ["sin-origen"]);
+        assert_eq!(same_build("otro", rows, ok), ["otro"]);
+    }
 
     #[test]
     fn fracciones_y_porcentajes() {

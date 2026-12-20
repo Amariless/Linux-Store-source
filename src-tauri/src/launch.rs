@@ -74,12 +74,48 @@ fn command(t: &Target) -> Result<Command, String> {
     }
 }
 
+/// Variables que pone el AppImage para sí mismo y no llevan su ruta dentro.
+const APPIMAGE_ENV: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "GDK_BACKEND", "APPIMAGE_EXTRACT_AND_RUN"];
+
+/// Quita de una lista «a:b:c» las rutas que están dentro de `dir`.
+fn outside(list: &str, dir: &str) -> Option<String> {
+    let left: Vec<&str> = list.split(':').filter(|p| !p.is_empty() && !p.starts_with(dir)).collect();
+    (!left.is_empty()).then(|| left.join(":"))
+}
+
+/// Una variable como era antes de que el AppImage metiera sus carpetas.
+pub fn system_env(key: &str) -> Option<String> {
+    let v = std::env::var(key).ok()?;
+    match std::env::var("APPDIR") {
+        Ok(dir) if !dir.is_empty() => outside(&v, &dir),
+        _ => Some(v),
+    }
+}
+
+/// Si Linux Store corre como AppImage, lo que abre no debe heredar sus
+/// bibliotecas ni sus rutas: son de otra versión de GTK y dejan de existir al
+/// cerrar la tienda.
+pub fn without_appimage(c: &mut Command) {
+    let Some(dir) = std::env::var("APPDIR").ok().filter(|d| !d.is_empty()) else { return };
+    for (k, v) in std::env::vars() {
+        if APPIMAGE_ENV.contains(&k.as_str()) {
+            c.env_remove(k);
+        } else if v.contains(&dir) {
+            match outside(&v, &dir) {
+                Some(v) => c.env(k, v),
+                None => c.env_remove(k),
+            };
+        }
+    }
+}
+
 /// Abre la app y no espera a que se cierre.
 pub fn launch(t: &Target) -> Result<(), String> {
     let mut c = command(t)?;
     for k in OWN_ENV.lock().unwrap().iter() {
         c.env_remove(k);
     }
+    without_appimage(&mut c);
     if let Some(home) = std::env::var_os("HOME") {
         c.current_dir(home);
     }
@@ -99,6 +135,13 @@ pub fn launch(t: &Target) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lo_que_se_abre_no_hereda_el_appimage() {
+        let d = "/tmp/.mount_LinuxAbc";
+        assert_eq!(outside("/tmp/.mount_LinuxAbc/usr/share:/usr/share::/usr/local/share", d).as_deref(), Some("/usr/share:/usr/local/share"));
+        assert_eq!(outside("/tmp/.mount_LinuxAbc//usr/lib/gtk-3.0", d), None);
+    }
 
     #[test]
     fn ids_de_lanzador() {

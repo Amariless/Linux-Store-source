@@ -20,7 +20,8 @@ fn base_of(url: &str) -> Option<&'static str> {
     [BASE, LEGACY_BASE].into_iter().find(|b| url.starts_with(b))
 }
 const PUBKEY: &str = include_str!("../updater.pub");
-const MAX_BINARY: u64 = 128 * 1024 * 1024;
+/// El AppImage trae WebKit dentro: ronda los 80 MB.
+const MAX_BINARY: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
@@ -75,6 +76,11 @@ pub fn parse(v: &serde_json::Value, platform: &str) -> Option<Release> {
     })
 }
 
+/// Cada forma de instalarla se actualiza con su propio archivo.
+fn platform(appimage: bool) -> String {
+    format!("linux-{}{}", std::env::consts::ARCH, if appimage { "-appimage" } else { "" })
+}
+
 /// Versión nueva publicada, si la hay.
 pub fn check() -> Result<Option<Release>, String> {
     if PUBKEY.trim().is_empty() {
@@ -82,7 +88,7 @@ pub fn check() -> Result<Option<Release>, String> {
     }
     let body = crate::http::get_bytes_from(&format!("{BASE}latest/download/latest.json"), BASE, 256 * 1024)?;
     let v = serde_json::from_slice(&body).map_err(|e| tr!("Respuesta inválida: {e}", e = e))?;
-    Ok(parse(&v, &format!("linux-{}", std::env::consts::ARCH)).filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
+    Ok(parse(&v, &platform(crate::appimage::own().is_some())).filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
 }
 
 /// Clave y firma van en base64 del texto de minisign (formato de Tauri).
@@ -153,13 +159,13 @@ fn apply(data: &[u8], r: &Release, pubkey: &str, exe: &Path, fallback: &Path) ->
 }
 
 pub fn install() -> Result<Installed, String> {
-    if std::env::var_os("APPIMAGE").is_some() {
-        return Err(tr!("Esta copia es un AppImage: descarga el nuevo para actualizarla."));
-    }
     let r = check()?.ok_or_else(|| tr!("Ya tienes la última versión."))?;
     let base = base_of(&r.url).ok_or_else(|| tr!("URL no permitida: {url}", url = r.url))?;
     let data = crate::http::get_bytes_from(&r.url, base, MAX_BINARY)?;
-    let exe = tauri::process::current_binary(&tauri::Env::default()).map_err(|e| e.to_string())?;
+    let exe = match crate::appimage::own() {
+        Some(p) => p,
+        None => std::env::current_exe().map_err(|e| e.to_string())?,
+    };
     apply(&data, &r, PUBKEY, &exe, &crate::paths::cache_dir().join("update"))
 }
 

@@ -114,6 +114,16 @@ impl Meter {
         }
     }
 
+    /// Un plan sin nombres (un solo paquete): avanza con el total.
+    pub fn single(&mut self, done: f32) {
+        if let [i] = self.items.as_mut_slice() {
+            if i.name.is_empty() {
+                i.done = i.done.max(done);
+                i.told = true;
+            }
+        }
+    }
+
     /// Los primeros `n` del plan ya están (puede haber nombres repetidos).
     pub fn first_done(&mut self, n: usize) {
         self.items.iter_mut().take(n).for_each(|i| i.done = 1.0);

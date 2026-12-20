@@ -22,6 +22,8 @@
     padding: 14px;
     align-items: center;
     animation: fade 300ms var(--ease) both;
+    /* Sin sombra: sin GPU, WebKit la dejaba pintada al quitar el esqueleto. */
+    box-shadow: none;
   }
   @keyframes fade {
     from {

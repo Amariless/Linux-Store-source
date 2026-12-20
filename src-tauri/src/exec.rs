@@ -85,7 +85,7 @@ impl CommandSpec {
         // Lo justo para Flatpak de usuario y para que polkit sepa de qué sesión
         // viene la petición. Nada de LD_PRELOAD ni similares.
         for k in ["HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_DIRS"] {
-            if let Ok(v) = std::env::var(k) {
+            if let Some(v) = crate::launch::system_env(k) {
                 c.env(k, v);
             }
         }

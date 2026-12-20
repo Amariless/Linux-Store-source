@@ -28,6 +28,7 @@ pub mod model;
 pub mod paths;
 pub mod perf;
 pub mod pgp;
+pub mod repair;
 pub mod reviews;
 pub mod selfupdate;
 pub mod settings;
@@ -263,15 +264,24 @@ pub fn run() {
             commands::app_update_check,
             commands::app_update_install,
             commands::app_restart,
+            commands::own_appimage,
             commands::app_detail,
             commands::prefetch_detail,
             commands::app_reviews,
             commands::review_submit,
             commands::review_remove,
             commands::plan_install,
+            commands::flathub_plan,
+            commands::flathub_add,
             commands::install,
             commands::remove,
             commands::update,
+            commands::repair_plan,
+            commands::repair,
+            commands::reset_plan,
+            commands::reset_data,
+            commands::restore_backup,
+            commands::discard_backup,
             commands::list_installed,
             commands::list_local_apps,
             commands::launch_local,

@@ -17,6 +17,9 @@ pub struct Settings {
     /// Modo ligero: según el equipo, siempre o nunca.
     #[serde(default)]
     pub performance: crate::perf::Performance,
+    /// Ya se ha visto la bienvenida.
+    #[serde(default)]
+    pub welcomed: bool,
 }
 
 fn yes() -> bool {
@@ -29,7 +32,7 @@ fn default_scope() -> FlatpakScope {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default() }
+        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), welcomed: false }
     }
 }
 
