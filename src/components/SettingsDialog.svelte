@@ -2,9 +2,11 @@
   import { api, type Settings, type VerifyReport } from "../lib/api";
   import { SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
-  import { setLocale, t } from "../lib/i18n.svelte";
+  import { i18n, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
+  import LanguageSelect from "./LanguageSelect.svelte";
   import Modal from "./Modal.svelte";
+  import ThemePicker from "./ThemePicker.svelte";
 
   let reports = $state<Record<string, VerifyReport> | null>(null);
   $effect(() => {
@@ -15,22 +17,7 @@
   });
   const close = () => (store.settingsOpen = false);
 
-  /** Guarda los ajustes. Si no se puede, se dice y se vuelve a lo anterior. */
-  async function save(change: Partial<Settings>) {
-    if (!store.env) return;
-    const before = $state.snapshot(store.env.settings);
-    store.env.settings = { ...before, ...change };
-    try {
-      const r = await api.setSettings($state.snapshot(store.env.settings));
-      store.env.language = r.language;
-      store.env.light = r.light;
-      document.documentElement.classList.toggle("lite", r.light);
-      return r;
-    } catch (e) {
-      store.env.settings = before;
-      store.showToast(String(e), "error");
-    }
-  }
+  const save = (change: Partial<Settings>) => store.saveSettings(change);
 
   async function reload() {
     try {
@@ -41,12 +28,8 @@
     }
   }
 
-  async function setLanguage(code: string) {
-    const r = await save({ language: code === "auto" ? null : code });
-    if (!r) return;
-    await setLocale(r.language);
-    reports = await api.verify();
-  }
+  // Los avisos de cada fuente vienen en el idioma anterior.
+  const relabel = async () => (reports = await api.verify());
   const MODES = $derived<{ id: Settings["performance"]; label: string }[]>([
     { id: "auto", label: t("Automático") },
     { id: "light", label: t("Ligero") },
@@ -56,15 +39,16 @@
 
 <Modal onclose={close} width={560}>
   <h2>Linux Store <span class="ver">{store.env?.version}</span></h2>
-  <p class="muted">{store.env?.distro.name} · {t("familia {family}", { family: store.env?.distro.family })} · {store.env?.distro.desktop || t("escritorio desconocido")}</p>
+  <p class="muted">{store.env?.distro.name}{store.env?.distro.family === "other" ? "" : ` · ${t("familia {family}", { family: store.env?.distro.family })}`} · {store.env?.distro.desktop || t("escritorio desconocido")}</p>
 
   <h3><label for="lang">{t("Idioma")}</label></h3>
-  <select id="lang" class="select" value={store.env?.settings.language ?? "auto"} onchange={(e) => setLanguage(e.currentTarget.value)}>
-    <option value="auto">{t("El del sistema")}</option>
-    {#each store.env?.languages ?? [] as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
-  </select>
+  <LanguageSelect id="lang" onchange={relabel} />
+
+  <h3 id="theme-h">{t("Tema")}</h3>
+  <ThemePicker labelledby="theme-h" />
 
   <h3>{t("Fuentes y verificación de firmas")}</h3>
+  {#if store.env?.distro.immutable}<p class="muted small gap">{t("El sistema de {distro} es de solo lectura: aquí las apps se instalan con Flatpak, no con el gestor de la distro.", { distro: store.env.distro.name })}</p>{/if}
   <div class="sources">
     {#each store.env?.sources ?? [] as s}
       {@const r = reports?.[s.kind]}
@@ -78,7 +62,7 @@
           {:else}<span class="bad"><Icon name="warn" size={16} />{t("Bloqueado")}</span>{/if}
         </div>
         {#if s.available}
-          <p class="muted small">{s.status.count ? t("{n} entradas en el índice", { n: s.status.count.toLocaleString() }) : t("Comprobando el catálogo…")}{s.status.count && s.status.state === "loading" ? ` · ${t("actualizando…")}` : ""}{s.status.error ? ` · ${s.status.error}` : ""}</p>
+          <p class="muted small">{s.status.count ? t("{n} entradas en el índice", { n: s.status.count.toLocaleString(i18n.locale) }) : t("Comprobando el catálogo…")}{s.status.count && s.status.state === "loading" ? ` · ${t("actualizando…")}` : ""}{s.status.error ? ` · ${s.status.error}` : ""}</p>
         {/if}
         {#if s.kind === "flatpak" && (store.env?.flathub === "no-flatpak" || store.env?.flathub === "no-remote")}
           <button class="btn small tonal" onclick={() => ((store.flathubOpen = true), close())}>{t("Activar Flathub")}</button>
@@ -141,16 +125,6 @@
     font-size: 14px;
     margin: 20px 0 10px;
   }
-  .select {
-    height: 40px;
-    min-width: 240px;
-    padding: 0 14px;
-    border-radius: 12px;
-    border: 1px solid var(--outline-variant);
-    background: var(--surface-container);
-    color: var(--on-surface);
-    font: inherit;
-  }
   .sources {
     display: grid;
     gap: 8px;
@@ -172,6 +146,9 @@
   }
   .small {
     font-size: 12px;
+  }
+  .gap {
+    margin-bottom: 10px;
   }
   .ok,
   .bad {

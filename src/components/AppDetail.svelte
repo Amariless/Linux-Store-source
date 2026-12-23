@@ -2,7 +2,7 @@
   import { t, tn } from "../lib/i18n.svelte";
   import { fade, fly, scale } from "svelte/transition";
   import { api, mediaUrl, type AppDetail, type SourceKind } from "../lib/api";
-  import { bytes, categoryLabel, SOURCE_SHORT } from "../lib/format";
+  import { bytes, categoryLabel, SOURCE_ORDER, SOURCE_SHORT } from "../lib/format";
   import { dragScroll, glideTo } from "../lib/scroll";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
@@ -59,9 +59,8 @@
 
   // La misma app en cada fuente: se puede cambiar de paquete (qué se instala y
   // de qué paquete son las reseñas). Orden fijo para que no bailen al cambiar.
-  const order: Record<string, number> = { pacman: 0, apt: 0, dnf: 0, flatpak: 1 };
   const packages = $derived(
-    d ? [{ ...d.entry, current: true }, ...d.alternatives.map((a) => ({ ...a, current: false }))].sort((a, b) => (order[a.source] ?? 2) - (order[b.source] ?? 2)) : [],
+    d ? [{ ...d.entry, current: true }, ...d.alternatives.map((a) => ({ ...a, current: false }))].sort((a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source]) : [],
   );
   const loadingOther = $derived(!!d && (d.entry.source !== source || d.entry.id !== id));
   const installed = $derived(!!d && (d.entry.installed || !!d.installed_version));
@@ -230,11 +229,11 @@
               </dd>
             {/if}
           </dl>
-          {#if installed && !job}
+          {#if installed && !job && (d.can_open || (d.entry.repo !== "local" && d.entry.source !== "snap"))}
             {@const me = { source: d.entry.source, id: d.entry.id, name: d.entry.name }}
             <div class="care">
               <h3>{t("Si no funciona bien")}</h3>
-              {#if d.entry.repo !== "local"}
+              {#if d.entry.repo !== "local" && me.source !== "snap"}
                 <button class="btn tonal small" onclick={() => (store.repairTarget = { ...me, scope: null })}><Icon name="tool" size={16} />{t("Reparar")}</button>
               {/if}
               {#if d.can_open}
@@ -451,8 +450,11 @@
   :global(html.pi) .pkg.alt.flatpak:hover {
     color: var(--primary-badge);
   }
-  :global(html.pi) .pkg.alt:is(.pacman, .apt, .dnf):hover {
+  :global(html.pi) .pkg.alt:is(.pacman, .apt, .dnf, .zypper):hover {
     color: var(--tertiary-badge);
+  }
+  :global(html.pi) .pkg.alt.snap:hover {
+    color: var(--secondary-badge);
   }
   .detail.switching .scroll {
     opacity: 0.7;

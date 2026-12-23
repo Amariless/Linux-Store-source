@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
   import { api, type AppEntry, type SortOrder } from "../lib/api";
-  import { CATEGORIES, categoryLabel } from "../lib/format";
+  import { CATEGORIES, categoryLabel, isNative } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import CardGrid from "../components/CardGrid.svelte";
   import Icon from "../components/Icon.svelte";
@@ -96,7 +96,7 @@
   <section class="hero">
     <div>
       <h1 class="page-title">{t("Explorar")}</h1>
-      <p class="muted">{store.available.includes("flatpak") ? t("Apps de los repositorios oficiales de {distro} y de Flathub, con firmas verificadas.", { distro }) : t("Apps de los repositorios oficiales de {distro}, con firmas verificadas.", { distro })}</p>
+      <p class="muted">{!store.available.some(isNative) ? t("Apps de Flathub, con firmas verificadas.") : store.available.includes("flatpak") ? t("Apps de los repositorios oficiales de {distro} y de Flathub, con firmas verificadas.", { distro }) : t("Apps de los repositorios oficiales de {distro}, con firmas verificadas.", { distro })}</p>
     </div>
     <SourceFilter />
   </section>

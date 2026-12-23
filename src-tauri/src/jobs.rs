@@ -299,7 +299,7 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
             Ok(c) => c,
             Err(e) => return fail("failed", e),
         };
-        if code != 0 {
+        if !job.source.succeeded(code) {
             let msg = if step.privileged { pkexec_error(code) } else { None }.unwrap_or_else(|| {
                 let t = tail.join("\n");
                 if t.is_empty() {

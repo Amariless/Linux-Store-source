@@ -11,12 +11,14 @@
   let failed = $state<string | null>(null);
   let onlyApps = $state(true);
   let seq = 0;
+  let extra = $state(0);
 
   $effect(() => {
     const q = store.query.trim();
     const srcs = $state.snapshot(store.sources);
     store.catalogTick;
     store.installedTick;
+    extra;
     const my = ++seq;
     if (!q) {
       results = [];
@@ -34,6 +36,19 @@
       }
       if (my === seq) searched = q;
     }, 40);
+    return () => clearTimeout(t);
+  });
+
+  // La Snap Store no da su catálogo entero: lo que falte se le pide cuando se
+  // deja de teclear, y los resultados se repiten si trae algo.
+  $effect(() => {
+    const q = store.query.trim();
+    const srcs = $state.snapshot(store.sources);
+    if (q.length < 3 || !store.available.includes("snap")) return;
+    const t = setTimeout(async () => {
+      const found = await api.searchOnline(q, srcs).catch(() => false);
+      if (found && q === store.query.trim()) extra++;
+    }, 600);
     return () => clearTimeout(t);
   });
 

@@ -97,6 +97,7 @@
   // Ctrl+F / "/" enfocan la búsqueda.
   function onKey(e: KeyboardEvent) {
     const typing = (e.target as HTMLElement)?.closest("input, textarea");
+    if (store.welcoming) return;
     if ((e.ctrlKey && e.key.toLowerCase() === "f") || (!typing && e.key === "/")) {
       e.preventDefault();
       searchEl?.focus();
@@ -136,7 +137,8 @@
 
   <div class="brand">Linux Store</div>
 
-  <nav class="tabs">
+  <!-- En la bienvenida solo quedan los botones de la ventana (y arrastrarla). -->
+  <nav class="tabs" class:off={store.welcoming} inert={store.welcoming}>
     <div class="indicator" style="transform:translateX({ind.x}px);width:{ind.w}px"></div>
     {#each tabs as tab, i}
       <button
@@ -172,7 +174,7 @@
     {/each}
   </nav>
 
-  <label class="search no-drag" class:active={!!(gh ? store.ghInput : store.query).trim()}>
+  <label class="search no-drag" class:off={store.welcoming} inert={store.welcoming} class:active={!!(gh ? store.ghInput : store.query).trim()}>
     <Icon name="search" size={17} />
     <input bind:this={searchEl} bind:value={() => (gh ? store.ghInput : store.query), (v) => (gh ? (store.ghInput = v) : (store.query = v))} oninput={onSearchInput} onfocus={onSearchInput} onkeydown={onSearchKey} placeholder={gh ? t("Buscar en GitHub…") : t("Buscar apps…")} aria-label={gh ? t("Buscar en GitHub…") : t("Buscar apps")} spellcheck="false" />
   </label>
@@ -220,6 +222,9 @@
     padding: 3px;
     border-radius: 999px;
     background: var(--surface-container);
+  }
+  .off {
+    visibility: hidden;
   }
   .indicator {
     position: absolute;

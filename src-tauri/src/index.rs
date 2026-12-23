@@ -256,9 +256,14 @@ pub fn poorly_rated(e: &AppEntry) -> bool {
 }
 
 /// ¿`a` debe representar a la app antes que `b`? Instalado, mejor
-/// valorado y, si empatan, nativo antes que Flatpak.
+/// valorado y, si empatan, nativo antes que Flatpak y este antes que snap.
 fn preferred(a: &AppEntry, b: &AppEntry) -> bool {
-    (a.installed, score(a), a.source != "flatpak") > (b.installed, score(b), b.source != "flatpak")
+    let order = |e: &AppEntry| match e.source.as_str() {
+        "flatpak" => 1,
+        "snap" => 0,
+        _ => 2,
+    };
+    (a.installed, score(a), order(a)) > (b.installed, score(b), order(b))
 }
 
 /// Una tarjeta por app: la misma app en varias fuentes se junta en la
@@ -414,6 +419,14 @@ impl Index {
         Ok(())
     }
 
+    /// Añade apps encontradas en la tienda de una fuente, sin tocar el resto.
+    pub fn add_found(&mut self, source: &str, entries: &[AppEntry]) -> rusqlite::Result<()> {
+        self.conn.execute_batch(SEEN)?;
+        self.import_batch(source, entries)?;
+        self.compute_groups();
+        Ok(())
+    }
+
     /// El catálogo ha llegado entero: se quita lo que ya no está en él.
     pub fn finish_import(&mut self, source: &str) -> rusqlite::Result<()> {
         let n = self.conn.execute(
@@ -543,7 +556,7 @@ impl Index {
                -- Paquete que representa a la app (y el que se abre): el
                -- instalado; si no, el mejor valorado; si empatan, el nativo.
                WINDOW w AS (PARTITION BY COALESCE(a.grp, a.uid)
-                            ORDER BY (i.uid IS NULL), {SCORE} DESC, (a.source='flatpak'), a.uid)
+                            ORDER BY (i.uid IS NULL), {SCORE} DESC, (CASE a.source WHEN 'flatpak' THEN 1 WHEN 'snap' THEN 2 ELSE 0 END), a.uid)
              )
              SELECT a.source, a.id, a.name, a.summary, a.version, a.category, a.icon, a.repo, a.desktop, a.pop, a.keywords, a.appstream_id, a.any_inst, a.grp, a.rating, a.rating_n, a.srcs
              FROM r a WHERE a.rn=1
@@ -900,6 +913,9 @@ pub fn rating_keys(source: &str, id: &str, asid: Option<&str>, launchable: Optio
     if source == "flatpak" {
         add(id.to_string());
         add(format!("{id}.desktop"));
+    } else if source == "snap" {
+        // `io.snapcraft.nombre-id`: solo los votos del propio snap.
+        launchable.into_iter().for_each(|l| add(l.to_string()));
     } else {
         if let Some(a) = asid {
             add(a.to_string());

@@ -34,6 +34,9 @@ pub fn resolve(source: &str, id: &str, launchable: Option<&str>) -> Option<Targe
     if source == "flatpak" {
         return valid_flatpak_id(id).then(|| Target::Flatpak(id.to_string()));
     }
+    if source == "snap" {
+        return snap_launcher(id).map(Target::Desktop);
+    }
     let own = format!("{id}.desktop");
     for name in launchable.into_iter().chain(std::iter::once(own.as_str())) {
         if !valid_desktop_id(name) {
@@ -47,6 +50,21 @@ pub fn resolve(source: &str, id: &str, launchable: Option<&str>) -> Option<Targe
         }
     }
     None
+}
+
+/// snapd exporta cada lanzador como «paquete_programa.desktop».
+fn snap_launcher(id: &str) -> Option<PathBuf> {
+    if !crate::sources::snap::valid_snap_name(id) {
+        return None;
+    }
+    let dir = PathBuf::from(crate::sources::snap::DESKTOP_DIR);
+    let main = dir.join(format!("{id}_{id}.desktop"));
+    if main.is_file() {
+        return Some(main);
+    }
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+    all.sort();
+    all.into_iter().find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| valid_desktop_id(n) && n.starts_with(&format!("{id}_"))))
 }
 
 fn command(t: &Target) -> Result<Command, String> {

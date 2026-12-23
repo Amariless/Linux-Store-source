@@ -128,6 +128,8 @@ pub struct EnvInfo {
     settings: Settings,
     /// Idioma en uso (el elegido o el del sistema).
     language: &'static str,
+    /// El del sistema, para enseñarlo en «Automático».
+    system_language: &'static str,
     languages: Vec<crate::i18n::Language>,
     /// Modo ligero activo (elegido o por el equipo).
     light: bool,
@@ -160,6 +162,7 @@ pub async fn get_env(state: St<'_>) -> Result<EnvInfo, String> {
             flathub: flathub_state(),
             settings,
             language: crate::i18n::current(),
+            system_language: crate::i18n::system_language(),
             languages: crate::i18n::languages(),
         })
     })
@@ -167,14 +170,47 @@ pub async fn get_env(state: St<'_>) -> Result<EnvInfo, String> {
 }
 
 #[tauri::command]
-pub async fn get_theme(mode: String) -> Result<crate::theme::Theme, String> {
-    blocking(move || Ok(crate::theme::load(&mode))).await
+pub async fn get_theme(app: AppHandle, state: St<'_>, mode: String, choice: Option<crate::theme::Choice>) -> Result<crate::theme::Theme, String> {
+    use crate::{desktop_colors, theme};
+    // Con `choice`, la muestra de un tema que aún no se ha elegido.
+    let choice = choice.unwrap_or(state.settings.lock().unwrap().theme);
+    blocking(move || {
+        let web = mode != "light";
+        let name = |dark: bool| if dark { "dark" } else { "light" };
+        Ok(match choice {
+            theme::Choice::Light => theme::load("light"),
+            theme::Choice::Dark => theme::load("dark"),
+            theme::Choice::Auto if theme::has_scheme() => theme::load(&mode),
+            theme::Choice::Auto => theme::load(name(desktop_colors::dark(web))),
+            theme::Choice::System => {
+                let dark = desktop_colors::dark(web);
+                theme::from_desktop(&desktop_colors::load(&app, dark), dark)
+            }
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn search(state: St<'_>, query: String, sources: Vec<String>) -> Result<Vec<AppEntry>, String> {
     let st = state.inner().clone();
     blocking(move || st.index.lock().unwrap().search(&query, &sources, 80).map_err(db)).await
+}
+
+/// Busca en las tiendas que no dan su catálogo entero (snap) y guarda lo que
+/// encuentran. Devuelve si hay algo nuevo que enseñar.
+#[tauri::command]
+pub async fn search_online(state: St<'_>, query: String, sources: Vec<String>) -> Result<bool, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        for s in st.sources.iter().filter(|s| s.available() && (sources.is_empty() || sources.iter().any(|x| x == s.kind().as_str()))) {
+            let Some(found) = s.search_online(&query) else { continue };
+            st.writer.lock().unwrap().add_found(s.kind().as_str(), &found?).map_err(db)?;
+        }
+        let changed = st.writer.lock().unwrap().take_dirty();
+        Ok(changed)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -467,8 +503,10 @@ fn submit_id(ix: &Index, e: &AppEntry) -> String {
     }
     let link = ix.link_desktop(&e.source, &e.id);
     let keys = crate::index::rating_keys(&e.source, &e.id, e.appstream_id.as_deref(), launchable_of(e.extra.as_deref()).as_deref(), link.as_deref());
-    if e.source == "flatpak" {
-        return e.id.clone();
+    match e.source.as_str() {
+        "flatpak" => return e.id.clone(),
+        "snap" => return keys.into_iter().next().unwrap_or_else(|| e.id.clone()),
+        _ => {}
     }
     keys.into_iter().find(|k| k.ends_with(".desktop") && Some(k.trim_end_matches(".desktop")) != e.appstream_id.as_deref()).unwrap_or_else(|| format!("{}.desktop", e.id))
 }
@@ -550,7 +588,7 @@ pub async fn flathub_plan(state: St<'_>) -> Result<FlathubPlan, String> {
     blocking(move || {
         use crate::sources::flatpak as fp;
         let package = if flathub_state() == Flathub::NoFlatpak {
-            let src = st.sources.iter().find(|s| s.kind() != SourceKind::Flatpak && s.available()).cloned();
+            let src = st.sources.iter().find(|s| s.kind().native() && s.available()).cloned();
             let src = src.ok_or_else(|| tr!("Instala flatpak con el gestor de paquetes de tu distribución y vuelve a abrir Linux Store."))?;
             require_verified(&src)?;
             let entry = st.entry(src.kind().as_str(), "flatpak")?;

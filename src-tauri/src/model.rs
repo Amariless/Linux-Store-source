@@ -10,7 +10,9 @@ pub enum SourceKind {
     Pacman,
     Apt,
     Dnf,
+    Zypper,
     Flatpak,
+    Snap,
 }
 
 impl SourceKind {
@@ -19,7 +21,9 @@ impl SourceKind {
             SourceKind::Pacman => "pacman",
             SourceKind::Apt => "apt",
             SourceKind::Dnf => "dnf",
+            SourceKind::Zypper => "zypper",
             SourceKind::Flatpak => "flatpak",
+            SourceKind::Snap => "snap",
         }
     }
 
@@ -28,9 +32,16 @@ impl SourceKind {
             "pacman" => Some(SourceKind::Pacman),
             "apt" => Some(SourceKind::Apt),
             "dnf" => Some(SourceKind::Dnf),
+            "zypper" => Some(SourceKind::Zypper),
             "flatpak" => Some(SourceKind::Flatpak),
+            "snap" => Some(SourceKind::Snap),
             _ => None,
         }
+    }
+
+    /// El gestor de paquetes de la propia distro.
+    pub fn native(self) -> bool {
+        !matches!(self, SourceKind::Flatpak | SourceKind::Snap)
     }
 
     /// Nombre para mostrar, en el idioma de la interfaz.
@@ -39,7 +50,9 @@ impl SourceKind {
             SourceKind::Pacman => tr!("Repositorios oficiales (pacman)"),
             SourceKind::Apt => tr!("Repositorios oficiales (APT)"),
             SourceKind::Dnf => tr!("Repositorios oficiales (DNF)"),
+            SourceKind::Zypper => tr!("Repositorios oficiales (zypper)"),
             SourceKind::Flatpak => "Flathub".into(),
+            SourceKind::Snap => "Snap Store".into(),
         }
     }
 }

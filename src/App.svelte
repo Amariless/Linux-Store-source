@@ -96,6 +96,10 @@
     requestAnimationFrame(hideSplash);
     if (untrack(() => store.tab) === "explore") enterExplore(true);
   });
+  // La bienvenida no espera al catálogo: ya tiene todo lo que enseña.
+  $effect(() => {
+    if (store.welcoming) requestAnimationFrame(hideSplash);
+  });
   setTimeout(hideSplash, 6000);
 
   // Arrastrar un AppImage o un paquete a la ventana lo abre para instalarlo.
@@ -150,7 +154,7 @@
   <main>
     {#each order as t (t)}
       {#if visited[t]}
-        <div class="view" bind:this={viewEl[t]} class:active={store.tab === t} class:leaving={leaving === t && store.tab !== t} class:idle={store.tab !== t && leaving !== t} class:enter={t === "explore" && entering} class:first={firstEnter} inert={store.tab !== t}>
+        <div class="view" bind:this={viewEl[t]} class:active={store.tab === t} class:leaving={leaving === t && store.tab !== t} class:idle={store.tab !== t && leaving !== t} class:enter={t === "explore" && entering} class:first={firstEnter} inert={store.tab !== t || store.welcoming}>
           {#if t === "explore"}<Explore />
           {:else if t === "github"}<Github />
           {:else if t === "installed"}<Installed />
@@ -163,6 +167,7 @@
         <AppDetail source={store.detail.source} id={store.detail.id} />
       {/key}
     {/if}
+    {#if store.welcoming}<Welcome />{/if}
   </main>
 
   {#if store.installTarget}<InstallDialog app={store.installTarget} />{/if}
@@ -170,7 +175,6 @@
   {#if store.resetTarget}<ResetDialog target={store.resetTarget} />{/if}
   {#if store.removeTarget}<RemoveDialog target={store.removeTarget} />{/if}
   {#if store.settingsOpen}<SettingsDialog />{/if}
-  {#if store.booted && store.env && !store.env.settings.welcomed && !store.flathubOpen && !store.localFile}<Welcome />{/if}
   {#if store.flathubOpen}<FlathubDialog />{/if}
   {#if store.localFile}
     {#if isAppImage(store.localFile)}<AppImageDialog path={store.localFile} />{:else}<PackageFileDialog path={store.localFile} />{/if}

@@ -151,7 +151,7 @@ pub fn why_not(kind: Kind, arch: Option<&str>, host: Host) -> Option<String> {
     let os = match kind {
         Kind::AppImage => None,
         Kind::Deb => (host.family != Family::Debian).then(|| tr!("Es un paquete para Debian, Ubuntu y Mint.")),
-        Kind::Rpm => (host.family != Family::Fedora).then(|| tr!("Es un paquete para Fedora.")),
+        Kind::Rpm => (!matches!(host.family, Family::Fedora | Family::Suse)).then(|| tr!("Es un paquete para Fedora y openSUSE.")),
         Kind::Pacman => (host.family != Family::Arch).then(|| tr!("Es un paquete para Arch Linux.")),
         Kind::Bundle => (!host.flatpak).then(|| tr!("Necesita Flatpak, que no está instalado.")),
         Kind::Windows => Some(tr!("Es para Windows.")),

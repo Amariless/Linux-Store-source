@@ -88,7 +88,7 @@ impl Entry {
             .filter_map(|k| match k.as_str() {
                 "appimage" => Some(Kind::AppImage),
                 "deb" if host.family == Family::Debian => Some(Kind::Deb),
-                "rpm" if host.family == Family::Fedora => Some(Kind::Rpm),
+                "rpm" if matches!(host.family, Family::Fedora | Family::Suse) => Some(Kind::Rpm),
                 "pacman" if host.family == Family::Arch => Some(Kind::Pacman),
                 "bundle" if host.flatpak => Some(Kind::Bundle),
                 _ => None,

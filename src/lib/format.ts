@@ -19,11 +19,19 @@ export function categoryLabel(id: string | null): string {
   return l ? t(l) : t("Sin categoría");
 }
 
+/** La distro primero, luego Flathub y luego snap. */
+export const SOURCE_ORDER: Record<SourceKind, number> = { pacman: 0, apt: 0, dnf: 0, zypper: 0, flatpak: 1, snap: 2 };
+
+/** El gestor de paquetes de la propia distro. */
+export const isNative = (s: SourceKind) => SOURCE_ORDER[s] === 0;
+
 export const SOURCE_SHORT: Record<SourceKind, string> = {
   pacman: "pacman",
   apt: "APT",
   dnf: "DNF",
+  zypper: "zypper",
   flatpak: "Flathub",
+  snap: "Snap",
 };
 
 export function bytes(n: number | null | undefined): string {

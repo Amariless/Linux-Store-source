@@ -209,8 +209,15 @@ pub fn rpm_key_id(s: &str) -> Option<String> {
     (id.len() >= 8).then(|| id.to_ascii_uppercase())
 }
 
+/// El gestor que instala los .rpm aquí. En openSUSE también se puede tener
+/// dnf, pero el suyo es zypper.
+fn rpm_manager() -> Option<(&'static str, String)> {
+    [("zypper", "zypper"), ("dnf", "dnf"), ("dnf", "dnf5")].into_iter().find_map(|(m, b)| Some((m, system_bin(b)?)))
+}
+
 fn inspect_rpm(path: &Path, p: &mut LocalPackage) {
-    p.source = Some("dnf".into());
+    let manager = rpm_manager();
+    p.source = Some(manager.as_ref().map_or("dnf", |m| m.0).into());
     p.signing = tr!("rpm comprueba la firma con las claves que ya tienes importadas (las de tus repositorios).");
     let Some(rpm) = system_bin("rpm") else {
         p.problem = Some(tr!("Es un paquete .rpm (Fedora, openSUSE…) y esta distro no lo usa."));
@@ -229,8 +236,8 @@ fn inspect_rpm(path: &Path, p: &mut LocalPackage) {
         p.keys = t.get(5).and_then(|s| rpm_key_id(s)).into_iter().collect();
     }
     let checked = run_capture(&CommandSpec::new(rpm, &["-K", "--", &fp])).map(|(_, o, e)| format!("{o}{e}")).unwrap_or_default();
-    p.problem = if system_bin("dnf").or_else(|| system_bin("dnf5")).is_none() {
-        Some(tr!("Este .rpm es para Fedora; en esta distro (sin dnf) todavía no se pueden instalar."))
+    p.problem = if manager.is_none() {
+        Some(tr!("Este .rpm es para Fedora u openSUSE; en esta distro no se puede instalar."))
     } else if !crate::exec::valid_rpm_name(&p.id) {
         Some(tr!("No se pudo leer el paquete."))
     } else if !rpm_signature_ok(&checked) {
@@ -323,6 +330,7 @@ pub fn install_steps(p: &LocalPackage, scope: FlatpakScope) -> Result<Vec<Comman
     match p.kind {
         "flatpakref" => Ok(vec![crate::sources::flatpak::Flatpak::new().install_ref_step(scope, &p.path)?]),
         "pacman" => Ok(vec![crate::sources::pacman::Pacman::new().local_install_step(&p.path)?]),
+        "rpm" if p.source.as_deref() == Some("zypper") => Ok(vec![crate::sources::zypper::Zypper::new().local_install_step(&p.path)?]),
         "rpm" => Ok(vec![crate::sources::dnf::Dnf::new().local_install_step(&p.path)?]),
         _ => Err(tr!("Este tipo de paquete no se puede instalar.")),
     }
@@ -341,7 +349,11 @@ pub fn unsigned_steps(p: &LocalPackage) -> Result<Vec<CommandSpec>, String> {
         "rpm" if !crate::exec::valid_rpm_name(&p.id) => return Err(bad()),
         // Si la firma sí se pudo comprobar, que dnf la exija.
         "rpm" if p.problem.is_none() => return install_steps(p, FlatpakScope::User),
-        "rpm" => build_unsigned_rpm(&bin("dnf").or_else(|_| bin("dnf5"))?, &p.path),
+        "rpm" => match rpm_manager() {
+            Some(("zypper", bin)) => crate::sources::zypper::build_unsigned_install(&bin, &p.path),
+            Some((_, bin)) => build_unsigned_rpm(&bin, &p.path),
+            None => return Err(tr!("Este paquete no se puede instalar.")),
+        },
         "pacman" if !crate::exec::valid_pacman_name(&p.id) => return Err(bad()),
         // pacman decide según su propia configuración (LocalFileSigLevel).
         "pacman" => crate::sources::pacman::build_local_install(&bin("pacman")?, &p.path),

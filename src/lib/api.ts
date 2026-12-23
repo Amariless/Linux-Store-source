@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type SourceKind = "pacman" | "apt" | "dnf" | "flatpak";
+export type SourceKind = "pacman" | "apt" | "dnf" | "zypper" | "flatpak" | "snap";
 export type Scope = "system" | "user";
 
 export interface AppEntry {
@@ -166,12 +166,14 @@ export type Button = "menu" | "minimize" | "maximize" | "close";
 
 export interface EnvInfo {
   version: string;
-  distro: { id: string; name: string; family: string; version: string | null; desktop: string };
+  distro: { id: string; name: string; family: string; version: string | null; desktop: string; immutable: boolean };
   sources: { kind: SourceKind; label: string; available: boolean; status: CatalogStatus }[];
   titlebar: { left: Button[]; right: Button[]; style: "kde" | "gnome" | "generic" };
   settings: Settings;
   /** Idioma en uso (el elegido o el del sistema). */
   language: string;
+  /** El del sistema. */
+  system_language: string;
   /** Idiomas con traducción, con su nombre en su propio idioma. */
   languages: { code: string; name: string }[];
   /** Modo ligero activo. */
@@ -197,6 +199,8 @@ export interface Settings {
   language: string | null;
   /** Modo ligero: según el equipo, siempre o nunca. */
   performance: "auto" | "light" | "full";
+  /** Según el escritorio, claro, oscuro o con los colores del escritorio. */
+  theme: "auto" | "light" | "dark" | "system";
   /** Ya se ha visto la bienvenida. */
   welcomed: boolean;
 }
@@ -476,8 +480,10 @@ export interface GhReport extends GhLook {
 
 export const api = {
   env: () => invoke<EnvInfo>("get_env"),
-  theme: (mode: string) => invoke<Theme>("get_theme", { mode }),
+  theme: (mode: string, choice: Settings["theme"] | null = null) => invoke<Theme>("get_theme", { mode, choice }),
   search: (query: string, sources: SourceKind[]) => invoke<AppEntry[]>("search", { query, sources }),
+  /** Pregunta a las tiendas que no dan su catálogo entero. ¿Hay algo nuevo? */
+  searchOnline: (query: string, sources: SourceKind[]) => invoke<boolean>("search_online", { query, sources }),
   browse: (category: string | null, sources: SourceKind[], offset = 0, limit = 48, order: SortOrder = "popular") =>
     invoke<AppEntry[]>("browse", { category, sources, offset, limit, order }),
   home: (sources: SourceKind[]) => invoke<HomeLists>("home", { sources }),

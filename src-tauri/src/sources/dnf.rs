@@ -185,7 +185,7 @@ impl Dnf {
 
     /// Ruta local de la clave GPG declarada por un repo (gpgkey=file://...).
     fn repo_key_paths(repo: &str) -> Vec<String> {
-        let osr = crate::distro::parse_os_release(&std::fs::read_to_string("/etc/os-release").unwrap_or_default());
+        let osr = crate::distro::os_release();
         let rel = osr.get("VERSION_ID").cloned().unwrap_or_default();
         for (_, text) in Self::repo_files() {
             for (sec, kv) in parse_ini(&text) {
@@ -378,6 +378,10 @@ impl Source for Dnf {
             Some(id) if valid_rpm_name(id) => Ok(vec![CommandSpec::new(b, &["upgrade", "-y", id]).root()]),
             Some(id) => Err(tr!("Nombre de paquete no válido: {id}", id = id)),
         }
+    }
+
+    fn desktop_files(&self, ids: &[String]) -> HashMap<String, Vec<std::path::PathBuf>> {
+        rpm_desktop_files(ids)
     }
 
     fn tracker(&self) -> Box<dyn Tracker + '_> {

@@ -499,6 +499,83 @@ impl Tracker for DnfTracker {
     }
 }
 
+// ------------------------------------------------------------- zypper
+
+/// zypper descarga todo primero («Retrieving…») y después instala
+/// («( 1/12) Installing: gimp-3.0-1.x86_64 [..done]»). Solo dice el tamaño del
+/// total: cada paquete cuenta igual.
+#[derive(Default)]
+pub struct ZypperTracker {
+    meter: Meter,
+    names: Vec<String>,
+    /// La lista que se está leyendo es de paquetes que se instalan.
+    listing: bool,
+    downloading: bool,
+    net: Net,
+}
+
+/// «python313-base-3.13.18-5.1.x86_64» → «python313-base».
+fn rpm_name(nvra: &str) -> &str {
+    nvra.rsplitn(3, '-').nth(2).unwrap_or(nvra)
+}
+
+impl Tracker for ZypperTracker {
+    fn line(&mut self, line: &str) -> Progress {
+        if line.starts_with("The following ") {
+            self.listing = line.contains(" going to be ") && !line.contains("REMOVED");
+            return (None, None);
+        }
+        if self.listing {
+            if line.starts_with("  ") {
+                self.names.extend(line.split_whitespace().map(String::from));
+                return (None, None);
+            }
+            self.listing = line.trim().is_empty() && self.names.is_empty();
+        }
+        let l = line.trim();
+        if l.starts_with("Retrieving repository") || l.starts_with("Building repository") {
+            return (Some(0.01), Some(tr!("Actualizando las listas de paquetes")));
+        }
+        // «Package download size:», «Overall download size:» en versiones
+        // anteriores a la 1.14.80.
+        if let Some(v) = l.split_once("download size:").map(|x| x.1) {
+            let mut it = v.trim_end_matches('.').split_whitespace();
+            let total = it.next().zip(it.next()).and_then(|(n, u)| parse_size(&format!("{n} {}", u.trim_end_matches('.')))).unwrap_or(0);
+            let each = total / self.names.len().max(1) as u64;
+            self.meter.plan(self.names.drain(..).map(|n| (n, each)), total);
+            self.net = Net::start();
+            return (None, None);
+        }
+        if l.starts_with("Preloading") || l.starts_with("Retrieving: ") {
+            self.downloading = self.meter.total() > 0;
+            return self.tick();
+        }
+        let Some((a, b)) = find_fraction(l.split(')').next().unwrap_or("").trim_start_matches('(').trim()).filter(|_| l.starts_with('(')) else { return (None, None) };
+        let Some((what, rest)) = l.split_once(") ").and_then(|x| x.1.split_once(": ")) else { return (None, None) };
+        self.downloading = false;
+        self.meter.installing(Instant::now());
+        let name = rpm_name(rest.split_whitespace().next().unwrap_or(""));
+        if what == "Installing" {
+            self.meter.item(name, 1.0);
+        }
+        // Quitar va contado aparte: solo mueve la barra si no hay nada más.
+        let p = if self.meter.planned() { self.meter.fraction() } else { a as f32 / b as f32 };
+        (Some(p), doing(if what == "Removing" { tk!("Desinstalando {pkg}") } else { tk!("Instalando {pkg}") }, name))
+    }
+
+    fn tick(&mut self) -> Progress {
+        if !self.downloading {
+            return (None, None);
+        }
+        self.meter.downloaded(self.net.since().min(self.meter.total()), Instant::now());
+        (Some(self.meter.fraction()), Some(self.meter.download_label()))
+    }
+
+    fn live(&mut self) -> Live {
+        self.meter.live(Instant::now())
+    }
+}
+
 // ------------------------------------------------------------- Flatpak
 
 /// Flatpak descarga e instala cada referencia a la vez: «Installing 3/9… 18%».
@@ -699,6 +776,20 @@ mod tests {
         assert_eq!(t.planned[1], Planned { name: "lib32-glibc".into(), version: "1:2.41-2".into(), size: Some(50 << 20) });
         assert_eq!(t.meter.total(), 50 << 20, "el que está en la caché no se descarga");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn zypper_real() {
+        let mut t = ZypperTracker::default();
+        let (seen, done) = run(&mut t, include_str!("../../tests/salidas/zypper.txt"));
+        assert_eq!(done.len(), 12, "{done:?}");
+        assert!(done.contains(&"python313-base".into()) && done.contains(&"libpython3_13-1_0".into()));
+        assert_eq!(t.meter.total(), parse_size("15.2 MiB").unwrap());
+        assert!(at(&seen, "Instalando libexpat1") < at(&seen, "Instalando mc"));
+        let mut t = ZypperTracker::default();
+        t.line("The following 2 packages are going to be REMOVED:");
+        t.line("  mc perl-base");
+        assert_eq!(t.line("(1/2) Removing: mc-4.8.33-2.7.x86_64 [..done]"), (Some(0.5), Some("Desinstalando mc".into())));
     }
 
     #[test]

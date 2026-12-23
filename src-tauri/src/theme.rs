@@ -1,11 +1,27 @@
 //! Paleta Material 3 tomada de Caelestia (~/.local/state/caelestia/scheme.json,
 //! con ~/.config/caelestia como alternativa). Si el modo del sistema no
 //! coincide con el del esquema, o no hay Caelestia, se derivan los roles a
-//! partir de los colores clave en OKLCH.
+//! partir de los colores clave en OKLCH. También puede tomar los colores del
+//! escritorio (ver `desktop_colors`).
 
-use serde::Serialize;
+use crate::desktop_colors::Colors;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+/// Lo que se elige en Ajustes.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Choice {
+    /// Claro u oscuro según el escritorio, con la paleta de la app (o la de
+    /// Caelestia, si está).
+    #[default]
+    Auto,
+    Light,
+    Dark,
+    /// Los colores del escritorio.
+    System,
+}
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Theme {
@@ -23,10 +39,6 @@ pub fn scheme_paths() -> Vec<PathBuf> {
     ]
 }
 
-pub fn scheme_mtime() -> Option<std::time::SystemTime> {
-    scheme_paths().iter().find_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-}
-
 fn read_scheme() -> Option<serde_json::Value> {
     scheme_paths().iter().find_map(|p| {
         let t = std::fs::read_to_string(p).ok()?;
@@ -34,7 +46,7 @@ fn read_scheme() -> Option<serde_json::Value> {
     })
 }
 
-fn norm_hex(s: &str) -> Option<String> {
+pub fn norm_hex(s: &str) -> Option<String> {
     let h = s.trim().trim_start_matches('#');
     (h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("#{}", h.to_ascii_lowercase()))
 }
@@ -156,6 +168,77 @@ pub fn derive(keys: &BTreeMap<&str, String>, dark: bool) -> BTreeMap<String, Str
     m
 }
 
+/// Mezcla `t` (0..1) de `b` en `a`.
+fn mix(a: &str, b: &str, t: f64) -> String {
+    let p = |h: &str, i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f64;
+    let m = |i| (p(a, i) + (p(b, i) - p(a, i)) * t).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", m(1), m(3), m(5))
+}
+
+/// Paleta con los colores del escritorio. El contraste final de cada texto lo
+/// asegura la interfaz (`guardContrast`), como con cualquier otra paleta.
+pub fn from_desktop(c: &Colors, dark: bool) -> Theme {
+    let dark = c.dark().unwrap_or(dark);
+    let accent = c.accent.clone();
+    let mut keys = BTreeMap::new();
+    if let Some(a) = &accent {
+        keys.insert("primary", a.clone());
+        // Las fuentes de la distro, en un tono vecino al acento.
+        let (l, ch, h) = hex_to_oklch(a).unwrap_or((0.6, 0.1, 4.7));
+        keys.insert("tertiary", oklch_to_hex(l, ch.max(0.08), h + 1.2));
+    }
+    // «Todo bien» es verde aunque el acento sea rojo.
+    keys.insert("secondary", c.ok.clone().unwrap_or_else(|| "#2e9e63".into()));
+    if let Some(b) = &c.background {
+        keys.insert("neutral", b.clone());
+    }
+    if let Some(e) = &c.error {
+        keys.insert("error", e.clone());
+    }
+    let mut m = derive(&keys, dark);
+    let bg = c.background.clone().unwrap_or_else(|| m["surface"].clone());
+    let text = c.text.clone().unwrap_or_else(|| m["onSurface"].clone());
+    let mut put = |k: &str, v: String| {
+        m.insert(k.to_string(), v);
+    };
+    // En claro, las tarjetas son del color del contenido (blanco casi
+    // siempre); en oscuro, un poco más claras que el fondo.
+    let view = c.view.clone().filter(|_| !dark).unwrap_or_else(|| mix(&bg, &text, 0.055));
+    let steps = if dark { [0.035, 0.09, 0.13] } else { [0.02, 0.045, 0.075] };
+    put("background", bg.clone());
+    put("surface", bg.clone());
+    put("surfaceContainerLowest", if dark { mix(&bg, "#000000", 0.2) } else { "#ffffff".into() });
+    put("surfaceContainerLow", if dark { mix(&bg, &text, steps[0]) } else { view.clone() });
+    put("surfaceContainer", view);
+    put("surfaceContainerHigh", mix(&bg, &text, steps[1]));
+    put("surfaceContainerHighest", mix(&bg, &text, steps[2]));
+    put("onSurface", text.clone());
+    put("onSurfaceVariant", c.dim.clone().unwrap_or_else(|| mix(&text, &bg, 0.28)));
+    put("outline", mix(&bg, &text, 0.45));
+    put("outlineVariant", mix(&bg, &text, 0.17));
+    put("inverseSurface", text.clone());
+    put("inverseOnSurface", bg.clone());
+    if let Some(a) = accent {
+        put("primaryContainer", mix(&bg, &a, if dark { 0.35 } else { 0.22 }));
+        put("onPrimaryContainer", text.clone());
+        put("secondaryContainer", mix(&bg, &a, if dark { 0.24 } else { 0.15 }));
+        put("onSecondaryContainer", text);
+        if let Some(on) = &c.on_accent {
+            put("onPrimary", on.clone());
+        }
+        put("primary", a);
+    }
+    if let Some(e) = &c.error {
+        put("error", e.clone());
+    }
+    Theme { source: "desktop".into(), mode: if dark { "dark" } else { "light" }.into(), scheme_name: None, colors: m }
+}
+
+/// ¿Hay una paleta de Caelestia? Ya sigue al escritorio por su cuenta.
+pub fn has_scheme() -> bool {
+    scheme_paths().iter().any(|p| p.is_file())
+}
+
 /// Tema para el modo pedido ("dark" | "light").
 pub fn load(mode: &str) -> Theme {
     let dark = mode != "light";
@@ -210,6 +293,20 @@ mod tests {
             assert!(diff <= 1, "{h} -> {back}");
         }
         assert!(hex_to_oklch("nope").is_none());
+    }
+
+    #[test]
+    fn colores_del_escritorio() {
+        let c = |s: &str| Some(s.to_string());
+        let breeze = Colors { background: c("#eff0f1"), view: c("#ffffff"), text: c("#232629"), accent: c("#3daee9"), on_accent: c("#ffffff"), ..Default::default() };
+        let t = from_desktop(&breeze, true);
+        assert_eq!(t.mode, "light", "el modo lo dice el fondo");
+        assert_eq!((t.colors["background"].as_str(), t.colors["surfaceContainer"].as_str(), t.colors["primary"].as_str()), ("#eff0f1", "#ffffff", "#3daee9"));
+        // Sin saber nada, la paleta de la app en el modo pedido.
+        let t = from_desktop(&Colors::default(), true);
+        assert_eq!((t.mode.as_str(), &t.colors["surface"], &t.colors["primary"]), ("dark", &derive(&BTreeMap::new(), true)["surface"], &derive(&BTreeMap::new(), true)["primary"]));
+        // Los mismos nombres de color que las demás paletas.
+        assert!(derive(&BTreeMap::new(), true).keys().eq(t.colors.keys()));
     }
 
     #[test]

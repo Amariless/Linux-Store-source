@@ -1,5 +1,5 @@
 //! Linux Store: tienda de aplicaciones para las fuentes oficiales de cada
-//! distro (pacman, APT, DNF) y Flathub.
+//! distro (pacman, APT, DNF, zypper), Flathub y la Snap Store.
 
 // Las fuentes se construyen con new() porque detectan el sistema; Default no aporta.
 #![allow(clippy::new_without_default)]
@@ -10,6 +10,7 @@ pub mod appstream;
 pub mod commands;
 pub mod dep11;
 pub mod desktop;
+pub mod desktop_colors;
 pub mod distro;
 pub mod exec;
 pub mod github;
@@ -44,16 +45,21 @@ use sources::Source;
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 
-/// Elige las fuentes según la familia de la distro. Flathub siempre.
+/// Elige las fuentes que hay en este sistema: el gestor de la distro, si está
+/// instalado, y snap solo si ya se usa. Flathub siempre: si falta Flatpak, la
+/// tienda ofrece activarlo.
 fn build_sources(family: Family) -> Vec<Arc<dyn Source>> {
     let mut v: Vec<Arc<dyn Source>> = Vec::new();
     match family {
         Family::Arch => v.push(Arc::new(sources::pacman::Pacman::new())),
         Family::Debian => v.push(Arc::new(sources::apt::Apt::new())),
         Family::Fedora => v.push(Arc::new(sources::dnf::Dnf::new())),
+        Family::Suse => v.push(Arc::new(sources::zypper::Zypper::new())),
         Family::Other => {}
     }
-    v.push(Arc::new(sources::flatpak::Flatpak::new()));
+    v.push(Arc::new(sources::snap::Snap::new()));
+    v.retain(|s| s.available());
+    v.insert(v.iter().take_while(|s| s.kind().native()).count(), Arc::new(sources::flatpak::Flatpak::new()));
     v
 }
 
@@ -98,6 +104,7 @@ pub fn release_memory() {
 static SAFE_RENDER: OnceLock<bool> = OnceLock::new();
 
 pub fn run() {
+    settings::first_run();
     webkit_workarounds();
     let distro = distro::detect();
     eprintln!("[linux-store] {} (familia {:?}), escritorio «{}»", distro.name, distro.family, distro.desktop);
@@ -240,19 +247,10 @@ pub fn run() {
             let st = state.clone();
             std::thread::spawn(move || commands::refresh_all(&h, &st, false));
 
-            // Vigila el esquema de Caelestia para cambiar la paleta en vivo.
+            // Los colores del escritorio (o de Caelestia) cambian en vivo.
             let h = handle.clone();
-            std::thread::spawn(move || {
-                let mut last = theme::scheme_mtime();
-                // Sin Caelestia no hay nada que vigilar.
-                while last.is_some() {
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                    let m = theme::scheme_mtime();
-                    if m != last {
-                        last = m;
-                        let _ = h.emit("theme-changed", ());
-                    }
-                }
+            desktop_colors::watch(move || {
+                let _ = h.emit("theme-changed", ());
             });
             Ok(())
         })
@@ -260,6 +258,7 @@ pub fn run() {
             commands::get_env,
             commands::get_theme,
             commands::search,
+            commands::search_online,
             commands::browse,
             commands::home,
             commands::home_shot,

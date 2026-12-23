@@ -1,4 +1,5 @@
 import { api, on } from "./api";
+import { store } from "./store.svelte";
 
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -92,16 +93,22 @@ function guardContrast(mode: "dark" | "light") {
     set(fg, ensure(get(fg), () => [b], ext));
   }
 
+  // El error también se escribe directamente sobre las superficies.
+  set("error", ensure(get("error"), () => [...layers[""], ...layers["-hi"]], far));
+
   // Seleccionado: el acento mezclado con la superficie (ver app.css).
   const selected = mix(get("surface-container-high"), get("primary"), 0.24);
   set("selected", selected);
   set("on-selected", ensure(mix(get("on-surface"), get("primary"), 0.55), () => [selected], far));
 }
 
+/** Lo que dice el motor web; el backend sabe más (ver desktop_colors.rs). */
+export const systemMode = (): "dark" | "light" => (media.matches ? "dark" : "light");
+
 /** Aplica la paleta Material 3 (Caelestia o derivada) como variables CSS. */
-async function apply() {
+export async function apply() {
   const root = document.documentElement;
-  let mode: "dark" | "light" = media.matches ? "dark" : "light";
+  let mode = systemMode();
   try {
     const t = await api.theme(mode);
     root.removeAttribute("style");
@@ -115,6 +122,7 @@ async function apply() {
     console.error("tema", e);
   }
   guardContrast(mode);
+  store.themeTick++;
   // Para la pantalla de carga del próximo arranque (boot.js).
   try {
     const css = getComputedStyle(root);

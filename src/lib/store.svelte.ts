@@ -1,5 +1,5 @@
-import { t } from "./i18n.svelte";
-import { api, on, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type UpdatesReport } from "./api";
+import { setLocale, t } from "./i18n.svelte";
+import { api, on, type Settings, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type UpdatesReport } from "./api";
 
 import type { GhList } from "./github.svelte";
 
@@ -230,6 +230,34 @@ class Store {
   /** Cambia al abrir otra app; no cambia al pasar a otro paquete de la misma
    *  (así la ficha no se vuelve a animar entera). */
   detailKey = $state(0);
+
+  /** Ha cambiado la paleta (las muestras de Ajustes se vuelven a pedir). */
+  themeTick = $state(0);
+
+  /** Primera vez: la bienvenida ocupa la ventana, bajo la barra de título. */
+  get welcoming(): boolean {
+    return !!this.env && !this.env.settings.welcomed;
+  }
+
+  /** Guarda ajustes y los aplica. Si no se puede, se dice y se vuelve a lo
+   *  anterior (menos la bienvenida: se cierra aunque no se pueda apuntar). */
+  async saveSettings(change: Partial<Settings>): Promise<boolean> {
+    if (!this.env) return false;
+    const before = $state.snapshot(this.env.settings);
+    this.env.settings = { ...before, ...change };
+    try {
+      const r = await api.setSettings($state.snapshot(this.env.settings));
+      this.env.language = r.language;
+      this.env.light = r.light;
+      document.documentElement.classList.toggle("lite", r.light);
+      if (change.language !== undefined) await setLocale(r.language);
+      return true;
+    } catch (e) {
+      if (!change.welcomed) this.env.settings = before;
+      this.showToast(String(e), "error");
+      return false;
+    }
+  }
 
   /** La portada ya tiene contenido: se quita la pantalla de carga. */
   booted = $state(false);

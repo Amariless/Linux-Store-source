@@ -17,8 +17,12 @@ pub struct Settings {
     /// Modo ligero: según el equipo, siempre o nunca.
     #[serde(default)]
     pub performance: crate::perf::Performance,
-    /// Ya se ha visto la bienvenida.
+    /// Tema: según el escritorio, claro, oscuro o con los colores de este.
     #[serde(default)]
+    pub theme: crate::theme::Choice,
+    /// Ya se ha visto la bienvenida. Quien usaba la app antes de que la
+    /// hubiera no la ve.
+    #[serde(default = "yes")]
     pub welcomed: bool,
 }
 
@@ -32,12 +36,20 @@ fn default_scope() -> FlatpakScope {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), welcomed: false }
+        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), theme: Default::default(), welcomed: true }
     }
 }
 
 fn path() -> std::path::PathBuf {
     crate::paths::config_dir().join("settings.json")
+}
+
+/// La primera vez que se abre (ni ajustes ni catálogo de antes) se enseña la
+/// bienvenida. Se llama antes de crear nada en disco.
+pub fn first_run() {
+    if !path().exists() && !crate::paths::cache_dir().join("index.sqlite").exists() {
+        let _ = save(&Settings { welcomed: false, ..Default::default() });
+    }
 }
 
 pub fn load() -> Settings {

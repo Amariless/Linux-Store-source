@@ -41,9 +41,18 @@ fn first(d: &Desc, k: &str) -> String {
     d.get(k).and_then(|v| v.first()).cloned().unwrap_or_default()
 }
 
-/// Lector mínimo de tar (ustar/GNU) que entrega el contenido de cada archivo
-/// `*/desc`. No escribe nada en disco.
-pub fn tar_descs(mut r: impl Read, mut on_desc: impl FnMut(&str)) -> Result<(), String> {
+/// Contenido de cada archivo `*/desc` de un tar.
+pub fn tar_descs(r: impl Read, mut on_desc: impl FnMut(&str)) -> Result<(), String> {
+    tar_files(r, |name, data| {
+        if name.ends_with("/desc") {
+            on_desc(&String::from_utf8_lossy(data));
+        }
+    })
+}
+
+/// Lector mínimo de tar (ustar/GNU): entrega nombre y contenido de cada
+/// archivo normal. No escribe nada en disco.
+pub fn tar_files(mut r: impl Read, mut on_file: impl FnMut(&str, &[u8])) -> Result<(), String> {
     let mut hdr = [0u8; 512];
     let mut long_name: Option<String> = None;
     loop {
@@ -77,7 +86,7 @@ pub fn tar_descs(mut r: impl Read, mut on_desc: impl FnMut(&str)) -> Result<(), 
         data.truncate(size);
         match typeflag {
             b'L' => long_name = Some(cstr(&data)),
-            b'0' | 0 if name.ends_with("/desc") => on_desc(&String::from_utf8_lossy(&data)),
+            b'0' | 0 => on_file(&name, &data),
             _ => {}
         }
     }

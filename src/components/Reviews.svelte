@@ -2,7 +2,7 @@
   import { i18n, t, tn } from "../lib/i18n.svelte";
   import { keepInPlace } from "../lib/anchor";
   import { api, type ReviewsReport, type SourceKind } from "../lib/api";
-  import { SOURCE_SHORT } from "../lib/format";
+  import { SOURCE_ORDER, SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import Stars from "./Stars.svelte";
@@ -76,8 +76,7 @@
 
   // Orden fijo (el mismo que las insignias de arriba): los botones no se
   // intercambian al cambiar de paquete.
-  const order: Record<string, number> = { pacman: 0, apt: 0, dnf: 0, flatpak: 1 };
-  const packages = $derived(report ? [...report.packages].sort((a, b) => (order[a.source] ?? 2) - (order[b.source] ?? 2) || a.id.localeCompare(b.id)) : []);
+  const packages = $derived(report ? [...report.packages].sort((a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || a.id.localeCompare(b.id)) : []);
   let pkgsEl = $state<HTMLElement>();
   function switchTo(p: { source: SourceKind; id: string }) {
     const scroller = pkgsEl?.closest<HTMLElement>(".scroll");

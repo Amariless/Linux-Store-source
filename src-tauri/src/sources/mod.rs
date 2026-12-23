@@ -5,7 +5,9 @@ pub mod apt;
 pub mod dnf;
 pub mod flatpak;
 pub mod pacman;
+pub mod snap;
 pub mod track;
+pub mod zypper;
 
 use crate::appstream::{self, Component};
 use crate::exec::CommandSpec;
@@ -32,6 +34,11 @@ pub trait Source: Send + Sync {
     /// se puede enseñar y nunca está entero en memoria.
     fn load_batches(&self, sink: Sink) -> Result<(), String> {
         sink(self.load_catalog()?)
+    }
+    /// Busca en la tienda de la fuente lo que no está en el catálogo local.
+    /// None = el catálogo ya lo tiene todo.
+    fn search_online(&self, _query: &str) -> Option<Result<Vec<AppEntry>, String>> {
+        None
     }
     /// (id, versión) de lo instalado explícitamente por el usuario.
     fn installed(&self) -> Result<Vec<InstalledApp>, String>;
@@ -60,7 +67,11 @@ pub trait Source: Send + Sync {
     fn desktop_files(&self, _ids: &[String]) -> HashMap<String, Vec<PathBuf>> {
         HashMap::new()
     }
-    /// Solo se puede actualizar todo junto (pacman).
+    /// El gestor ha terminado bien con este código de salida.
+    fn succeeded(&self, code: i32) -> bool {
+        code == 0
+    }
+    /// Solo se puede actualizar todo junto (pacman, openSUSE Tumbleweed).
     fn update_all_only(&self) -> bool {
         false
     }
@@ -114,6 +125,25 @@ pub fn desktop_paths<'a>(files: impl Iterator<Item = &'a str>) -> Vec<PathBuf> {
             (name.ends_with(".desktop") && !name.contains('/') && crate::launch::valid_desktop_id(name)).then(|| PathBuf::from("/").join(rel))
         })
         .collect()
+}
+
+/// Los `.desktop` de unos paquetes RPM instalados.
+pub fn rpm_desktop_files(ids: &[String]) -> HashMap<String, Vec<PathBuf>> {
+    use crate::exec::{run_capture, system_bin, valid_rpm_name};
+    let Some(rpm) = system_bin("rpm").filter(|_| !ids.is_empty()) else { return HashMap::new() };
+    let mut out: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    // Por tandas: la línea de órdenes tiene un límite.
+    for part in ids.chunks(500) {
+        let spec = CommandSpec::new(rpm.clone(), &["-q", "--qf", "[%{=NAME}\t%{FILENAMES}\n]"]);
+        let spec = part.iter().filter(|i| valid_rpm_name(i)).fold(spec, |s, i| s.arg(i.as_str()));
+        let Ok((_, text, _)) = run_capture(&spec) else { continue };
+        for (name, file) in text.lines().filter_map(|l| l.split_once('\t')) {
+            if let Some(p) = desktop_paths(std::iter::once(file)).pop() {
+                out.entry(name.to_string()).or_default().push(p);
+            }
+        }
+    }
+    out
 }
 
 /// Paquetes instalados que salen del mismo código y versión que `id` (con él
@@ -288,7 +318,7 @@ mod tests {
     #[ignore]
     fn reparar_en_este_sistema() {
         let id = std::env::var("LS_PKG").expect("LS_PKG");
-        let all: Vec<Box<dyn Source>> = vec![Box::new(apt::Apt::new()), Box::new(dnf::Dnf::new()), Box::new(pacman::Pacman::new())];
+        let all: Vec<Box<dyn Source>> = vec![Box::new(apt::Apt::new()), Box::new(dnf::Dnf::new()), Box::new(zypper::Zypper::new()), Box::new(pacman::Pacman::new())];
         for s in all.iter().filter(|s| s.available()) {
             for c in s.repair_steps(&id, &ActionOptions { scope: None }).unwrap() {
                 println!("ORDEN {}", c.argv().join(" "));

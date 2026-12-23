@@ -1,0 +1,71 @@
+Loading repository data...
+Reading installed packages...
+Resolving package dependencies...
+
+The following 12 NEW packages are going to be installed:
+  libcom_err2 libexpat1 libext2fs2 libgmodule-2_0-0 libgpm2 libmpdec4 libpython3_13-1_0 libslang2 libssh2-1 mc perl-base python313-base
+
+12 new packages to install.
+
+Package download size:    15.2 MiB
+
+Package install size change:
+              |      57.6 MiB  required by packages that will be installed
+    57.6 MiB  |  -      0 B    released by packages that will be removed
+
+Backend:  classic_rpmtrans
+Continue? [y/n/v/...? shows all options] (y): y
+Preloading Packages [..
+Preloading: libgpm2-1.20.7-23.6.x86_64.rpm [done]
+..
+Preloading: libexpat1-2.11.0-2.1.x86_64.rpm [done]
+.
+Preloading: libgmodule-2_0-0-2.90.2-2.1.x86_64.rpm [done]
+.
+Preloading: libmpdec4-4.0.1-2.6.x86_64.rpm [done]
+.
+Preloading: libcom_err2-1.47.4-2.2.x86_64.rpm [done]
+.
+Preloading: libslang2-2.3.3+git16.89d32bb-3.2.x86_64.rpm [done]
+.
+Preloading: libssh2-1-1.11.1-4.2.x86_64.rpm [done]
+..
+Preloading: perl-base-5.44.0-1.3.x86_64.rpm [done]
+.
+Preloading: mc-4.8.33-2.7.x86_64.rpm [done]
+..
+Preloading: python313-base-3.13.18-5.1.x86_64.rpm [done]
+.
+Preloading: libext2fs2-1.47.4-2.2.x86_64.rpm [done]
+..
+Preloading: libpython3_13-1_0-3.13.18-5.1.x86_64.rpm [done]
+.done]
+Retrieving: libcom_err2-1.47.4-2.2.x86_64 (openSUSE-Tumbleweed-Oss) (1/12),  29.1 KiB    
+Retrieving: libexpat1-2.11.0-2.1.x86_64 (openSUSE-Tumbleweed-Oss) (2/12), 106.6 KiB    
+Retrieving: libgmodule-2_0-0-2.90.2-2.1.x86_64 (openSUSE-Tumbleweed-Oss) (3/12),  77.4 KiB    
+Retrieving: libgpm2-1.20.7-23.6.x86_64 (openSUSE-Tumbleweed-Oss) (4/12),  19.5 KiB    
+Retrieving: libmpdec4-4.0.1-2.6.x86_64 (openSUSE-Tumbleweed-Oss) (5/12),  90.8 KiB    
+Retrieving: libslang2-2.3.3+git16.89d32bb-3.2.x86_64 (openSUSE-Tumbleweed-Oss) (6/12), 428.2 KiB    
+Retrieving: libssh2-1-1.11.1-4.2.x86_64 (openSUSE-Tumbleweed-Oss) (7/12), 144.3 KiB    
+Retrieving: perl-base-5.44.0-1.3.x86_64 (openSUSE-Tumbleweed-Oss) (8/12),   1.7 MiB    
+Retrieving: libext2fs2-1.47.4-2.2.x86_64 (openSUSE-Tumbleweed-Oss) (9/12), 231.4 KiB    
+Retrieving: libpython3_13-1_0-3.13.18-5.1.x86_64 (openSUSE-Tumbleweed-Oss) (10/12),   2.2 MiB    
+Retrieving: python313-base-3.13.18-5.1.x86_64 (openSUSE-Tumbleweed-Oss) (11/12),   9.3 MiB    
+Retrieving: mc-4.8.33-2.7.x86_64 (openSUSE-Tumbleweed-Oss) (12/12), 860.3 KiB    
+
+Checking for file conflicts: [..done]
+( 1/12) Installing: libcom_err2-1.47.4-2.2.x86_64 [..done]
+( 2/12) Installing: libexpat1-2.11.0-2.1.x86_64 [..done]
+( 3/12) Installing: libgmodule-2_0-0-2.90.2-2.1.x86_64 [..done]
+( 4/12) Installing: libgpm2-1.20.7-23.6.x86_64 [..done]
+( 5/12) Installing: libmpdec4-4.0.1-2.6.x86_64 [..done]
+( 6/12) Installing: libslang2-2.3.3+git16.89d32bb-3.2.x86_64 [..done]
+( 7/12) Installing: libssh2-1-1.11.1-4.2.x86_64 [..done]
+( 8/12) Installing: perl-base-5.44.0-1.3.x86_64 [..done]
+( 9/12) Installing: libext2fs2-1.47.4-2.2.x86_64 [..done]
+(10/12) Installing: libpython3_13-1_0-3.13.18-5.1.x86_64 [..done]
+(11/12) Installing: python313-base-3.13.18-5.1.x86_64 [...done]
+(12/12) Installing: mc-4.8.33-2.7.x86_64 [..
+/usr/libexec/mc/cons.saver: setting to root:root 4755 (wrong permissions 0755)
+done]
+Running post-transaction scripts [...done]

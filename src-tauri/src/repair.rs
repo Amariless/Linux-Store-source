@@ -26,7 +26,7 @@ struct HomeProgram {
 }
 
 const HOME_PROGRAMS: &[HomeProgram] = &[HomeProgram {
-    ids: &[("pacman", "steam"), ("apt", "steam-launcher"), ("apt", "steam-installer"), ("apt", "steam"), ("dnf", "steam"), ("flatpak", "com.valvesoftware.Steam")],
+    ids: &[("pacman", "steam"), ("apt", "steam-launcher"), ("apt", "steam-installer"), ("apt", "steam"), ("dnf", "steam"), ("zypper", "steam"), ("flatpak", "com.valvesoftware.Steam")],
     roots: &[".local/share/Steam", ".steam/debian-installation", ".steam/steam"],
     flatpak_root: ".var/app/com.valvesoftware.Steam/.local/share/Steam",
     proof: &["steam.sh", "steamapps", "ubuntu12_32", "userdata"],

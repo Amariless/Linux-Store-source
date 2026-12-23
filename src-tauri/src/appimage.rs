@@ -195,7 +195,7 @@ pub fn fuse2_missing(path: &Path) -> bool {
 }
 
 /// Paquete que trae FUSE 2 en cada familia de distros.
-pub const FUSE2_PACKAGES: &[(&str, &str)] = &[("pacman", "fuse2"), ("apt", "libfuse2t64"), ("apt", "libfuse2"), ("dnf", "fuse-libs")];
+pub const FUSE2_PACKAGES: &[(&str, &str)] = &[("pacman", "fuse2"), ("apt", "libfuse2t64"), ("apt", "libfuse2"), ("dnf", "fuse-libs"), ("zypper", "libfuse2")];
 
 /// «gh-releases-zsync|autor|repo|latest|App-*.AppImage.zsync» → «GitHub: autor/repo».
 pub fn describe_update_info(raw: &str) -> Option<String> {
