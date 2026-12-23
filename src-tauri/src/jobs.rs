@@ -322,3 +322,65 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
 
 /// Como mucho, unos cinco avisos por segundo: cada uno repinta la ventana.
 const EVERY: Duration = Duration::from_millis(200);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::ActionOptions, sources};
+
+    /// Solo para un contenedor desechable: LS_PKG=mousepad instala y quita ese
+    /// programa con cada gestor que haya, por el mismo camino que la app.
+    /// LS_FLATPAK hace lo mismo con una app de Flathub.
+    #[test]
+    #[ignore]
+    fn instalar_y_quitar_en_este_sistema() {
+        assert!(std::path::Path::new("/.dockerenv").exists(), "solo dentro de un contenedor");
+        let mut todo: Vec<(Arc<dyn Source>, String)> = vec![];
+        if let Ok(id) = std::env::var("LS_PKG") {
+            let all: [Arc<dyn Source>; 4] =
+                [Arc::new(sources::apt::Apt::new()), Arc::new(sources::dnf::Dnf::new()), Arc::new(sources::zypper::Zypper::new()), Arc::new(sources::pacman::Pacman::new())];
+            todo.extend(all.into_iter().filter(|s| s.available()).map(|s| (s, id.clone())));
+        }
+        if let Ok(id) = std::env::var("LS_FLATPAK") {
+            todo.push((Arc::new(sources::flatpak::Flatpak::new()), id));
+        }
+        assert!(!todo.is_empty());
+        let opts = ActionOptions { scope: None };
+        for (src, id) in todo {
+            let mut found = None;
+            src.load_batches(&mut |b| {
+                found = found.take().or(b.into_iter().find(|e| e.id == id));
+                Ok(())
+            })
+            .unwrap();
+            let entry = found.expect("en el catálogo");
+            assert!(src.verify().ok, "firmas");
+            let plan = src.plan_install(&entry, &opts).unwrap();
+            println!("PLAN {} {} de {} descarga={:?} claves={:?}", id, plan.version, plan.origin, plan.download_size, plan.signing.keys);
+            let run = |kind: JobKind, steps: Vec<CommandSpec>| {
+                let phases = Arc::new(Mutex::new(Vec::<String>::new()));
+                let p2 = phases.clone();
+                let emit: Emit = Arc::new(move |e: &JobEvent| {
+                    let mut p = p2.lock().unwrap();
+                    let t = format!("{} {}", e.state, e.phase.clone().unwrap_or_default());
+                    if p.last() != Some(&t) {
+                        p.push(t);
+                    }
+                    if let Some(x) = &e.error {
+                        p.push(format!("ERROR {x}"));
+                    }
+                });
+                let job = Job { kind, source: src.clone(), target: Some(id.clone()), name: id.clone(), steps };
+                let ok = run_job(1, &job, &emit, &AtomicU32::new(0), &AtomicBool::new(false));
+                println!("{kind:?} {ok}: {}", phases.lock().unwrap().join(" | "));
+                assert!(ok);
+            };
+            let there = || src.installed().unwrap().iter().any(|a| a.id == id);
+            run(JobKind::Install, src.install_steps(&entry, &opts).unwrap());
+            assert!(there(), "instalado");
+            run(JobKind::Remove, src.remove_steps(&id, &opts).unwrap());
+            assert!(!there(), "quitado");
+            println!("BIEN {}", src.kind().label());
+        }
+    }
+}
