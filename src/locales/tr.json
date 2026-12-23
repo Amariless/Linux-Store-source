@@ -834,5 +834,6 @@
  "zypper verifica la firma GPG de cada repositorio y el hash de cada paquete.": "zypper her deponun GPG imzasını ve her paketin özetini doğrular.",
  "Repositorio firmado con GPG (lo verifica zypper)": "GPG ile imzalı depo (zypper doğrular)",
  "zypper resolverá las dependencias al instalar; se verán en el registro de la tarea.": "zypper bağımlılıkları kurulum sırasında çözer; görev günlüğünde görürsünüz.",
- "En esta distro solo se puede actualizar todo junto.": "Bu dağıtımda yalnızca her şey birlikte güncellenebilir."
+ "En esta distro solo se puede actualizar todo junto.": "Bu dağıtımda yalnızca her şey birlikte güncellenebilir.",
+ "No se ha encontrado ningún repositorio que comprobar.": "Denetlenecek bir depo bulunamadı."
 }

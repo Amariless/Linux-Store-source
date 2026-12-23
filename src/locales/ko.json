@@ -834,5 +834,6 @@
  "zypper verifica la firma GPG de cada repositorio y el hash de cada paquete.": "zypper는 각 저장소의 GPG 서명과 각 패키지의 해시를 확인합니다.",
  "Repositorio firmado con GPG (lo verifica zypper)": "GPG로 서명된 저장소(zypper가 확인)",
  "zypper resolverá las dependencias al instalar; se verán en el registro de la tarea.": "종속성은 설치할 때 zypper가 해결하며, 작업 로그에서 볼 수 있습니다.",
- "En esta distro solo se puede actualizar todo junto.": "이 배포판에서는 모두 함께만 업데이트할 수 있습니다."
+ "En esta distro solo se puede actualizar todo junto.": "이 배포판에서는 모두 함께만 업데이트할 수 있습니다.",
+ "No se ha encontrado ningún repositorio que comprobar.": "확인할 저장소를 찾지 못했습니다."
 }

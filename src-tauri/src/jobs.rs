@@ -354,7 +354,8 @@ mod tests {
             })
             .unwrap();
             let entry = found.expect("en el catálogo");
-            assert!(src.verify().ok, "firmas");
+            let v = src.verify();
+            assert!(v.ok, "firmas: {:?}", v.problems);
             let plan = src.plan_install(&entry, &opts).unwrap();
             println!("PLAN {} {} de {} descarga={:?} claves={:?}", id, plan.version, plan.origin, plan.download_size, plan.signing.keys);
             let run = |kind: JobKind, steps: Vec<CommandSpec>| {
@@ -378,6 +379,11 @@ mod tests {
             let there = || src.installed().unwrap().iter().any(|a| a.id == id);
             run(JobKind::Install, src.install_steps(&entry, &opts).unwrap());
             assert!(there(), "instalado");
+            println!("REPARAR {:?}", src.repair_steps(&id, &opts).unwrap()[0].argv());
+            let d = src.detail(&entry).unwrap();
+            println!("FICHA versión={:?} tamaño={:?}", d.installed_version, d.installed_size);
+            let (ups, notes, total) = src.updates_sized().unwrap();
+            println!("ACTUALIZACIONES {} ({total:?} bytes) {notes:?} p. ej. {:?}", ups.len(), ups.first().map(|u| (&u.id, &u.current, &u.new, u.size)));
             run(JobKind::Remove, src.remove_steps(&id, &opts).unwrap());
             assert!(!there(), "quitado");
             println!("BIEN {}", src.kind().label());

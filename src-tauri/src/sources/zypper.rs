@@ -171,16 +171,7 @@ impl Zypper {
     }
 
     fn repo_files() -> Vec<(String, String)> {
-        let mut v: Vec<_> = std::fs::read_dir(REPOS)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "repo"))
-            .map(|p| (p.display().to_string(), std::fs::read_to_string(&p).unwrap_or_default()))
-            .collect();
-        v.sort();
-        v
+        config_files(&[REPOS], "repo")
     }
 
     fn repos(&self) -> Vec<Repo> {
@@ -358,7 +349,14 @@ impl Source for Zypper {
 
     fn verify(&self) -> VerifyReport {
         let conf = ["/etc/zypp/zypp.conf", "/usr/etc/zypp/zypp.conf"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-        let mut problems = gpgcheck_problems(&conf, &Self::repo_files());
+        let repos = Self::repo_files();
+        let mut problems = gpgcheck_problems(&conf, &repos);
+        for (_, part) in config_files(&["/etc/zypp/zypp.conf.d", "/usr/etc/zypp/zypp.conf.d"], "conf") {
+            problems.extend(gpgcheck_problems(&part, &[]));
+        }
+        if repos.is_empty() {
+            problems.push(tr!("No se ha encontrado ningún repositorio que comprobar."));
+        }
         if !Path::new(crate::exec::PKEXEC).exists() {
             problems.push(tr!("No está pkexec (polkit): no se pueden pedir permisos de administrador."));
         }

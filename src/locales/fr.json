@@ -834,5 +834,6 @@
  "zypper verifica la firma GPG de cada repositorio y el hash de cada paquete.": "zypper vérifie la signature GPG de chaque dépôt et l'empreinte de chaque paquet.",
  "Repositorio firmado con GPG (lo verifica zypper)": "Dépôt signé avec GPG (vérifié par zypper)",
  "zypper resolverá las dependencias al instalar; se verán en el registro de la tarea.": "zypper résoudra les dépendances à l'installation ; vous les verrez dans le journal de la tâche.",
- "En esta distro solo se puede actualizar todo junto.": "Sur cette distribution, tout doit être mis à jour ensemble."
+ "En esta distro solo se puede actualizar todo junto.": "Sur cette distribution, tout doit être mis à jour ensemble.",
+ "No se ha encontrado ningún repositorio que comprobar.": "Aucun dépôt à vérifier n'a été trouvé."
 }

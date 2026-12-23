@@ -300,6 +300,17 @@ pub fn parse_ini(text: &str) -> Vec<(String, HashMap<String, String>)> {
     out
 }
 
+/// Archivos con esa extensión de varias carpetas, por orden: (ruta, texto).
+pub fn config_files(dirs: &[&str], ext: &str) -> Vec<(String, String)> {
+    let mut v = vec![];
+    for d in dirs {
+        let mut paths: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == ext)).collect();
+        paths.sort();
+        v.extend(paths.into_iter().map(|p| (p.display().to_string(), std::fs::read_to_string(&p).unwrap_or_default())));
+    }
+    v
+}
+
 pub fn truthy(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
         "1" | "yes" | "true" | "on" => Some(true),

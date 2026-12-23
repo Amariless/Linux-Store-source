@@ -84,14 +84,30 @@ pub fn parse_check_update(out: &str) -> Vec<(String, String)> {
     v
 }
 
-/// Repos activos con gpgcheck desactivado (o sin exigirlo).
-pub fn gpgcheck_problems(main_conf: &str, repo_files: &[(String, String)]) -> Vec<String> {
-    let main = parse_ini(main_conf).into_iter().find(|(s, _)| s == "main").map(|(_, kv)| kv).unwrap_or_default();
-    let get_check = |kv: &HashMap<String, String>| kv.get("pkg_gpgcheck").or_else(|| kv.get("gpgcheck")).and_then(|v| truthy(v));
-    let main_check = get_check(&main);
+/// Repos activos con gpgcheck desactivado (o sin exigirlo). `main` son los
+/// ajustes generales, del que manda más al que menos; `overrides`, los que
+/// cambian repositorios ya definidos (dnf5).
+pub fn gpgcheck_problems(main: &[String], repo_files: &[(String, String)], overrides: &[(String, String)]) -> Vec<String> {
+    // Son dos nombres del mismo ajuste: basta con que uno lo apague.
+    let get_check = |kv: &HashMap<String, String>| {
+        let v: Vec<bool> = ["pkg_gpgcheck", "gpgcheck"].iter().filter_map(|k| kv.get(*k)).filter_map(|v| truthy(v)).collect();
+        (!v.is_empty()).then(|| !v.contains(&false))
+    };
+    let main_check = main.iter().find_map(|t| parse_ini(t).iter().filter(|(s, _)| s == "main").find_map(|(_, kv)| get_check(kv)));
     let mut p = vec![];
+    // Sin nada que mirar no se puede decir que las firmas estén bien.
+    if !repo_files.iter().any(|(_, t)| parse_ini(t).iter().any(|(s, _)| !s.is_empty())) {
+        p.push(tr!("No se ha encontrado ningún repositorio que comprobar."));
+    }
     if main_check == Some(false) {
         p.push(tr!("dnf.conf tiene gpgcheck desactivado."));
+    }
+    for (file, text) in overrides {
+        for (sec, kv) in parse_ini(text) {
+            if get_check(&kv) == Some(false) {
+                p.push(tr!("El repositorio «{sec}» ({file}) tiene gpgcheck=0: no se verifican las firmas.", sec = sec, file = file));
+            }
+        }
     }
     for (file, text) in repo_files {
         for (sec, kv) in parse_ini(text) {
@@ -150,17 +166,9 @@ impl Dnf {
         self.bin.clone().ok_or_else(|| tr!("dnf no está instalado"))
     }
 
+    /// Fedora 45 trae los suyos en /usr/share, y /etc queda para los añadidos.
     fn repo_files() -> Vec<(String, String)> {
-        let mut v = vec![];
-        if let Ok(rd) = std::fs::read_dir("/etc/yum.repos.d") {
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.extension().is_some_and(|x| x == "repo") {
-                    v.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap_or_default()));
-                }
-            }
-        }
-        v
+        config_files(&["/etc/yum.repos.d", "/etc/distro.repos.d", "/usr/share/dnf5/repos.d"], "repo")
     }
 
     fn repoquery(&self, cache_only: bool) -> Result<String, String> {
@@ -296,8 +304,13 @@ impl Source for Dnf {
     }
 
     fn verify(&self) -> VerifyReport {
-        let main = std::fs::read_to_string("/etc/dnf/dnf.conf").unwrap_or_default();
-        let mut problems = gpgcheck_problems(&main, &Self::repo_files());
+        // Manda dnf.conf; después, los trozos sueltos (el último, el que más).
+        let mut main = vec![std::fs::read_to_string("/etc/dnf/dnf.conf").unwrap_or_default()];
+        for d in ["/etc/dnf/libdnf5.conf.d", "/usr/share/dnf5/libdnf.conf.d"] {
+            main.extend(config_files(&[d], "conf").into_iter().rev().map(|f| f.1));
+        }
+        let overrides = config_files(&["/etc/dnf/repos.override.d", "/usr/share/dnf5/repos.override.d"], "repo");
+        let mut problems = gpgcheck_problems(&main, &Self::repo_files(), &overrides);
         if !Path::new(crate::exec::PKEXEC).exists() {
             problems.push(tr!("No está pkexec (polkit): no se pueden pedir permisos de administrador."));
         }
@@ -413,16 +426,26 @@ mod tests {
 
     #[test]
     fn gpgcheck() {
+        let check = |main: &[&str], repos: &[&str], over: &[&str]| {
+            let f = |l: &[&str]| l.iter().map(|t| ("x.repo".to_string(), t.to_string())).collect::<Vec<_>>();
+            gpgcheck_problems(&main.iter().map(|t| t.to_string()).collect::<Vec<_>>(), &f(repos), &f(over)).len()
+        };
         let main = "[main]\ngpgcheck=True\n";
-        let ok = vec![("fedora.repo".to_string(), "[fedora]\nenabled=1\ngpgcheck=1\n[fedora-debuginfo]\nenabled=0\ngpgcheck=0\n".to_string())];
-        assert!(gpgcheck_problems(main, &ok).is_empty());
-        let bad = vec![("x.repo".to_string(), "[x]\nenabled=1\ngpgcheck=0\n".to_string())];
-        assert_eq!(gpgcheck_problems(main, &bad).len(), 1);
+        assert_eq!(check(&[main], &["[fedora]\nenabled=1\ngpgcheck=1\n[fedora-debuginfo]\nenabled=0\ngpgcheck=0\n"], &[]), 0);
+        assert_eq!(check(&[main], &["[x]\nenabled=1\ngpgcheck=0\n"], &[]), 1);
         // Heredado de [main].
-        let inh = vec![("y.repo".to_string(), "[y]\nbaseurl=https://y/\n".to_string())];
-        assert!(gpgcheck_problems(main, &inh).is_empty());
-        assert_eq!(gpgcheck_problems("[main]\n", &inh).len(), 1, "sin gpgcheck explícito se considera inseguro");
-        assert_eq!(gpgcheck_problems("[main]\ngpgcheck=0\n", &[]).len(), 1);
+        let y = "[y]\nbaseurl=https://y/\n";
+        assert_eq!(check(&[main], &[y], &[]), 0);
+        assert_eq!(check(&["[main]\n"], &[y], &[]), 1, "sin gpgcheck explícito se considera inseguro");
+        // Fedora 45: dnf.conf no dice nada y lo exige el archivo de la distro.
+        let distro = "[main]\nbest=False\npkg_gpgcheck=True\n";
+        assert_eq!(check(&["[main]\ntsflags=nodocs\n", distro], &[y], &[]), 0);
+        // Lo que diga dnf.conf manda, con cualquiera de los dos nombres.
+        assert_eq!(check(&["[main]\ngpgcheck=0\n", distro], &["[y]\ngpgcheck=1\n"], &[]), 1);
+        assert_eq!(check(&[main], &[y], &["[y]\npkg_gpgcheck=0\n"]), 1);
+        assert_eq!(check(&[main], &[y], &["[y]\npriority=5\n"]), 0);
+        // Sin repositorios a la vista no se da por bueno.
+        assert_eq!(check(&[main], &[], &[]), 1);
     }
 
     #[test]
