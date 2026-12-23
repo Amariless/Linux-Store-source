@@ -16,4 +16,8 @@ COPY --from=rust /usr/local/rustup/ /usr/local/rustup/
 COPY --from=rust /usr/local/cargo/bin/ /usr/local/cargo/bin/
 ENV RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin \
     APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true
+# Lo que abre el AppImage. Es estático: no necesita libfuse2, que muchas distros
+# ya no traen. Versión fija; si el archivo cambiara, la suma no coincidiría.
+ADD https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 /opt/appimage-runtime
+RUN echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  /opt/appimage-runtime" | sha256sum -c && chmod 644 /opt/appimage-runtime
 WORKDIR /src
