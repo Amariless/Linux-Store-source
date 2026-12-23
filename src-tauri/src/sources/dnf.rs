@@ -1,5 +1,4 @@
-//! Repositorios oficiales de la familia Fedora/RHEL. Soporta dnf4 y dnf5
-//! (cambian los nombres de algunas etiquetas de --queryformat).
+//! Repositorios oficiales de la familia Fedora/RHEL. Soporta dnf4 y dnf5.
 
 use super::*;
 use crate::exec::{run_capture, run_capture_for, NETWORK_TIMEOUT, system_bin, valid_repo_name, valid_rpm_name, CommandSpec};
@@ -12,14 +11,15 @@ pub struct Dnf {
     dnf5: bool,
 }
 
-pub fn queryformat(dnf5: bool, installed: bool) -> String {
+/// Las etiquetas se llaman igual en dnf4 y en dnf5 (`repoquery --querytags`,
+/// comprobado en Fedora 42, 44 y 45). Una desconocida sale tal cual, sin error.
+pub fn queryformat(installed: bool) -> String {
     // Tabuladores y salto de línea reales en el argumento (sin shell no hay
     // que escapar nada).
-    let (repo, dl, inst) = if dnf5 { ("repo_id", "download_size", "install_size") } else { ("repoid", "downloadsize", "installsize") };
     if installed {
-        format!("%{{name}}\t%{{evr}}\t%{{{inst}}}\t%{{summary}}\n")
+        "%{name}\t%{evr}\t%{installsize}\t%{summary}\n".into()
     } else {
-        format!("%{{name}}\t%{{evr}}\t%{{arch}}\t%{{{repo}}}\t%{{{dl}}}\t%{{{inst}}}\t%{{summary}}\n")
+        "%{name}\t%{evr}\t%{arch}\t%{repoid}\t%{downloadsize}\t%{installsize}\t%{summary}\n".into()
     }
 }
 
@@ -164,7 +164,7 @@ impl Dnf {
     }
 
     fn repoquery(&self, cache_only: bool) -> Result<String, String> {
-        let qf = queryformat(self.dnf5, false);
+        let qf = queryformat(false);
         let mut args = vec!["repoquery", "-q", "--available", "--latest-limit=1", "--queryformat", qf.as_str()];
         if cache_only {
             args.insert(1, "-C");
@@ -249,7 +249,7 @@ impl Source for Dnf {
     }
 
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
-        let qf = queryformat(self.dnf5, true);
+        let qf = queryformat(true);
         let (code, out, err) = run_capture(&CommandSpec::new(self.bin()?, &["repoquery", "-q", "-C", "--userinstalled", "--queryformat", &qf]))?;
         if code != 0 {
             return Err(err);
@@ -315,7 +315,7 @@ impl Source for Dnf {
         if !valid_repo_name(&repo) {
             return Err(tr!("Repositorio no reconocido: {repo}", repo = repo));
         }
-        let qf = queryformat(self.dnf5, false);
+        let qf = queryformat(false);
         let (_, out, _) = run_capture(&CommandSpec::new(self.bin()?, &["repoquery", "-q", "-C", "--available", "--latest-limit=1", "--queryformat", &qf, &entry.id]))?;
         let row = parse_repoquery(&out).into_iter().next();
         let keys: Vec<String> = Self::repo_key_paths(&repo)
@@ -393,13 +393,6 @@ impl Source for Dnf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn queryformat_por_version() {
-        assert!(queryformat(true, false).contains("%{repo_id}"));
-        assert!(queryformat(false, false).contains("%{repoid}"));
-        assert!(queryformat(true, true).contains("%{install_size}"));
-    }
 
     #[test]
     fn repoquery() {
