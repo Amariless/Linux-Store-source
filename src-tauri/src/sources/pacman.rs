@@ -387,6 +387,7 @@ impl Source for Pacman {
                 icon: None,
                 summary: first(&d, "DESC"),
                 can_open: false,
+                eol: None,
             })
             .filter(|a| valid_pacman_name(&a.id))
             .collect())

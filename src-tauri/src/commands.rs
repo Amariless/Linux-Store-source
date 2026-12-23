@@ -968,7 +968,7 @@ pub async fn list_updates(state: St<'_>, source: String) -> Result<UpdatesReport
     blocking(move || {
         let src = st.source(&source)?;
         let (updates, notes, total) = src.updates_sized()?;
-        let mut rep = UpdatesReport { updates, notes, all_only: vec![], download: HashMap::new() };
+        let mut rep = UpdatesReport { updates, notes, all_only: vec![], download: HashMap::new(), restart: src.kind().native() && crate::distro::restart_needed() };
         if src.update_all_only() {
             rep.all_only.push(source.clone());
         }

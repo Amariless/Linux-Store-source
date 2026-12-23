@@ -247,7 +247,10 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
             step,
             pid,
             |line, is_err| {
-                let (p, ph) = tracker.borrow_mut().line(line);
+                let (p, mut ph) = tracker.borrow_mut().line(line);
+                if crate::exec::waiting(line) {
+                    ph = Some(tr!("Esperando a que termine otra instalación"));
+                }
                 let live = tracker.borrow_mut().live();
                 // Ruido para el registro: las líneas de estado de APT y las
                 // barras de progreso (ya se ven en la barra y el porcentaje).
@@ -299,13 +302,13 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
             Ok(c) => c,
             Err(e) => return fail("failed", e),
         };
-        if !job.source.succeeded(code) {
+        if !job.source.succeeded(code) && !step.optional {
             let msg = if step.privileged { pkexec_error(code) } else { None }.unwrap_or_else(|| {
                 let t = tail.join("\n");
                 if t.is_empty() {
                     tr!("El proceso terminó con código {code}.", code = code)
                 } else {
-                    t
+                    crate::exec::explain(&t).map_or(t.clone(), |e| format!("{e}\n\n{t}"))
                 }
             });
             return fail("failed", msg);

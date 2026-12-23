@@ -113,6 +113,8 @@ export interface InstalledApp {
   icon: string | null;
   summary: string;
   can_open: boolean;
+  /** Por qué ha dejado de mantenerse (Flathub), si es el caso. */
+  eol: string | null;
 }
 
 export interface UpdateInfo {
@@ -135,6 +137,8 @@ export interface UpdatesReport {
   all_only: SourceKind[];
   /** Descarga total por fuente, con dependencias nuevas. */
   download: Partial<Record<SourceKind, number>>;
+  /** Ya hay algo instalado que no se usa hasta reiniciar. */
+  restart: boolean;
 }
 
 export interface InstallPlan {

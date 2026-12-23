@@ -39,7 +39,7 @@
   const total = $derived(Object.values(report?.download ?? {}).reduce((a, b) => a + (b ?? 0), 0));
 
   // Paquetes que solo se aplican del todo al reiniciar.
-  const RESTART = /^(linux(-[a-z0-9]+)*|nvidia(-[a-z0-9]+)*|systemd|glibc|mesa|amd-ucode|intel-ucode)$/;
+  const RESTART = /^(linux(-[a-z0-9]+)*|kernel(-core|-default)?|nvidia(-[a-z0-9]+)*|systemd|glibc|libc6|mesa|amd-ucode|intel-ucode)$/;
   const NOT_RESTART = /-(headers|docs|api-headers|firmware.*|tools|utils|settings)$/;
   const restart = $derived(
     (report?.updates ?? [])
@@ -118,6 +118,8 @@
 
   {#if restart.length}
     <p class="restart"><Icon name="warn" size={16} />{t("Incluye {list}: al terminar, reinicia el equipo para usar las versiones nuevas.", { list: restart.slice(0, 3).join(", ") + (restart.length > 3 ? "…" : "") })}</p>
+  {:else if report?.restart}
+    <p class="restart"><Icon name="refresh" size={16} />{t("Reinicia el equipo cuando puedas para terminar de aplicar las últimas actualizaciones.")}</p>
   {/if}
 
   {#if notes.length}

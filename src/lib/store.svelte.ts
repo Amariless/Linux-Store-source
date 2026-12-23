@@ -155,7 +155,7 @@ class Store {
         } catch (e) {
           failed++;
           const label = this.env?.sources.find((s) => s.kind === k)?.label ?? k;
-          this.#reports[k] = { updates: [], notes: [`${label}: ${e}`], all_only: [], download: {} };
+          this.#reports[k] = { updates: [], notes: [`${label}: ${e}`], all_only: [], download: {}, restart: false };
         }
         this.updatesWaiting = this.updatesWaiting.filter((w) => w !== k);
         this.#mergeReports();
@@ -171,6 +171,7 @@ class Store {
       notes: all.flatMap((r) => r.notes),
       all_only: all.flatMap((r) => r.all_only),
       download: Object.assign({}, ...all.map((r) => r.download)),
+      restart: all.some((r) => r.restart),
     };
   }
 

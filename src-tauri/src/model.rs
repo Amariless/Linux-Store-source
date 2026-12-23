@@ -224,6 +224,8 @@ pub struct InstalledApp {
     pub summary: String,
     /// Tiene lanzador: se puede abrir desde la tienda.
     pub can_open: bool,
+    /// Solo Flatpak: por qué ha dejado de mantenerse, si es el caso.
+    pub eol: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -251,6 +253,8 @@ pub struct UpdatesReport {
     pub all_only: Vec<String>,
     /// Descarga total por fuente, con las dependencias nuevas (si se sabe).
     pub download: std::collections::HashMap<String, u64>,
+    /// Ya hay algo instalado que no se usa hasta reiniciar.
+    pub restart: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]

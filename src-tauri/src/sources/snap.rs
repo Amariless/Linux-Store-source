@@ -318,6 +318,7 @@ impl Source for Snap {
                 icon: None,
                 summary: i.summary,
                 can_open: false,
+                eol: None,
             })
             .collect())
     }

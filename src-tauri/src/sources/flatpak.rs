@@ -385,6 +385,12 @@ impl Flatpak {
     }
 }
 
+/// Quita los componentes (runtimes, controladores) que ya no usa ninguna app.
+/// flatpak los deja al desinstalar, y suelen ocupar mucho más que la app.
+/// Cuenta con las apps de «user» y respeta los fijados con `flatpak pin`.
+pub fn build_clean(bin: &str, scope: FlatpakScope) -> CommandSpec {
+    CommandSpec::new(bin, &["uninstall", scope.flag(), "-y", "--unused"]).optional()
+}
 pub fn build_remove(bin: &str, scope: FlatpakScope, id: &str) -> CommandSpec {
     CommandSpec::new(bin, &["uninstall", scope.flag(), "-y", "--", id])
 }
@@ -506,7 +512,7 @@ impl Source for Flatpak {
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
         let (code, out, err) = run_capture(&CommandSpec::new(
             self.bin()?,
-            &["list", "--app", "--columns=application,name,version,installation,origin,size"],
+            &["list", "--app", "--columns=application,name,version,installation,origin,size,options"],
         ))?;
         if code != 0 {
             return Err(err);
@@ -659,7 +665,8 @@ impl Source for Flatpak {
             return Err(tr!("App-id no válido: {id}", id = id));
         }
         let scope = opts.scope.or_else(|| self.installed_scope(id)).unwrap_or(FlatpakScope::System);
-        Ok(vec![build_remove(&self.bin()?, scope, id)])
+        let bin = self.bin()?;
+        Ok(vec![build_remove(&bin, scope, id), build_clean(&bin, scope)])
     }
 
     fn repair_steps(&self, id: &str, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
@@ -719,6 +726,14 @@ impl Source for Flatpak {
     }
 }
 
+/// Motivo por el que una app instalada ya no se mantiene, si Flathub la ha
+/// dado por terminada. Las que solo han cambiado de nombre se mudan al
+/// actualizar: de esas no hay nada que avisar.
+fn abandoned(options: &str) -> Option<String> {
+    let (_, reason) = options.split_once("eol=")?;
+    (!reason.contains(",eol-rebase=")).then(|| reason.trim().to_string())
+}
+
 pub fn parse_list(out: &str) -> Vec<InstalledApp> {
     out.lines()
         .filter_map(|l| {
@@ -736,6 +751,7 @@ pub fn parse_list(out: &str) -> Vec<InstalledApp> {
                 icon: None,
                 summary: String::new(),
                 can_open: false,
+                eol: t.get(6).and_then(|o| abandoned(o)),
             })
         })
         .collect()
@@ -781,6 +797,9 @@ mod tests {
             build_remove("/usr/bin/flatpak", FlatpakScope::User, "org.gimp.GIMP").argv(),
             vec!["/usr/bin/flatpak", "uninstall", "--user", "-y", "--", "org.gimp.GIMP"]
         );
+        let clean = build_clean("/usr/bin/flatpak", FlatpakScope::System);
+        assert_eq!(clean.argv(), vec!["/usr/bin/flatpak", "uninstall", "--system", "-y", "--unused"]);
+        assert!(clean.optional);
         assert_eq!(
             build_update("/usr/bin/flatpak", FlatpakScope::System, None).argv(),
             vec!["/usr/bin/flatpak", "update", "--system", "-y"]
@@ -839,6 +858,11 @@ mod tests {
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].size, Some(440_700_000));
         assert_eq!(v[0].scope.as_deref(), Some("system"));
+        assert_eq!(v[0].eol, None);
+        let l = |o: &str| parse_list(&format!("org.a.B\tB\t1\tuser\tflathub\t1 MB\t{o}\n"))[0].eol.clone();
+        assert_eq!(l("user,current,eol=No longer maintained, sorry.").as_deref(), Some("No longer maintained, sorry."));
+        assert_eq!(l("user,current,eol=Renamed.,eol-rebase=app/org.b.C/x86_64/stable"), None);
+        assert_eq!(l("user,current"), None);
     }
 
     #[test]

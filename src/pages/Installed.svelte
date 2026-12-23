@@ -242,6 +242,9 @@
             {#if pending.has(`${a.source}:${a.id}`)}
               <button class="upd" title={t("Hay una versión nueva: ver actualizaciones")} onclick={() => (store.tab = "updates")}><Icon name="download" size={14} />{t("Actualización")}</button>
             {/if}
+            {#if a.eol}
+              <span class="eol" title={a.eol}><Icon name="warn" size={14} />{t("Sin mantenimiento")}</span>
+            {/if}
             <span class="badge {a.source}">{SOURCE_SHORT[a.source]}{a.scope ? ` · ${a.scope === "user" ? t("usuario") : t("sistema")}` : ""}</span>
             <span class="muted small ver selectable">{a.version}</span>
             <span class="muted small size">{a.size ? bytes(a.size) : ""}</span>
@@ -385,7 +388,8 @@
     margin-bottom: 12px;
     white-space: normal;
   }
-  .fuse {
+  .fuse,
+  .eol {
     display: inline-flex;
     align-items: center;
     gap: 4px;

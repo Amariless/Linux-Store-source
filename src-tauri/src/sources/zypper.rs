@@ -129,19 +129,26 @@ pub fn sizes_in_primary(r: impl BufRead, name: &str, edition: &str) -> Option<(u
     None
 }
 
+/// Si otro programa está instalando, se espera (hasta cinco minutos).
+fn root_zypper(bin: &str, args: &[&str]) -> CommandSpec {
+    let mut c = CommandSpec::new(bin, &["--non-interactive"]).root();
+    c.args.extend(args.iter().map(|a| a.to_string()));
+    c.root_env = vec![("ZYPP_LOCK_TIMEOUT", "300")];
+    c
+}
 pub fn build_install(bin: &str, pkg: &str) -> CommandSpec {
     // --name: el texto es un nombre de paquete y no una «capacidad».
-    CommandSpec::new(bin, &["--non-interactive", "install", "--name", pkg]).root()
+    root_zypper(bin, &["install", "--name", pkg])
 }
 
 /// Un .rpm suelto: zypper se niega si no está firmado con una clave conocida.
 pub fn build_local_install(bin: &str, path: &str) -> CommandSpec {
-    CommandSpec::new(bin, &["--non-interactive", "install", path]).root()
+    root_zypper(bin, &["install", path])
 }
 
 /// Solo para la pestaña GitHub, tras aceptar el aviso.
 pub fn build_unsigned_install(bin: &str, path: &str) -> CommandSpec {
-    CommandSpec::new(bin, &["--non-interactive", "install", "--allow-unsigned-rpm", path]).root()
+    root_zypper(bin, &["install", "--allow-unsigned-rpm", path])
 }
 
 fn bad_name(id: &str) -> String {
@@ -409,7 +416,7 @@ impl Source for Zypper {
         if !valid_rpm_name(id) {
             return Err(bad_name(id));
         }
-        Ok(vec![CommandSpec::new(self.bin()?, &["--non-interactive", "remove", "--clean-deps", "--name", id]).root()])
+        Ok(vec![root_zypper(&self.bin()?, &["remove", "--clean-deps", "--name", id])])
     }
 
     fn repair_steps(&self, id: &str, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
@@ -417,16 +424,16 @@ impl Source for Zypper {
             return Err(bad_name(id));
         }
         let rows = Self::rpm(&["-qa", "--qf", "%{NAME}\t%{SOURCERPM}\t%{EVR}\n"])?;
-        let c = CommandSpec::new(self.bin()?, &["--non-interactive", "install", "--force", "--name"]).root();
+        let c = root_zypper(&self.bin()?, &["install", "--force", "--name"]);
         Ok(vec![same_build(id, &rows, valid_rpm_name).into_iter().fold(c, |c, p| c.arg(p))])
     }
 
     fn update_steps(&self, id: Option<&str>, _: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
         let b = self.bin()?;
         match id {
-            None => Ok(vec![CommandSpec::new(b, &["--non-interactive", if self.rolling { "dist-upgrade" } else { "update" }]).root()]),
+            None => Ok(vec![root_zypper(&b, &[if self.rolling { "dist-upgrade" } else { "update" }])]),
             Some(_) if self.rolling => Err(tr!("En esta distro solo se puede actualizar todo junto.")),
-            Some(id) if valid_rpm_name(id) => Ok(vec![CommandSpec::new(b, &["--non-interactive", "update", id]).root()]),
+            Some(id) if valid_rpm_name(id) => Ok(vec![root_zypper(&b, &["update", id])]),
             Some(id) => Err(bad_name(id)),
         }
     }
@@ -477,6 +484,7 @@ pub fn parse_installed(rows: &str, auto: &str) -> Vec<InstalledApp> {
                 icon: None,
                 summary: summary.into(),
                 can_open: false,
+                eol: None,
             })
         })
         .collect()
@@ -536,7 +544,7 @@ mod tests {
     fn comandos_fijos() {
         let z = |rolling| Zypper { bin: Some("/usr/bin/zypper".into()), rolling };
         let mk = |id: &str| AppEntry { id: id.into(), ..Default::default() };
-        assert_eq!(z(false).install_steps(&mk("gimp"), &Default::default()).unwrap()[0].argv(), ["/usr/bin/pkexec", "/usr/bin/zypper", "--non-interactive", "install", "--name", "gimp"]);
+        assert_eq!(z(false).install_steps(&mk("gimp"), &Default::default()).unwrap()[0].argv(), ["/usr/bin/pkexec", "/usr/bin/env", "ZYPP_LOCK_TIMEOUT=300", "/usr/bin/zypper", "--non-interactive", "install", "--name", "gimp"]);
         for bad in ["--no-gpg-checks", "gimp;id", "gimp>1", ".x", ""] {
             assert!(z(false).install_steps(&mk(bad), &Default::default()).is_err(), "{bad}");
             assert!(z(false).remove_steps(bad, &Default::default()).is_err(), "{bad}");

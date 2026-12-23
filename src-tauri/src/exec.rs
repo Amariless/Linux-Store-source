@@ -35,6 +35,8 @@ pub struct CommandSpec {
     /// Variables de entorno fijas para el proceso privilegiado (pkexec borra
     /// el entorno; se pasan vía `/usr/bin/env CLAVE=valor`).
     pub root_env: Vec<(&'static str, &'static str)>,
+    /// Limpieza final: si falla, la tarea sigue dándose por buena.
+    pub optional: bool,
 }
 
 impl CommandSpec {
@@ -44,7 +46,13 @@ impl CommandSpec {
             args: args.iter().map(|s| s.to_string()).collect(),
             privileged: false,
             root_env: vec![],
+            optional: false,
         }
+    }
+
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
+        self
     }
 
     pub fn root(mut self) -> Self {
@@ -344,9 +352,47 @@ pub fn pkexec_error(code: i32) -> Option<String> {
     }
 }
 
+/// Lo que quiere decir un error del gestor, en palabras de todos. Son los que
+/// de verdad se encuentra la gente; los demás se enseñan tal cual.
+pub fn explain(output: &str) -> Option<String> {
+    let has = |l: &[&str]| l.iter().any(|t| output.contains(t));
+    if has(&["dpkg was interrupted"]) {
+        Some(tr!("Una instalación anterior se quedó a medias. Termínala en una terminal con «sudo dpkg --configure -a» y vuelve a intentarlo."))
+    } else if has(&["unable to lock database", "Could not get lock", "System management is locked", "Unable to acquire the dpkg"]) {
+        let mut t = tr!("Otro programa está instalando o actualizando ahora mismo. Espera a que termine y vuelve a intentarlo.");
+        if output.contains("db.lck") {
+            t = format!("{t} {}", tr!("Si no hay ninguno abierto, es un bloqueo que dejó una tarea interrumpida: reinicia el equipo o borra /var/lib/pacman/db.lck."));
+        }
+        Some(t)
+    } else if has(&["No space left on device", "not enough free disk space", "enough free space", "needs more space"]) {
+        Some(tr!("No queda espacio en el disco. Libera un poco y vuelve a intentarlo."))
+    } else {
+        None
+    }
+}
+
+/// El gestor espera a que otro termine.
+pub fn waiting(line: &str) -> bool {
+    line.starts_with("Waiting for cache lock") || line.starts_with("Waiting for process with pid")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errores_en_palabras() {
+        // Textos reales de pacman, apt y zypper (con LC_ALL=C).
+        let e = |t: &str| explain(t).unwrap_or_default();
+        assert!(e("error: failed to init transaction (unable to lock database)\n  running, you can remove /var/lib/pacman/db.lck").contains("db.lck"));
+        assert!(e("E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 402 (python3)").starts_with("Otro programa"));
+        assert!(e("System management is locked by the application with pid 1 (bash).").starts_with("Otro programa"));
+        assert!(e("E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem.").contains("dpkg --configure"));
+        assert!(e("error: Partition / too full: 100 blocks needed, 0 blocks free\nerror: not enough free disk space").contains("espacio"));
+        assert_eq!(explain("error: target not found: x"), None);
+        assert!(waiting("Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 3056 (python3)..."));
+    }
+
 
     const MALOS: &[&str] = &[
         "",

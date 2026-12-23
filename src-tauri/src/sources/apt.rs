@@ -186,6 +186,7 @@ fn parse_installed(out: &str, auto: &HashSet<(String, String)>) -> Vec<Installed
                 icon: None,
                 summary: t[5].into(),
                 can_open: false,
+                eol: None,
             })
         })
         .collect()
@@ -214,7 +215,10 @@ fn changes(c: CommandSpec) -> CommandSpec {
     ["-o", "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"].into_iter().fold(c, |c, a| c.arg(a))
 }
 fn root_apt(apt_get: &str, args: &[&str]) -> CommandSpec {
-    let mut c = CommandSpec::new(apt_get, args).root();
+    // Ubuntu y Mint actualizan solos por detrás: se espera a que acaben, como
+    // hace `apt`, en vez de fallar al momento.
+    let args: Vec<&str> = [args[0], "-o", "DPkg::Lock::Timeout=300"].into_iter().chain(args[1..].iter().copied()).collect();
+    let mut c = CommandSpec::new(apt_get, &args).root();
     c.root_env = vec![("DEBIAN_FRONTEND", "noninteractive")];
     c
 }
@@ -591,7 +595,8 @@ mod tests {
         assert_eq!(
             build_install("/usr/bin/apt-get", "vlc").argv(),
             vec![
-                "/usr/bin/pkexec", "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "install", "-y", "-q", "-o",
+                "/usr/bin/pkexec", "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "install",
+                "-o", "DPkg::Lock::Timeout=300", "-y", "-q", "-o",
                 "APT::Status-Fd=1", "-o", "Dpkg::Use-Pty=0", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "--", "vlc"
             ]
         );

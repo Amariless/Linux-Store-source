@@ -29,7 +29,7 @@
   <h2>{t("¿Desinstalar {name}?", { name: target.name })}</h2>
   <p class="muted">
     {t("Se quitará de {source}.", { source: SOURCE_SHORT[target.source] + (target.scope ? ` (${target.scope === "user" ? t("usuario") : t("sistema")})` : "") })}
-    {#if isNative(target.source)}{t("También se quitarán las dependencias que ya no use ningún otro paquete.")}{:else if target.source === "snap"}{t("snap guarda una copia de sus datos durante 31 días.")}{/if}
+    {#if isNative(target.source)}{t("También se quitarán las dependencias que ya no use ningún otro paquete.")}{:else if target.source === "flatpak"}{t("También se quitarán los componentes de Flatpak que ya no use ninguna app. Tus datos se quedan.")}{:else if target.source === "snap"}{t("snap guarda una copia de sus datos durante 31 días.")}{/if}
   </p>
   {#if error}<p class="err selectable">{error}</p>{/if}
   <div class="buttons">

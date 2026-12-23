@@ -272,6 +272,7 @@ impl Source for Dnf {
                     icon: None,
                     summary: t[3].into(),
                     can_open: false,
+                    eol: None,
                 })
             })
             .collect())
