@@ -21,7 +21,7 @@ mkdir -p "$OUT"
 # Dentro, las rutas son /src y /cache: ninguna ruta personal llega al binario.
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$PWD:/src" -v "$CACHE:/cache" \
-  -e HOME=/cache/home -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
+  -e HOME=/cache/home -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
   "$IMAGE" bash -euo pipefail -c '
     umask 022
     npx tauri build --bundles "$1"
