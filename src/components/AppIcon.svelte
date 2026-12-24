@@ -7,7 +7,6 @@
   let second = $state(false);
   let failed = $state(false);
   let loaded = $state(false);
-  let instant = $state(false);
   const url = $derived(mediaUrl(second ? backup : src));
   $effect(() => {
     // Nueva imagen: reiniciar estado.
@@ -18,14 +17,10 @@
     url;
     failed = false;
     loaded = false;
-    instant = false;
   });
-  /** Si la imagen ya está en caché, aparece sin animación (no "parpadea"). */
+  /** Si la imagen ya está en caché, aparece a la vez que la tarjeta. */
   function ready(img: HTMLImageElement) {
-    if (img.complete && img.naturalWidth > 0 && !odd(img)) {
-      instant = true;
-      loaded = true;
-    }
+    if (img.complete && img.naturalWidth > 0 && !odd(img)) loaded = true;
   }
   const odd = (img: HTMLImageElement) => !!backup && !second && Math.max(img.naturalWidth, img.naturalHeight) > 1.35 * Math.min(img.naturalWidth, img.naturalHeight);
   const fail = () => (backup && !second ? (second = true) : (failed = true));
@@ -39,7 +34,6 @@
       src={url}
       alt=""
       class:loaded
-      class:instant
       class:person={person || second}
       loading={eager ? "eager" : "lazy"}
       decoding="async"
@@ -66,9 +60,9 @@
     height: 100%;
     object-fit: contain;
     opacity: 0;
-    transition:
-      opacity 180ms var(--ease),
-      transform 320ms var(--ease-emph);
+    /* Sin fundido al cargar: al bajar por una lista entran decenas de iconos a
+       la vez, y uno de cada seis fotogramas llegaba tarde. */
+    transition: transform 320ms var(--ease-emph);
     position: relative;
     z-index: 1;
   }
@@ -78,9 +72,6 @@
   }
   img.loaded {
     opacity: 1;
-  }
-  img.instant {
-    transition: transform 320ms var(--ease-emph);
   }
   /* Mientras carga: un hueco neutro del mismo tamaño (sin iniciales que
      luego cambien por el icono). */

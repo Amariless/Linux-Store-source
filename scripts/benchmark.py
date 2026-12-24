@@ -27,7 +27,8 @@ What each figure means:
                the app waits on purpose in case another letter follows
   scrolling    time between frames while going down the list of all apps
   memory       PSS of the program and its WebKit processes: shared pages are
-               split between the programs that use them
+               split between the programs that use them. Taken when the update
+               check of the start (pacman, apt, flatpak...) has finished
 """
 import argparse
 import atexit
@@ -234,7 +235,15 @@ class App:
         return r
 
     def memory(self):
-        """Megabytes (PSS) of the program and everything it started."""
+        """Megabytes (PSS) of the program and its WebKit processes."""
+        # At startup the app also runs pacman, flatpak... to look for updates.
+        # They come and go: wait for them, or the figure depends on the moment.
+        def helpers():
+            try:
+                return [c for c in children(self.pid) if not open(f"/proc/{c}/comm").read().startswith("WebKit")]
+            except OSError:
+                return True
+        self.lab.wait(lambda: not helpers(), "the update check to finish", 90)
         kb = 0
         for p in [self.pid] + children(self.pid):
             try:
