@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Catálogo de la pestaña GitHub: src-tauri/data/github.jsonl
 
-    scripts/github-catalog.py
+    scripts/github-catalog.py               la lista general
+    scripts/github-catalog.py appimagehub   la de AppImageHub (appimagehub.jsonl)
 
 Sin cuenta, la API de GitHub solo deja 60 consultas por hora: no llega para
 saber qué proyectos traen algo instalable, si publican firma o qué icono usan.
@@ -26,6 +27,8 @@ import xml.etree.ElementTree as ET
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src-tauri", "data", "github.jsonl")
 APPSTREAM = "https://dl.flathub.org/repo/appstream/x86_64/appstream.xml.gz"
+HUB = "https://appimage.github.io/feed.json"
+HUB_OUT = os.path.join(os.path.dirname(OUT), "appimagehub.jsonl")
 TOPICS = ["appimage", "linux-app", "linux-desktop", "flatpak", "desktop-app topic:linux", "electron topic:linux", "electron-app",
           "tauri topic:linux", "tauri-app", "gtk4", "qt6", "deb topic:rpm", "emulator topic:linux", "music-player topic:linux"]
 MIN_STARS = 25
@@ -224,10 +227,10 @@ def category(topics, flat):
     return best[2] if best[0] else None
 
 
-def release(r):
+def release(r, archived=False):
     """Su última versión, si trae algo instalable."""
     rel = r["latestRelease"] or next(iter(r["releases"]["nodes"]), None)
-    if rel and not r["isPrivate"] and not r["isArchived"]:
+    if rel and not r["isPrivate"] and (archived or not r["isArchived"]):
         x, a, *_ = files(rel)
         return rel if x or a else None
     return None
@@ -249,7 +252,8 @@ def row(r, rel, flat):
     repo = r["nameWithOwner"]
     fid, fcats = flat.get(repo.lower(), (None, None))
     cert = False
-    if digest:
+    # GitHub guarda certificados de origen desde mayo de 2024.
+    if digest and rel["publishedAt"] >= "2024-05":
         v = gh(f"repos/{repo}/attestations/{digest}?per_page=1", tries=2)
         cert = bool(v and v.get("attestations"))
     topics = [t["topic"]["name"] for t in r["repositoryTopics"]["nodes"]]
@@ -270,7 +274,47 @@ def row(r, rel, flat):
 COLORS = {}
 
 
+def hub():
+    """AppImageHub (appimage.github.io): su lista no dice qué está abandonado
+    ni qué va firmado, así que se le pregunta a GitHub. Aquí sí entran los
+    proyectos archivados o viejos: la app los enseña aparte."""
+    known = {json.loads(l)["r"].lower() for l in list(open(OUT))[1:]}
+    feed = {}
+    for i in json.loads(get(HUB))["items"]:
+        link = next((l["url"] for l in i.get("links") or [] if l["type"] == "GitHub"), "")
+        m = re.fullmatch(r"([\w.-]+)/([\w.-]+)", link.removeprefix("https://github.com/").removesuffix(".git").strip("/"))
+        if m:
+            feed.setdefault(f"{m[1]}/{m[2]}".lower(), (f"{m[1]}/{m[2]}", i))
+    print(f"{len(feed)} proyectos de AppImageHub", file=sys.stderr)
+    todo = [r for k, (r, _) in feed.items() if k not in known]
+    # GitHub contesta con el nombre de ahora: se pregunta por el de antes.
+    rels = {r["nameWithOwner"]: rel for r in many(todo, FIRST, 15) if (rel := release(r, True)) and "appimage" in sum(files(rel)[:2], [])}
+    print(f"{len(rels)} con un AppImage que bajar", file=sys.stderr)
+    raw = many(list(rels), FIELDS, 5)
+    with cf.ThreadPoolExecutor(6) as ex:
+        rows = list(ex.map(lambda r: row(r, rels[r["nameWithOwner"]], {}) | ({"ar": True} if r["isArchived"] else {}), [r for r in raw if r["nameWithOwner"] in rels]))
+    out = {}
+    for x in rows:
+        i = (feed.get(x["r"].lower()) or (0, {}))[1]
+        cats = [c for c in i.get("categories") or [] if c]
+        x["cat"] = category(x.get("t", []), cats) or x.get("cat")
+        if icons := [c for c in i.get("icons") or [] if c and re.fullmatch(r"[\w./+ -]+\.(png|svg)", c) and ".." not in c]:
+            x["hi"] = icons[0]
+        if not x.get("d"):
+            x["d"] = " ".join(re.sub(r"<[^>]*>", " ", i.get("description") or "").split())[:220]
+        if x["r"].lower() not in known:
+            out[x["r"].lower()] = {k: v for k, v in x.items() if v not in (None, [], False, "", 0)}
+    rows = sorted(out.values(), key=lambda x: (-x.get("s", 0), x["r"]))
+    head = {"date": time.strftime("%Y-%m-%d"), "colors": {k: v for k, v in sorted(COLORS.items()) if v}, "known": sorted(k for k in feed if k in known)}
+    with open(HUB_OUT, "w") as f:
+        for x in [head, *rows]:
+            f.write(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n")
+    print(f"{len(rows)} proyectos, {os.path.getsize(HUB_OUT) >> 10} KB", file=sys.stderr)
+
+
 def main():
+    if sys.argv[1:] == ["appimagehub"]:
+        return hub()
     print("Flathub…", file=sys.stderr)
     flat = flathub()
     print(f"  {len(flat)} apps con proyecto en GitHub\nTemas…", file=sys.stderr)
