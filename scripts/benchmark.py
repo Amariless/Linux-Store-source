@@ -14,7 +14,8 @@ You need Python 3, dbus-daemon, WebKitWebDriver (package webkit2gtk-4.1 on Arch,
 webkit2gtk-driver on Debian and Ubuntu, webkit2gtk4.1-devel on Fedora) and
 kwin_wayland or Xvfb for the invisible screen. The catalog is whatever your
 distribution and Flathub offer on this computer, so results are only comparable
-between computers together with the number of apps, which is printed too.
+between computers together with the number of apps, which is printed too. Close
+other programs first: the load average is printed so you can tell a busy run.
 
 What each figure means:
   first run    from launching the program with no saved data to the first app
@@ -322,6 +323,7 @@ def main():
     apps, packages = settle(home)
     app.close()
 
+    load = [os.getloadavg()[0]]
     for n in range(a.runs):
         app = App(lab, binary)
         cards = app.js(CARDS)
@@ -343,6 +345,7 @@ def main():
         app.close()
         print(f"  run {n + 1}/{a.runs}: open {r['open'][-1]:.0f} ms, first search {r['first_search'][-1]:.0f} ms", file=sys.stderr)
 
+    load.append(os.getloadavg()[0])
     m = machine()
     f = sorted(r["frames"])
     frame = st.median(f)
@@ -350,7 +353,7 @@ def main():
     mb = lambda v: f"median {st.median(v):.0f} MB, from {min(v):.0f} to {max(v):.0f} (n={len(v)})"
     print(f"""{version}, {apps} apps ({packages} packages in the catalog)
 {m['cpu']}, {m['ram_gb']} GB, {m['distro']}, kernel {m['kernel']}
-{lab.screen}, {SIZE[0]}x{SIZE[1]}, {'software drawing' if a.software else 'default drawing'}
+{lab.screen}, {SIZE[0]}x{SIZE[1]}, {'software drawing' if a.software else 'default drawing'}, load average {load[0]:.1f} to {load[1]:.1f}
 
 first run     {r['first_run']:.0f} ms (n=1)
 open          {ms(r['open'])}{f", {r['late_look']} of them at most that: the cards were already there" if r['late_look'] else ""}
@@ -361,7 +364,7 @@ memory        after opening: {mb(r['mem_idle'])}
               after searching and scrolling: {mb(r['mem_used'])}""")
     if a.json:
         with open(a.json, "w") as out:
-            json.dump({"version": version, "apps": apps, "packages": packages, "machine": m, "screen": lab.screen, **r}, out)
+            json.dump({"version": version, "apps": apps, "packages": packages, "machine": m, "screen": lab.screen, "load": load, **r}, out)
 
 
 if __name__ == "__main__":
