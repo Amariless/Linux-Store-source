@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- The pointer now turns into a text cursor over any text you can select, such as descriptions, reviews, versions, logs and commands. More of it can be selected and copied.
+- Selecting text in a dialog and releasing the mouse outside it no longer closes the dialog.
+- Smoother scrolling through long lists of apps.
+- Updated two components, cookie and rustls, that had security advisories.
+
 ## 1.3.0
 
 - Works on openSUSE Leap and Tumbleweed, and with snap apps if your system has snap.

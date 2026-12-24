@@ -1,6 +1,6 @@
 [package]
 name = "linux-store"
-version = "1.3.0"
+version = "1.3.1"
 description = "App store for Linux: distro repositories, Flathub and snap"
 license = "MIT"
 repository = "https://github.com/Amariless/Linux-Store"
