@@ -5,20 +5,25 @@ sin cuenta, y dice qué ha cambiado y qué archivo hay que tocar.
     python3 itch/pruebas/comprobar.py            todo menos descargar butler
     python3 itch/pruebas/comprobar.py --butler   además baja el butler probado y
                                                  el último, y mira que contesten
-                                                 a todo lo que se les pide
+                                                 a todo lo que se les pide; si
+                                                 hay uno instalado, también ese
     python3 itch/pruebas/comprobar.py --sumas VERSIÓN
                                                  lo que hay que poner en
                                                  itch.json para usar otro butler
+    python3 itch/pruebas/comprobar.py --sitio    la dirección que se mira
 
-Sale con 1 si algo no está como debe. Solo usa la biblioteca de Python.
+Sale con 1 si algo no está como debe. Solo usa la biblioteca de Python. Como la
+app, tiene en cuenta ~/.config/linux-store/itch.json si existe.
 """
 
 import hashlib
 import io
 import json
+import os
 import pathlib
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,14 +33,26 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+
+def folder(var, default):
+    return pathlib.Path(os.environ.get(var) or pathlib.Path.home() / default, "linux-store")
+
+
+def merge(a, b):
+    return {**a, **{k: merge(a.get(k), v) for k, v in b.items()}} if isinstance(a, dict) and isinstance(b, dict) else b
+
+
 C = json.loads((pathlib.Path(__file__).resolve().parents[1] / "itch.json").read_text())
+OWN = folder("XDG_CONFIG_HOME", ".config") / "itch.json"
+if OWN.is_file():
+    C = merge(C, json.loads(OWN.read_text()))
 SITE, B = C["site"], C["butler"]
 bad = 0
 
 
 def get(url):
     time.sleep(0.4)  # sin prisas: es el servidor de otros
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 linux-store-check"}), timeout=30) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "LinuxStore/1.4.0"}), timeout=30) as r:
         return r.read()
 
 
@@ -51,25 +68,36 @@ def check(what, f, fix):
 first = {}
 
 
-def rss(path):
-    items = ET.fromstring(get(f"{SITE}/{path}/platform-linux.xml?page=1")).findall(".//item")
+def game():
+    assert "url" in first, "ninguna lista da un juego con el que probar"
+    return first["url"].rstrip("/")
+
+
+def rss(path, tag=""):
+    items = ET.fromstring(get(f"{SITE}/{path}/platform-linux{tag}.xml?page=1")).findall(".//item")
     assert items, "la lista está vacía"
     # No todos los juegos traen todo: basta con que lo traiga alguno.
     for tag in ("plainTitle", "link", "imageurl", "price", "platforms/linux"):
         assert any(i.find(tag) is not None for i in items), f"falta <{tag}>"
-    first.setdefault("url", items[0].find("link").text)
+    links = [i.find("link").text for i in items]
+    everything = path == "games" and not tag
+    if everything:
+        first["all"] = links
+    # Un filtro que ya no existe no da error: itch.io contesta con la lista de siempre.
+    assert everything or links != first.get("all"), "itch.io ya no conoce este filtro: devuelve la lista sin filtrar"
+    first.setdefault("url", links[0])
     return f"{len(items)} juegos"
 
 
 def data():
-    v = json.loads(get(first["url"].rstrip("/") + "/data.json"))
+    v = json.loads(get(game() + "/data.json"))
     for k in ("id", "title", "authors", "cover_image"):
         assert k in v, f"falta «{k}»"
     return f"{v['title']}, número {v['id']}"
 
 
 def page():
-    t = get(first["url"]).decode()
+    t = get(game()).decode()
     lost = [k for k in ("formatted_description", "upload_list_widget", 'class="upload"', "game_info_panel_widget") if k not in t]
     assert not lost, f"ya no salen {lost}"
     return "descripción y archivos en su sitio"
@@ -91,15 +119,20 @@ def speaks(z):
     import socket
 
     with tempfile.TemporaryDirectory() as d:
-        zipfile.ZipFile(io.BytesIO(z)).extractall(d)
+        if isinstance(z, pathlib.Path):
+            shutil.copytree(z, d, dirs_exist_ok=True)
+        else:
+            zipfile.ZipFile(io.BytesIO(z)).extractall(d)
         exe = pathlib.Path(d, "butler")
         exe.chmod(0o755)
         p = subprocess.Popen([exe, "daemon", "--json", "--transport", "tcp", "--keep-alive", "--dbpath", f"{d}/db"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env={"HOME": d, "PATH": "/var/empty"})
         try:
+            m = None
             for line in p.stdout:
                 m = json.loads(line)
                 if m.get("type") == "butlerd/listen-notification":
                     break
+            assert m and "tcp" in m, "no arranca"
             host, port = m["tcp"]["address"].rsplit(":", 1)
             s = socket.create_connection((host, int(port)), 10)
             s.settimeout(20)
@@ -121,6 +154,9 @@ def speaks(z):
     return f"contesta a los {len(B['methods'])} métodos"
 
 
+if "--sitio" in sys.argv:
+    print(SITE)
+    sys.exit()
 if len(sys.argv) > 2 and sys.argv[1] == "--sumas":
     print(json.dumps({"version": sys.argv[2], "sha256": {a: hashlib.sha256(butler_zip(a, sys.argv[2])).hexdigest() for a in B["sha256"]}}, indent=2))
     sys.exit()
@@ -130,7 +166,7 @@ for o in C["orders"]:
 for p in filter(None, C["prices"]):
     check(f"precio «{p}»", lambda: rss(f"games/{p}"), "itch.json → prices")
 for g in C["genres"]:
-    check(f"género «{g}»", lambda: rss(f"games/genre-{g}"), "itch.json → genres")
+    check(f"género «{g}»", lambda: rss("games", f"/tag-{g}"), "itch.json → genres")
 check("herramientas", lambda: rss("tools"), "itch/rust/web.rs (list_url)")
 check("data.json de un juego", data, "itch/rust/web.rs (parse_data)")
 check("página de un juego", page, "itch/rust/web.rs (parse_page). Sin esto la ficha sale sin descripción, pero se puede instalar")
@@ -143,6 +179,9 @@ if "--butler" in sys.argv:
         assert hashlib.sha256(z).hexdigest() == B["sha256"][arch], "no es el mismo archivo que se probó: NO cambies la suma sin averiguar por qué"
         return f"{B['version']} es el mismo archivo y {speaks(z)}"
 
+    mine = folder("XDG_DATA_HOME", ".local/share") / "itch/butler"
+    if (mine / "en-uso").is_file():
+        check("butler instalado", lambda: f"{(v := (mine / 'en-uso').read_text().strip())} {speaks(mine / v)}", "borra esa carpeta de ~/.local/share/linux-store/itch/butler: la app lo vuelve a bajar")
     check("butler probado", tested, "si ya no está para descargar, pon otro: --sumas VERSIÓN")
     check("butler más nuevo", lambda: f"{(v := latest())} {speaks(butler_zip(arch, v))}", "itch/rust/mod.rs: el método que ya no exista ha cambiado de nombre o de parámetros (docs.itch.ovh/butlerd)")
 print("\nTodo como debe." if not bad else f"\n{bad} cosas han cambiado.")

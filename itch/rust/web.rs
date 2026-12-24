@@ -149,11 +149,13 @@ fn list_url(c: &config::Config, f: &Filter, page: u32) -> String {
     if !f.price.is_empty() && c.prices.contains(&f.price) {
         add(f.price.clone());
     }
-    if c.genres.contains(&f.genre) {
-        add(format!("genre-{}", f.genre));
-    }
     add("platform-linux".into());
-    if slug(&f.tag) {
+    // Los géneros, como etiquetas: «genre-» solo conoce algunos y con el resto
+    // (cartas, lucha, carreras…) devuelve la lista sin filtrar, sin avisar.
+    if c.genres.contains(&f.genre) {
+        add(format!("tag-{}", f.genre));
+    }
+    if slug(&f.tag) && f.tag != f.genre {
         add(format!("tag-{}", f.tag));
     }
     format!("{u}.xml?page={}", page.clamp(1, 200))
@@ -460,7 +462,7 @@ mod tests {
         let c = config::get();
         let u = |f: Filter| list_url(c, &f, 2);
         assert_eq!(u(Filter::default()), "https://itch.io/games/platform-linux.xml?page=2");
-        assert_eq!(u(Filter { order: "top-rated".into(), price: "free".into(), genre: "puzzle".into(), tag: "horror".into(), ..Default::default() }), "https://itch.io/games/top-rated/free/genre-puzzle/platform-linux/tag-horror.xml?page=2");
+        assert_eq!(u(Filter { order: "top-rated".into(), price: "free".into(), genre: "puzzle".into(), tag: "horror".into(), ..Default::default() }), "https://itch.io/games/top-rated/free/platform-linux/tag-puzzle/tag-horror.xml?page=2");
         assert_eq!(u(Filter { order: "../x".into(), genre: "?".into(), tag: "a/b".into(), tools: true, ..Default::default() }), "https://itch.io/tools/platform-linux.xml?page=2");
         for bad in ["https://itch.io.evil.com/x", "http://a.itch.io/x", "https://a.itch.io@evil.com/", "file:///etc/passwd", "https://evilitch.io/x"] {
             assert!(!is_page(bad), "{bad}");
