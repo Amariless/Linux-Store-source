@@ -9,7 +9,7 @@ use super::assets::{Host, Kind};
 use super::Repo;
 use crate::distro::Family;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 #[derive(Deserialize, Default)]
@@ -41,12 +41,36 @@ pub struct Entry {
     av: Option<String>,
     li: Option<String>,
     fk: bool,
+    /// Archivado por su autor.
+    ar: bool,
+    /// Icono en la web de AppImageHub.
+    hi: Option<String>,
+    /// Está en AppImageHub, y solo por eso está en el catálogo.
+    #[serde(skip)]
+    hub: bool,
+    #[serde(skip)]
+    only_hub: bool,
 }
 
 #[derive(Deserialize)]
 struct Head {
     date: String,
     colors: HashMap<String, String>,
+    /// Los de AppImageHub que ya estaban en el otro archivo.
+    #[serde(default)]
+    known: HashSet<String>,
+}
+
+/// Un archivo de datos: la cabecera y un proyecto por línea.
+fn read(text: &str) -> (Head, Vec<Entry>) {
+    let mut lines = text.lines();
+    let head = lines.next().and_then(|l| serde_json::from_str(l).ok()).unwrap_or(Head { date: String::new(), colors: HashMap::new(), known: HashSet::new() });
+    (head, lines.filter_map(|l| serde_json::from_str(l).ok()).filter(|e: &Entry| super::parse_repo(&e.r).as_deref() == Some(&e.r)).collect())
+}
+
+/// Dos años sin cambios ni versiones: nadie lo está cuidando.
+pub fn old(last: &str, today: i64) -> bool {
+    super::day(last).is_some_and(|d| today - d > 730)
 }
 
 struct Catalog {
@@ -58,9 +82,16 @@ struct Catalog {
 fn catalog() -> &'static Catalog {
     static C: OnceLock<Catalog> = OnceLock::new();
     C.get_or_init(|| {
-        let mut lines = include_str!("../../data/github.jsonl").lines();
-        let head = lines.next().and_then(|l| serde_json::from_str(l).ok()).unwrap_or(Head { date: String::new(), colors: HashMap::new() });
-        let list: Vec<Entry> = lines.filter_map(|l| serde_json::from_str(l).ok()).filter(|e: &Entry| super::parse_repo(&e.r).as_deref() == Some(&e.r)).collect();
+        let (mut head, mut list) = read(include_str!("../../data/github.jsonl"));
+        let (hub, extra) = read(include_str!("../../data/appimagehub.jsonl"));
+        for e in list.iter_mut() {
+            e.hub = hub.known.contains(&e.r.to_ascii_lowercase());
+        }
+        list.extend(extra.into_iter().map(|e| Entry { hub: true, only_hub: true, ..e }));
+        for (k, v) in hub.colors {
+            head.colors.entry(k).or_insert(v);
+        }
+        list.shrink_to_fit();
         let by_name = list.iter().enumerate().map(|(i, e)| (e.r.to_ascii_lowercase(), i)).collect();
         Catalog { head, list, by_name }
     })
@@ -99,10 +130,15 @@ impl Entry {
     /// El de la app: el de Flathub o el que tiene en el propio proyecto.
     pub fn icon(&self) -> Option<String> {
         let flathub = self.fh.as_ref().filter(|id| crate::exec::valid_flatpak_id(id)).map(|id| format!("https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{id}.png"));
-        flathub.or_else(|| self.i.clone().filter(|u| crate::http::host_allowed(u, &["raw.githubusercontent.com"])))
+        let hub = || self.hi.as_ref().map(|p| format!("https://appimage.github.io/database/{}", p.split('/').map(super::encode).collect::<Vec<_>>().join("/")));
+        flathub.or_else(|| self.i.clone().filter(|u| crate::http::host_allowed(u, &["raw.githubusercontent.com"]))).or_else(hub)
     }
 
-    fn repo(&self, host: Host) -> Repo {
+    fn abandoned(&self, today: i64) -> bool {
+        self.ar || old(self.p.as_str().max(&self.v), today)
+    }
+
+    fn repo(&self, host: Host, today: i64) -> Repo {
         let (owner, name) = self.r.split_once('/').unwrap_or_default();
         let mut r = Repo {
             full_name: self.r.clone(),
@@ -117,22 +153,26 @@ impl Entry {
             created: self.c.clone(),
             pushed: self.p.clone(),
             fork: self.fk,
+            archived: self.ar,
             topics: self.t.clone(),
             url: format!("https://github.com/{}", self.r),
             ..Default::default()
         };
-        self.enrich(&mut r, host);
+        self.enrich(&mut r, host, today);
         r
     }
 
     /// Lo que la API no dice de una lista de proyectos.
-    pub fn enrich(&self, r: &mut Repo, host: Host) {
+    pub fn enrich(&self, r: &mut Repo, host: Host, today: i64) {
         r.icon = self.icon();
         r.downloads = Some(self.dl).filter(|n| *n > 0);
         r.languages = self.l.clone();
         r.kinds = self.kinds(host);
         r.released = Some(self.v.clone()).filter(|v| !v.is_empty());
         r.signed = self.sg || self.ct;
+        r.attested = self.ct;
+        r.hub = self.hub;
+        r.abandoned = self.abandoned(today);
         r.flathub = self.fh.clone();
     }
 }
@@ -143,6 +183,11 @@ pub struct Filter {
     pub category: Option<String>,
     pub language: Option<String>,
     pub signed: bool,
+    pub unsigned: bool,
+    /// Solo lo que está en AppImageHub.
+    pub hub: bool,
+    /// active | abandoned, o vacío (todo).
+    pub state: String,
     /// downloads | stars | rising | updated | new
     pub order: String,
     pub offset: usize,
@@ -153,6 +198,9 @@ pub struct Filter {
 pub struct Page {
     pub repos: Vec<Repo>,
     pub total: usize,
+    /// Cuántos hay con y sin mantenimiento, con los demás filtros.
+    pub active: usize,
+    pub abandoned: usize,
     /// Lenguajes de lo que hay con los demás filtros, del más usado al menos.
     pub languages: Vec<(String, usize)>,
     /// De cuándo son los datos.
@@ -163,11 +211,19 @@ pub fn browse(f: &Filter, host: Host, today: i64) -> Page {
     let mut v: Vec<&Entry> = catalog()
         .list
         .iter()
-        .filter(|e| !e.fk && !e.kinds(host).is_empty() && (!f.signed || e.sg || e.ct) && f.category.as_ref().is_none_or(|c| e.cat.as_ref() == Some(c)))
+        .filter(|e| if f.hub { e.hub && e.kinds(host).contains(&Kind::AppImage) } else { !e.only_hub })
+        .filter(|e| !e.fk && !e.kinds(host).is_empty() && (!f.signed || e.sg || e.ct) && (!f.unsigned || !(e.sg || e.ct)) && f.category.as_ref().is_none_or(|c| e.cat.as_ref() == Some(c)))
         .collect();
     if f.order == "rising" {
         // Nacidos hace menos de año y medio: GitHub no publica sus tendencias.
         v.retain(|e| super::day(&e.c).is_some_and(|d| today - d < 550));
+    }
+    let abandoned = v.iter().filter(|e| e.abandoned(today)).count();
+    let active = v.len() - abandoned;
+    match f.state.as_str() {
+        "active" => v.retain(|e| !e.abandoned(today)),
+        "abandoned" => v.retain(|e| e.abandoned(today)),
+        _ => {}
     }
     let mut count: HashMap<&str, usize> = HashMap::new();
     for l in v.iter().filter_map(|e| e.l.first()) {
@@ -185,11 +241,12 @@ pub fn browse(f: &Filter, host: Host, today: i64) -> Page {
         "new" => v.sort_by_key(|e| std::cmp::Reverse(&e.c)),
         _ => v.sort_by_key(|e| std::cmp::Reverse(e.s)),
     }
-    Page { total: v.len(), repos: v.into_iter().skip(f.offset).take(f.limit.clamp(1, 100)).map(|e| e.repo(host)).collect(), languages, date: catalog().head.date.clone() }
+    Page { total: v.len(), active, abandoned, repos: v.into_iter().skip(f.offset).take(f.limit.clamp(1, 100)).map(|e| e.repo(host, today)).collect(), languages, date: catalog().head.date.clone() }
 }
 
 /// Los que se llaman así: salen antes que lo que conteste GitHub.
-pub fn named(query: &str, host: Host) -> Vec<Repo> {
+/// `hub`: también los que solo están en AppImageHub.
+pub fn named(query: &str, host: Host, hub: bool, today: i64) -> Vec<Repo> {
     let squash = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
     let q = squash(query);
     if q.len() < 3 {
@@ -198,14 +255,14 @@ pub fn named(query: &str, host: Host) -> Vec<Repo> {
     let mut v: Vec<(bool, &Entry)> = catalog()
         .list
         .iter()
-        .filter(|e| !e.kinds(host).is_empty())
+        .filter(|e| (hub || !e.only_hub) && !e.kinds(host).is_empty())
         .filter_map(|e| {
             let n = squash(e.r.split('/').nth(1).unwrap_or(""));
             n.contains(&q).then_some((n != q, e))
         })
         .collect();
     v.sort_by_key(|x| x.0);
-    v.into_iter().take(6).map(|x| x.1.repo(host)).collect()
+    v.into_iter().take(6).map(|x| x.1.repo(host, today)).collect()
 }
 
 #[cfg(test)]
@@ -217,7 +274,9 @@ mod tests {
     #[test]
     fn catalogo_valido() {
         let c = catalog();
-        assert_eq!(include_str!("../../data/github.jsonl").lines().count(), c.list.len() + 1, "todas las líneas se entienden");
+        let lines = |t: &str| t.lines().count() - 1;
+        assert_eq!(lines(include_str!("../../data/github.jsonl")) + lines(include_str!("../../data/appimagehub.jsonl")), c.list.len(), "todas las líneas se entienden");
+        assert!(c.list.iter().filter(|e| e.hub).count() > 500);
         assert!(c.list.len() > 300 && c.head.date.len() == 10, "{}", c.list.len());
         for e in &c.list {
             assert!(!(e.x.is_empty() && e.a.is_empty()), "{}", e.r);
@@ -241,6 +300,13 @@ mod tests {
         assert_eq!(rust.languages, all.languages, "elegir uno no esconde los demás");
         assert_eq!(all.languages.iter().find(|l| l.0 == "Rust").map(|l| l.1), Some(rust.total));
         assert!(f(Filter { signed: true, ..Default::default() }).repos.iter().all(|r| r.signed));
+        let hub = f(Filter { hub: true, ..Default::default() });
+        assert!(hub.repos.iter().all(|r| r.hub && r.kinds.contains(&Kind::AppImage)) && all.repos.len() == 100);
+        assert!(hub.active > 0 && hub.abandoned > 0 && hub.active + hub.abandoned == hub.total);
+        let gone = f(Filter { hub: true, state: "abandoned".into(), unsigned: true, ..Default::default() });
+        assert!(gone.repos.iter().all(|r| r.abandoned && !r.signed) && gone.total <= hub.abandoned);
+        assert_eq!(f(Filter { hub: true, state: "active".into(), ..Default::default() }).total, hub.active);
+        assert!(old("2024-01-01", 20_807) && !old("2025-06-01", 20_807) && !old("", 20_807));
         let other = Host { arch: "riscv64", ..ARCH };
         assert_eq!(browse(&Filter { limit: 9, ..Default::default() }, other, 0).total, 0);
     }

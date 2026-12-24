@@ -3,6 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import type { Button, EnvInfo } from "../lib/api";
   import { store, type Tab } from "../lib/store.svelte";
+  import { itch } from "../../itch/ui/itch.svelte";
   import Icon from "./Icon.svelte";
   // Icono de la app: «package» de Twemoji (CC BY 4.0, ver CREDITS.md).
   import logo from "../assets/logo.svg";
@@ -21,12 +22,14 @@
 
   const fallback: EnvInfo["titlebar"] = { left: ["menu"], right: ["minimize", "maximize", "close"], style: "kde" };
   const layout = $derived(store.env?.titlebar ?? fallback);
-  const tabs: { id: Tab; label: string; icon: string }[] = [
+  const ALL: { id: Tab; label: string; icon: string }[] = [
     { id: "explore", label: tk("Explorar"), icon: "compass" },
     { id: "github", label: "GitHub", icon: "branch" },
+    { id: "itch", label: "itch.io", icon: "game" },
     { id: "installed", label: tk("Instaladas"), icon: "grid" },
     { id: "updates", label: tk("Actualizaciones"), icon: "refresh" },
   ];
+  const tabs = $derived(ALL.filter((x) => (x.id !== "github" && x.id !== "itch") || !store.isHidden(x.id)));
   // Indicador deslizante medido sobre la pestaña activa (anchos variables).
   let tabEls: HTMLButtonElement[] = $state([]);
   let ind = $state({ x: 0, w: 0 });
@@ -36,6 +39,7 @@
   }
   $effect(() => {
     store.tab;
+    tabs;
     measure();
   });
   // Las pestañas cambian de ancho mientras se anima la cajita del contador:
@@ -75,20 +79,30 @@
     else store.settingsOpen = true;
   }
 
-  // En la pestaña GitHub, el mismo campo busca allí, y solo al pulsar Intro.
-  const gh = $derived(store.tab === "github" && !store.detail);
+  // En las pestañas GitHub e itch.io, el mismo campo busca allí, y solo al
+  // pulsar Intro.
+  const there = $derived(
+    store.detail
+      ? null
+      : store.tab === "github"
+        ? { get: () => store.ghInput, set: (v: string) => (store.ghInput = v), go: () => store.searchGithub(store.ghInput), undo: () => (store.ghInput = store.ghQuery), hint: t("Buscar en GitHub…") }
+        : store.tab === "itch"
+          ? { get: () => itch.input, set: (v: string) => (itch.input = v), go: () => itch.search(itch.input), undo: () => (itch.input = itch.query), hint: t("Buscar en itch.io…") }
+          : null,
+  );
+  const text = $derived(there ? there.get() : store.query);
 
   // Buscar no es una pestaña: Explorar muestra los resultados mientras haya texto.
   function onSearchInput() {
-    if (gh) return;
+    if (there) return;
     if (!store.query.trim()) return;
     store.tab = "explore";
     store.detail = null;
   }
   function onSearchKey(e: KeyboardEvent) {
-    if (gh && e.key === "Enter") store.searchGithub(store.ghInput);
+    if (there && e.key === "Enter") there.go();
     if (e.key === "Escape") {
-      if (gh) store.ghInput = store.ghQuery;
+      if (there) there.undo();
       else store.query = "";
       searchEl?.blur();
     }
@@ -151,6 +165,7 @@
         onclick={() => {
           // Pulsar GitHub estando en un proyecto vuelve a la lista.
           if (tab.id === "github" && store.tab === "github" && !store.detail) store.repo = null;
+          if (tab.id === "itch" && store.tab === "itch" && !store.detail) itch.game = null;
           store.tab = tab.id;
           store.detail = null;
         }}
@@ -174,9 +189,9 @@
     {/each}
   </nav>
 
-  <label class="search no-drag" class:off={store.welcoming} inert={store.welcoming} class:active={!!(gh ? store.ghInput : store.query).trim()}>
+  <label class="search no-drag" class:off={store.welcoming} inert={store.welcoming} class:active={!!text.trim()}>
     <Icon name="search" size={17} />
-    <input bind:this={searchEl} bind:value={() => (gh ? store.ghInput : store.query), (v) => (gh ? (store.ghInput = v) : (store.query = v))} oninput={onSearchInput} onfocus={onSearchInput} onkeydown={onSearchKey} placeholder={gh ? t("Buscar en GitHub…") : t("Buscar apps…")} aria-label={gh ? t("Buscar en GitHub…") : t("Buscar apps")} spellcheck="false" />
+    <input bind:this={searchEl} bind:value={() => text, (v) => (there ? there.set(v) : (store.query = v))} oninput={onSearchInput} onfocus={onSearchInput} onkeydown={onSearchKey} placeholder={there?.hint ?? t("Buscar apps…")} aria-label={there?.hint ?? t("Buscar apps")} spellcheck="false" />
   </label>
 
   <div class="side right">

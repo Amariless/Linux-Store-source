@@ -16,6 +16,9 @@ pub mod exec;
 pub mod github;
 pub mod home;
 pub mod http;
+/// Aparte, en su carpeta: ver itch/LEEME.md.
+#[path = "../../itch/rust/mod.rs"]
+pub mod itch;
 pub mod index;
 pub mod jobs;
 pub mod appimage;
@@ -60,6 +63,11 @@ fn build_sources(family: Family) -> Vec<Arc<dyn Source>> {
     v.push(Arc::new(sources::snap::Snap::new()));
     v.retain(|s| s.available());
     v.insert(v.iter().take_while(|s| s.kind().native()).count(), Arc::new(sources::flatpak::Flatpak::new()));
+    let elementary = sources::elementary::Elementary::new();
+    if matches!(std::env::consts::ARCH, "x86_64" | "aarch64") {
+        // Sin mirar si está flatpak: se puede instalar con la tienda abierta.
+        v.insert(v.iter().take_while(|s| s.kind() != model::SourceKind::Snap).count(), Arc::new(elementary));
+    }
     v
 }
 
@@ -149,7 +157,8 @@ pub fn run() {
                 }),
                 Arc::new(move |kind, _ok| {
                     if let Some(st) = STATE.get() {
-                        if let Some(src) = st.sources.iter().find(|s| s.kind() == kind) {
+                        // «Actualizar todo» de Flathub alcanza a lo demás de flatpak.
+                        for src in st.sources.iter().filter(|s| s.available() && (s.kind() == kind || s.kind().flatpak() && kind.flatpak())) {
                             if let Err(e) = commands::refresh_installed(&h_done, st, src, true) {
                                 commands::note_error(&h_done, st, kind.as_str(), e);
                             }
@@ -236,6 +245,7 @@ pub fn run() {
             std::thread::spawn(|| {
                 std::thread::sleep(std::time::Duration::from_secs(20));
                 github::prune();
+                itch::web::prune();
                 let (n, left) = media::prune(400 * 1024 * 1024, 90);
                 if n > 0 {
                     eprintln!("[caché] {n} imágenes borradas; quedan {} MB", left / 1024 / 1024);
@@ -307,6 +317,27 @@ pub fn run() {
             github::gh_save,
             github::gh_discard,
             github::open_link,
+            itch::itch_status,
+            itch::itch_setup,
+            itch::itch_newer,
+            itch::itch_reset,
+            itch::itch_login_browser,
+            itch::itch_login_cancel,
+            itch::itch_login_key,
+            itch::itch_logout,
+            itch::itch_list,
+            itch::itch_search,
+            itch::itch_library,
+            itch::itch_page,
+            itch::itch_offer,
+            itch::itch_install,
+            itch::itch_installed,
+            itch::itch_play,
+            itch::itch_options,
+            itch::itch_folder,
+            itch::itch_remove,
+            itch::itch_updates,
+            itch::itch_update,
             commands::list_orphans,
             commands::restore_orphan,
             commands::local_remove,

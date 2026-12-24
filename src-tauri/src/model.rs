@@ -12,6 +12,7 @@ pub enum SourceKind {
     Dnf,
     Zypper,
     Flatpak,
+    Elementary,
     Snap,
 }
 
@@ -23,6 +24,7 @@ impl SourceKind {
             SourceKind::Dnf => "dnf",
             SourceKind::Zypper => "zypper",
             SourceKind::Flatpak => "flatpak",
+            SourceKind::Elementary => "elementary",
             SourceKind::Snap => "snap",
         }
     }
@@ -34,6 +36,7 @@ impl SourceKind {
             "dnf" => Some(SourceKind::Dnf),
             "zypper" => Some(SourceKind::Zypper),
             "flatpak" => Some(SourceKind::Flatpak),
+            "elementary" => Some(SourceKind::Elementary),
             "snap" => Some(SourceKind::Snap),
             _ => None,
         }
@@ -41,7 +44,12 @@ impl SourceKind {
 
     /// El gestor de paquetes de la propia distro.
     pub fn native(self) -> bool {
-        !matches!(self, SourceKind::Flatpak | SourceKind::Snap)
+        !matches!(self, SourceKind::Flatpak | SourceKind::Elementary | SourceKind::Snap)
+    }
+
+    /// Sus apps las gestiona `flatpak`.
+    pub fn flatpak(self) -> bool {
+        matches!(self, SourceKind::Flatpak | SourceKind::Elementary)
     }
 
     /// Nombre para mostrar, en el idioma de la interfaz.
@@ -52,9 +60,15 @@ impl SourceKind {
             SourceKind::Dnf => tr!("Repositorios oficiales (DNF)"),
             SourceKind::Zypper => tr!("Repositorios oficiales (zypper)"),
             SourceKind::Flatpak => "Flathub".into(),
+            SourceKind::Elementary => "elementary AppCenter".into(),
             SourceKind::Snap => "Snap Store".into(),
         }
     }
+}
+
+/// ¿Las apps de esta fuente las gestiona `flatpak`?
+pub fn is_flatpak(source: &str) -> bool {
+    SourceKind::parse(source).is_some_and(SourceKind::flatpak)
 }
 
 /// Entrada del catálogo tal como se guarda en el índice.
@@ -186,6 +200,37 @@ pub struct AppstreamExtra {
     pub homepage: Option<String>,
     pub license: Option<String>,
     pub developer: Option<String>,
+    /// Lo que el autor sugiere pagar, en dólares (elementary).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<u32>,
+    /// Página para apoyar al autor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub donate: Option<String>,
+    /// Plataforma de Flatpak que necesita.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// Año de su última versión.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i64>,
+}
+
+/// Quién responde de lo que se instala, para verlo de un vistazo en la ficha.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Trust {
+    /// ok | warn | bad
+    pub level: String,
+    pub title: String,
+    pub text: String,
+    /// Huellas de las claves que se exigen.
+    pub keys: Vec<String>,
+}
+
+/// Precio que propone el autor. Nunca es obligatorio: lo que se tiene que
+/// pagar para instalarse no se ofrece.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Payment {
+    pub price: Option<u32>,
+    pub url: Option<String>,
 }
 
 /// Ficha completa de una app.
@@ -209,6 +254,10 @@ pub struct AppDetail {
     pub verified_developer: bool,
     /// La misma app en otras fuentes (mismo id AppStream).
     pub alternatives: Vec<AppEntry>,
+    pub trust: Trust,
+    pub payment: Option<Payment>,
+    /// Lo que conviene saber antes de instalarla.
+    pub notes: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]

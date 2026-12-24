@@ -26,6 +26,16 @@ pub struct Component {
     pub origin: String,
     /// `<launchable type="desktop-id">`: el archivo .desktop.
     pub launchable: Option<String>,
+    /// `<url type="donation">`.
+    pub donate: Option<String>,
+    /// `x-appcenter-suggested-price`: lo que el autor propone pagar.
+    pub price: Option<u32>,
+    /// `<bundle runtime="…">`: plataforma de Flatpak que necesita.
+    pub runtime: Option<String>,
+    /// Versión más nueva de `<releases>`.
+    pub version: Option<String>,
+    /// Año en que salió.
+    pub year: Option<i64>,
 }
 
 /// Categorías principales de freedesktop (las que se muestran en Explorar).
@@ -87,6 +97,15 @@ struct Localized {
     description: Vec<String>,
 }
 
+/// La primera versión de la lista es la más nueva.
+fn newest(c: Option<&mut Component>, e: &BytesStart) {
+    if let Some(c) = c.filter(|c| c.version.is_none()) {
+        c.version = attr(e, "version");
+        // En segundos o como fecha.
+        c.year = attr(e, "timestamp").and_then(|t| t.parse::<i64>().ok()).map(|t| 1970 + t / 31_556_952).or_else(|| attr(e, "date")?.get(..4)?.parse().ok());
+    }
+}
+
 /// Parsea un documento AppStream completo (textos en inglés).
 pub fn parse<R: BufRead>(input: R) -> Vec<Component> {
     parse_lang(input, None)
@@ -120,6 +139,7 @@ pub fn parse_lang<R: BufRead>(input: R, lang: Option<&str>) -> Vec<Component> {
     let mut icon_meta: Option<(String, u32)> = None;
     let mut url_kind: Option<String> = None;
     let mut launch_kind: Option<String> = None;
+    let mut value_key: Option<String> = None;
 
     loop {
         let ev = match reader.read_event_into(&mut buf) {
@@ -159,6 +179,13 @@ pub fn parse_lang<R: BufRead>(input: R, lang: Option<&str>) -> Vec<Component> {
                     }
                     "url" => url_kind = attr(&e, "type"),
                     "launchable" => launch_kind = attr(&e, "type"),
+                    "value" => value_key = attr(&e, "key"),
+                    "bundle" => {
+                        if let (Some(c), Some(r)) = (cur.as_mut(), attr(&e, "runtime")) {
+                            c.runtime = Some(r);
+                        }
+                    }
+                    "release" => newest(cur.as_mut(), &e),
                     _ => {}
                 }
                 // Dentro de <p>/<li> los elementos en línea (<em>, <code>) no
@@ -169,6 +196,7 @@ pub fn parse_lang<R: BufRead>(input: R, lang: Option<&str>) -> Vec<Component> {
                 }
                 stack.push((name, translated));
             }
+            Event::Empty(e) if e.local_name().as_ref() == b"release" => newest(cur.as_mut(), &e),
             Event::Text(t) => {
                 if cur.is_some() {
                     if let Ok(s) = t.decode() {
@@ -266,8 +294,15 @@ pub fn parse_lang<R: BufRead>(input: R, lang: Option<&str>) -> Vec<Component> {
                     ("categories", "category") => c.categories.push(value.clone()),
                     ("keywords", "keyword") => c.keywords.push(value.clone()),
                     ("component", "url") => {
-                        if url_kind.as_deref() == Some("homepage") && value.starts_with("https://") {
-                            c.homepage = Some(value.clone());
+                        match url_kind.as_deref() {
+                            Some("homepage") if value.starts_with("https://") => c.homepage = Some(value.clone()),
+                            Some("donation") if value.starts_with("https://") => c.donate = Some(value.clone()),
+                            _ => {}
+                        }
+                    }
+                    ("custom", "value") => {
+                        if value_key.take().as_deref() == Some("x-appcenter-suggested-price") {
+                            c.price = value.parse().ok().filter(|p| *p > 0);
                         }
                     }
                     ("component", "icon") => {
@@ -299,6 +334,11 @@ pub fn parse_lang<R: BufRead>(input: R, lang: Option<&str>) -> Vec<Component> {
         buf.clear();
     }
     out
+}
+
+/// Un catálogo descargado, comprimido con gzip.
+pub fn parse_gz(data: &[u8]) -> Vec<Component> {
+    parse_lang(BufReader::new(flate2::read::GzDecoder::new(data)), crate::paths::lang().as_deref())
 }
 
 pub fn parse_file(path: &Path) -> Vec<Component> {

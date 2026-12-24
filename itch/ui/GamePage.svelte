@@ -1,0 +1,315 @@
+<script lang="ts">
+  import { fade, fly } from "svelte/transition";
+  import { i18n, t, tn } from "../../src/lib/i18n.svelte";
+  import { mediaUrl, type GhLink } from "../../src/lib/api";
+  import { bytes } from "../../src/lib/format";
+  import { store } from "../../src/lib/store.svelte";
+  import Icon from "../../src/components/Icon.svelte";
+  import Lightbox from "../../src/components/Lightbox.svelte";
+  import Readme from "../../src/components/Readme.svelte";
+  import TrustCard from "../../src/components/TrustCard.svelte";
+  import { play } from "./actions";
+  import Notice from "./Notice.svelte";
+  import { itch, itchApi, problem, type Page, type Problem } from "./itch.svelte";
+
+  let { url }: { url: string } = $props();
+  let p = $state.raw<Page | null>(null);
+  let error = $state.raw<Problem | null>(null);
+  let shot = $state<number | null>(null);
+  let noCover = $state(false);
+
+  async function load() {
+    error = null;
+    try {
+      p = await itchApi.page(url);
+    } catch (e) {
+      error = problem(e);
+    }
+  }
+  load();
+
+  const game = $derived(itch.games.find((g) => g.id === p?.id) ?? itch.installed(url));
+  const job = $derived(store.busy[`itch:${game?.id ?? p?.id}`]);
+  const upd = $derived(itch.updates.find((u) => u.id === game?.id));
+  const shots = $derived((p?.shots ?? []).map(([thumb, full]) => ({ thumb, full, w: 0, h: 0 })));
+  /** La página se ha leído entera y no hay nada para Linux. */
+  const none = $derived(!!p && !p.partial && p.files.length > 0 && !p.files.some((f) => f.linux));
+  const supported = $derived(itch.status?.supported !== false);
+
+  function follow(l: GhLink) {
+    // Otro juego de itch.io se abre aquí.
+    if (/^https:\/\/[\w-]+\.itch\.io\/[\w-]+\/?$/.test(l.url)) itch.game = l.url.replace(/\/$/, "");
+    else store.openLink(l.url);
+  }
+  async function update() {
+    if (!game) return;
+    try {
+      await itchApi.update(game.id);
+    } catch (e) {
+      store.showToast(problem(e).text, "error");
+    }
+  }
+  const close = () => store.closeGame();
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && store.tab === "itch" && !store.detail && !store.settingsOpen && shot === null && !itch.setup && !itch.options && !itch.removing && !(e.target as HTMLElement)?.closest("input, select")) close();
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="detail" in:fly={{ x: 18, duration: 220, opacity: 0 }} out:fade={{ duration: 130 }}>
+  <div class="scroll">
+    <button class="btn text back" onclick={close}><Icon name="back" size={18} />{t("Volver")}</button>
+
+    {#if error && !p}
+      {#if game}
+        <!-- Lo instalado no depende de itch.io. -->
+        <div class="header"><div class="titles"><h1 class="selectable">{game.title}</h1><p class="muted">{t("de {owner}", { owner: game.author })}</p></div>
+          <button class="btn filled" onclick={() => game && play(game)}><Icon name="game" />{t("Jugar")}</button></div>
+      {/if}
+      <Notice p={error} retry={load} />
+      <button class="btn text" onclick={() => store.openLink(url)}><Icon name="external" />{t("Ver en itch.io")}</button>
+    {:else if !p}
+      <div class="header">
+        <div class="skeleton cover"></div>
+        <div style="flex:1;display:grid;gap:10px">
+          <div class="skeleton" style="height:26px;width:30%"></div>
+          <div class="skeleton" style="height:14px;width:60%"></div>
+        </div>
+      </div>
+      <div class="skeleton" style="height:220px;margin-top:24px"></div>
+    {:else}
+      <div class="header">
+        {#if mediaUrl(p.cover) && !noCover}<img class="cover" src={mediaUrl(p.cover)} alt="" draggable="false" onerror={() => (noCover = true)} />{/if}
+        <div class="titles">
+          <h1 class="selectable">{p.title}</h1>
+          <p class="muted">{t("de {owner}", { owner: p.author })}</p>
+          <div class="stats selectable">
+            {#if p.rating}<span class="stat" title={tn(p.rating[1], "{n} valoración en itch.io", "{n} valoraciones en itch.io")}><Icon name="star" size={16} />{p.rating[0].toLocaleString(i18n.locale, { maximumFractionDigits: 1 })}</span>{/if}
+            <span class="stat">{p.price ?? t("Gratis")}</span>
+            {#if game}<span class="stat plain">{t("Instalado")}: {game.version || game.file} · {bytes(game.size)}</span>{/if}
+          </div>
+        </div>
+        <div class="acts">
+          {#if job}
+            <span class="muted" role="status">{job.phase ?? t("En cola")}{job.progress ? ` · ${Math.round(job.progress * 100)} %` : ""}</span>
+          {:else if game}
+            <button class="btn filled" onclick={() => game && play(game)}><Icon name="game" />{t("Jugar")}</button>
+            {#if upd}<button class="btn tonal" title="{upd.current} → {upd.new}" onclick={update}><Icon name="download" />{t("Actualizar")}</button>{/if}
+            <button class="icon-btn" title={t("Opciones")} aria-label={t("Opciones de {name}", { name: game.title })} onclick={() => (itch.options = game ?? null)}><Icon name="cog" size={20} /></button>
+            <button class="icon-btn" title={t("Desinstalar")} aria-label={t("Desinstalar {name}", { name: game.title })} onclick={() => (itch.removing = game ?? null)}><Icon name="trash" size={20} /></button>
+          {:else if supported}
+            <button class="btn filled" disabled={none} onclick={() => (itch.setup = { page: p })}><Icon name="download" />{t("Instalar")}</button>
+          {/if}
+          <button class="btn outlined" onclick={() => p && store.openLink(p.url)}><Icon name="external" />{t("Ver en itch.io")}</button>
+        </div>
+      </div>
+
+      {#if p.stale}<Notice p={p.stale} retry={load} soft />{/if}
+      {#if none}<p class="none"><Icon name="info" size={18} />{t("Su autor no ha subido ninguna versión para Linux.")}</p>
+      {:else if !supported}<p class="none"><Icon name="info" size={18} />{t("itch.io no tiene instalador para el procesador de este equipo: descárgalo desde su página.")}</p>{/if}
+      <TrustCard
+        trust={{
+          level: "warn",
+          title: t("Sin firma"),
+          text: itch.status?.isolate ? t("itch.io no comprueba quién hizo sus archivos ni lo que hacen. Se abre aislado: no ve tus archivos, solo su propia carpeta.") : t("itch.io no comprueba quién hizo sus archivos ni lo que hacen. Instálalo solo si confías en el autor."),
+          keys: [],
+        }}
+      />
+      {#if p.suggested}<p class="none pay"><Icon name="info" size={18} />{t("Es gratis. Si te gusta, el autor propone pagar {price} en itch.io.", { price: p.suggested })}</p>{/if}
+
+      {#if shots.length}
+        <div class="shots">
+          {#each shots as x, i (x.thumb)}<button aria-label={t("Ver captura {n}", { n: i + 1 })} onclick={() => (shot = i)}><img src={mediaUrl(x.thumb)} alt="" loading="lazy" draggable="false" onerror={(e) => ((e.currentTarget as HTMLElement).parentElement!.hidden = true)} /></button>{/each}
+        </div>
+      {/if}
+
+      <div class="body">
+        <section class="card doc">
+          {#if p.description.length}<Readme blocks={p.description} onlink={follow} />
+          {:else if p.partial}<p class="muted">{t("No se ha podido leer la descripción: la página de itch.io ha cambiado o no contesta. Instalar puede seguir funcionando.")}</p>
+          {:else}<p class="muted">{t("Sin descripción.")}</p>{/if}
+        </section>
+        <aside class="card box">
+          {#if p.files.length}
+            <h2>{t("Archivos")}</h2>
+            <ul>
+              {#each p.files as f}<li class:off={!f.linux}><span>{f.name}</span><span class="muted">{f.linux ? "Linux" : t("No es para Linux")}{f.size ? ` · ${f.size}` : ""}</span></li>{/each}
+            </ul>
+          {/if}
+          {#if p.facts.length}
+            <dl class="selectable">{#each p.facts as [k, v]}<dt>{t(k)}</dt><dd>{v}</dd>{/each}</dl>
+          {/if}
+          {#if p.tags.length}
+            <h2>{t("Etiquetas")}</h2>
+            <div class="chips">{#each p.tags as x}<button class="chip" onclick={() => itch.open({ tag: x })}>{x.replaceAll("-", " ")}</button>{/each}</div>
+          {/if}
+        </aside>
+      </div>
+    {/if}
+  </div>
+</div>
+
+{#if shot !== null}<Lightbox {shots} start={shot} onclose={() => (shot = null)} />{/if}
+
+<style>
+  .detail {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    background: var(--background);
+  }
+  .scroll {
+    height: 100%;
+    overflow-y: auto;
+    padding: 14px max(32px, calc((100% - 1440px) / 2)) 120px;
+  }
+  .back {
+    margin-left: -12px;
+    margin-bottom: 8px;
+  }
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    align-items: center;
+  }
+  .cover {
+    flex: none;
+    width: 176px;
+    height: 140px;
+    border-radius: 16px;
+    object-fit: cover;
+  }
+  .titles {
+    display: grid;
+    flex: 1 1 260px;
+    gap: 5px;
+    min-width: 0;
+  }
+  h1 {
+    font-size: 28px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    align-items: center;
+    margin-top: 3px;
+    font-size: 13.5px;
+  }
+  .stat {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    font-weight: 600;
+  }
+  .stat.plain {
+    font-weight: 400;
+    color: var(--on-surface-variant);
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .none {
+    display: flex;
+    gap: 10px;
+    align-items: start;
+    margin-top: 16px;
+    padding: 12px 14px;
+    border-radius: var(--radius-s);
+    background: var(--surface-container);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .none :global(svg) {
+    flex: none;
+    margin-top: 1px;
+  }
+  .shots {
+    display: flex;
+    gap: 12px;
+    margin-top: 22px;
+    padding-bottom: 6px;
+    overflow-x: auto;
+  }
+  .shots button {
+    flex: none;
+    padding: 0;
+    border-radius: var(--radius-s);
+    overflow: hidden;
+    background: var(--surface-container);
+  }
+  .shots button:global([hidden]) {
+    display: none;
+  }
+  .shots img {
+    display: block;
+    height: 190px;
+    min-width: 120px;
+  }
+  .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 24px;
+    align-items: start;
+    margin-top: 24px;
+  }
+  @media (max-width: 900px) {
+    .body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .doc {
+    padding: 26px clamp(20px, 5%, 44px) 34px;
+  }
+  .box {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 18px;
+  }
+  ul {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+  }
+  li {
+    display: grid;
+    gap: 2px;
+    overflow-wrap: anywhere;
+  }
+  li.off {
+    opacity: 0.65;
+  }
+  li .muted {
+    font-size: 12px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 14px;
+    margin: 0;
+    font-size: 13px;
+  }
+  dt {
+    color: var(--on-surface-variant);
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+</style>

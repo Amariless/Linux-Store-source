@@ -1,0 +1,507 @@
+//! Lo que se ve sin cuenta: las listas (RSS) y la ficha de cada juego
+//! (data.json, que itch.io documenta, y su página para lo que ese no trae).
+//!
+//! Todo es optativo menos el título y la dirección: si itch.io cambia un
+//! detalle, falta ese detalle y no la tienda entera. La última respuesta buena
+//! se guarda y se enseña si la siguiente falla.
+
+use super::config;
+use super::problema::Problem;
+use crate::github::readme::{self, Block};
+use quick_xml::events::Event;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
+
+const MAX: u64 = 8 * 1024 * 1024;
+const LIST_TTL: u64 = 3600;
+
+pub fn agent() -> &'static ureq::Agent {
+    static A: OnceLock<ureq::Agent> = OnceLock::new();
+    A.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .https_only(!config::local(&config::get().site))
+            .redirects(5)
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(30))
+            .user_agent(concat!("LinuxStore/", env!("CARGO_PKG_VERSION")))
+            .build()
+    })
+}
+
+/// itch.io y las páginas de sus autores (algo.itch.io). Nada más.
+pub fn is_page(url: &str) -> bool {
+    let site = &config::get().site;
+    if config::local(site) {
+        return url.starts_with(&format!("{site}/"));
+    }
+    let clean = !url.chars().any(|c| c.is_control() || c.is_whitespace() || "\"<>\\^`{|}'".contains(c));
+    let own = crate::http::https_host(site).unwrap_or_default();
+    clean && !own.is_empty() && crate::http::https_host(url).is_some_and(|h| h == own || h.ends_with(&format!(".{own}")))
+}
+
+fn get(url: &str) -> Result<String, Problem> {
+    if !is_page(url) {
+        return Err(Problem::format(url));
+    }
+    match agent().get(url).call() {
+        Ok(r) => {
+            let mut b = Vec::new();
+            r.into_reader().take(MAX).read_to_end(&mut b).map_err(Problem::net)?;
+            Ok(String::from_utf8_lossy(&b).into_owned())
+        }
+        Err(ureq::Error::Status(c @ (500..=599 | 429), _)) => Err(Problem::server(c)),
+        Err(ureq::Error::Status(404 | 410, _)) => Err(Problem::new(super::problema::Kind::Game, tr!("Este juego ya no está en itch.io.")).with("HTTP 404")),
+        Err(ureq::Error::Status(c, _)) => Err(Problem::format(format!("HTTP {c} {url}"))),
+        Err(e) => Err(Problem::net(e)),
+    }
+}
+
+fn cache(url: &str) -> PathBuf {
+    let d = crate::paths::cache_dir().join("itch");
+    let _ = std::fs::create_dir_all(&d);
+    d.join(sha1_smol::Sha1::from(url).digest().to_string())
+}
+
+fn age(p: &std::path::Path) -> Option<u64> {
+    SystemTime::now().duration_since(std::fs::metadata(p).ok()?.modified().ok()?).ok().map(|d| d.as_secs())
+}
+
+/// Pide una dirección y la interpreta. Si algo falla, lo último que se entendió
+/// y por qué no es lo de ahora.
+fn fetch<T>(url: &str, ttl: u64, read: impl Fn(&str) -> Option<T>) -> Result<(T, Option<Problem>), Problem> {
+    let p = cache(url);
+    let kept = || std::fs::read_to_string(&p).ok().and_then(|t| read(&t));
+    if age(&p).is_some_and(|a| a < ttl) {
+        if let Some(v) = kept() {
+            return Ok((v, None));
+        }
+    }
+    let r = get(url).and_then(|t| read(&t).map(|v| (t, v)).ok_or_else(|| Problem::format(url)));
+    match r {
+        Ok((t, v)) => {
+            // Solo se guarda lo que se ha entendido.
+            let _ = crate::appimage::write_atomic(&p, t.as_bytes(), 0o600);
+            Ok((v, None))
+        }
+        Err(e) => kept().map(|v| (v, Some(e.clone()))).ok_or(e),
+    }
+}
+
+/// Listas y fichas guardadas hace más de un mes.
+pub fn prune() {
+    let Ok(rd) = std::fs::read_dir(crate::paths::cache_dir().join("itch")) else { return };
+    for p in rd.flatten().map(|e| e.path()).filter(|p| age(p).is_some_and(|a| a > 30 * 86400)) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+// ---------- Listas ----------
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Item {
+    pub url: String,
+    pub title: String,
+    pub author: String,
+    pub text: String,
+    pub cover: Option<String>,
+    /// Como lo escribe itch.io («$4.99»); None si es gratis.
+    pub price: Option<String>,
+    pub updated: Option<String>,
+    /// linux, windows, mac, android, web.
+    pub platforms: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Filter {
+    pub tools: bool,
+    pub order: String,
+    pub price: String,
+    pub genre: String,
+    pub tag: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct List {
+    pub items: Vec<Item>,
+    pub more: bool,
+    /// No se ha podido poner al día: es de antes.
+    pub stale: Option<Problem>,
+}
+
+const PER_PAGE: usize = 36;
+
+fn slug(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 60 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// La dirección de una lista. Siempre solo lo que tiene versión de Linux.
+fn list_url(c: &config::Config, f: &Filter, page: u32) -> String {
+    let mut u = format!("{}/{}", c.site, if f.tools { "tools" } else { "games" });
+    let mut add = |s: String| u.push_str(&format!("/{s}"));
+    if !f.order.is_empty() && c.orders.contains(&f.order) {
+        add(f.order.clone());
+    }
+    if !f.price.is_empty() && c.prices.contains(&f.price) {
+        add(f.price.clone());
+    }
+    if c.genres.contains(&f.genre) {
+        add(format!("genre-{}", f.genre));
+    }
+    add("platform-linux".into());
+    if slug(&f.tag) {
+        add(format!("tag-{}", f.tag));
+    }
+    format!("{u}.xml?page={}", page.clamp(1, 200))
+}
+
+fn clean(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}') && (!c.is_control() || *c == '\n')).collect::<String>().trim().to_string()
+}
+
+/// Texto sin etiquetas.
+fn plain(html: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => tag = true,
+            '>' if tag => tag = false,
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    clean(&readme::unescape(&out)).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn author_of(url: &str) -> String {
+    crate::http::https_host(url).and_then(|h| h.split('.').next().map(String::from)).unwrap_or_default()
+}
+
+/// Una imagen de itch.io (img.itch.zone hoy). Se pide sin cookies y pasa por
+/// media://, así que basta con que sea https.
+fn image(u: &str) -> Option<String> {
+    let u = u.trim();
+    (u.len() < 1000 && crate::http::https_host(u).is_some_and(|h| h.ends_with("itch.zone") || h.ends_with("itch.io"))).then(|| u.to_string())
+}
+
+/// None si eso no es una lista de itch.io.
+fn parse_rss(xml: &str) -> Option<Vec<Item>> {
+    if !xml.contains("<rss") {
+        return None;
+    }
+    let mut r = quick_xml::Reader::from_str(xml);
+    r.config_mut().check_end_names = false;
+    let (mut out, mut path) = (vec![], Vec::<String>::new());
+    let mut cur: Option<Item> = None;
+    let mut full_title = String::new();
+    let mut text = String::new();
+    loop {
+        match r.read_event() {
+            Ok(Event::Start(e)) => {
+                let n = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                if n == "item" {
+                    cur = Some(Item::default());
+                    full_title.clear();
+                }
+                path.push(n);
+                text.clear();
+            }
+            Ok(Event::Text(t)) => text.push_str(&String::from_utf8_lossy(&t)),
+            Ok(Event::GeneralRef(t)) => text.push_str(&readme::unescape(&format!("&{};", String::from_utf8_lossy(&t)))),
+            Ok(Event::CData(t)) => text.push_str(&String::from_utf8_lossy(&t)),
+            Ok(Event::End(_)) => {
+                let n = path.pop().unwrap_or_default();
+                let v = clean(&text);
+                text.clear();
+                let Some(it) = cur.as_mut() else { continue };
+                match n.as_str() {
+                    "title" => full_title = v,
+                    "plaintitle" => it.title = v,
+                    "link" => it.url = v,
+                    "guid" if it.url.is_empty() => it.url = v,
+                    "imageurl" => it.cover = image(&v),
+                    "price" => it.price = (v.chars().any(|c| ('1'..='9').contains(&c))).then_some(v),
+                    "description" => it.text = plain(&v),
+                    "updatedate" => it.updated = Some(v).filter(|v| !v.is_empty()),
+                    p @ ("linux" | "windows" | "osx" | "android" | "html") if path.last().is_some_and(|x| x == "platforms") && v == "yes" => {
+                        it.platforms.push(match p { "osx" => "mac", "html" => "web", p => p }.into());
+                    }
+                    "item" => {
+                        let mut it = cur.take().unwrap();
+                        if it.title.is_empty() {
+                            // «Título [Free] [Linux]».
+                            it.title = full_title.split(" [").next().unwrap_or("").to_string();
+                        }
+                        it.author = author_of(&it.url);
+                        if !it.title.is_empty() && is_page(&it.url) {
+                            out.push(it);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    // Había juegos y no se ha entendido ninguno: ha cambiado el formato.
+    (!out.is_empty() || !xml.contains("<item")).then_some(out)
+}
+
+pub fn list(f: &Filter, page: u32) -> Result<List, Problem> {
+    let url = list_url(config::get(), f, page);
+    let (items, stale) = fetch(&url, LIST_TTL, parse_rss)?;
+    Ok(List { more: items.len() >= PER_PAGE, items, stale })
+}
+
+// ---------- Ficha ----------
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct File {
+    pub name: String,
+    /// Como lo escribe itch.io («891 MB»).
+    pub size: String,
+    pub linux: bool,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Page {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub author: String,
+    pub author_url: Option<String>,
+    pub cover: Option<String>,
+    pub price: Option<String>,
+    /// Gratis, pero el autor acepta un pago voluntario.
+    pub suggested: Option<String>,
+    pub tags: Vec<String>,
+    /// (miniatura, imagen grande)
+    pub shots: Vec<(String, String)>,
+    // Lo de aquí abajo sale de la página: puede faltar.
+    pub description: Vec<Block>,
+    pub files: Vec<File>,
+    pub rating: Option<(f64, u64)>,
+    pub facts: Vec<(&'static str, String)>,
+    /// La página no se ha podido leer: la ficha sale con lo básico.
+    pub partial: bool,
+    pub stale: Option<Problem>,
+}
+
+fn paid(v: &str) -> Option<String> {
+    v.chars().any(|c| ('1'..='9').contains(&c)).then(|| v.to_string())
+}
+
+fn parse_data(json: &str, url: &str) -> Option<Page> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let s = |v: &Value| v.as_str().map(clean).filter(|s| !s.is_empty());
+    let author = &v["authors"][0];
+    let shots: Vec<_> = v["screenshots"].as_array().into_iter().flatten().filter_map(|x| image(x.as_str()?)).take(30).map(|u| (u.clone(), u)).collect();
+    Some(Page {
+        id: v["id"].as_i64().filter(|i| *i > 0)?,
+        url: url.into(),
+        title: s(&v["title"])?,
+        author: s(&author["name"]).unwrap_or_else(|| author_of(url)),
+        author_url: s(&author["url"]).filter(|u| is_page(u) || is_page(&format!("{u}/"))),
+        cover: v["cover_image"].as_str().and_then(image),
+        price: s(&v["price"]).as_deref().and_then(paid),
+        suggested: s(&v["suggested_price"]).as_deref().and_then(paid),
+        tags: v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).filter(|t| slug(t)).map(String::from).take(30).collect(),
+        shots,
+        ..Default::default()
+    })
+}
+
+/// Lo que hay dentro del `<div …>` cuyo atributo class contiene `class`.
+fn inner<'a>(html: &'a str, class: &str) -> Option<&'a str> {
+    let at = html.match_indices(class).map(|m| m.0).find(|i| {
+        let open = html[..*i].rfind('<').unwrap_or(0);
+        html[open..*i].starts_with("<div") && !html[open..*i].contains('>')
+    })?;
+    let start = at + html[at..].find('>')? + 1;
+    let body = &html[start..];
+    let (mut depth, mut i) = (1usize, 0usize);
+    while let Some(j) = body[i..].find('<') {
+        let t = &body[i + j..];
+        if t.starts_with("</div") {
+            depth -= 1;
+            if depth == 0 {
+                return Some(&body[..i + j]);
+            }
+        } else if t.starts_with("<div") {
+            depth += 1;
+        }
+        i += j + 1;
+    }
+    None
+}
+
+/// Filas «nombre | valor» de la ficha que se enseñan, con su nombre aquí.
+const FACTS: &[(&str, &str)] = &[
+    ("Status", tk!("Estado")),
+    ("Genre", tk!("Género")),
+    ("Made with", tk!("Hecho con")),
+    ("Average session", tk!("Partida media")),
+    ("Languages", tk!("Idiomas")),
+    ("License", tk!("Licencia")),
+];
+
+fn parse_page(html: &str, p: &mut Page) {
+    if let Some(d) = inner(html, "formatted_description") {
+        p.description = readme::blocks(d, "itch.io");
+        for b in &mut p.description {
+            let cells = b.rows.iter_mut().flatten().flatten();
+            for s in b.spans.iter_mut().chain(cells) {
+                // El intérprete es el de los README: lo relativo lo completa
+                // con GitHub y separa descargas. Aquí todo enlace es una web.
+                s.link = s.link.take().filter(|l| !l.url.starts_with("https://github.com/itch.io/")).map(|l| readme::Link { kind: "web", id: None, ..l });
+            }
+        }
+    }
+    if let Some(u) = inner(html, "upload_list_widget") {
+        for row in u.split("class=\"upload\"").skip(1) {
+            let name = row.split("title=\"").nth(1).and_then(|r| r.split('"').next()).map(readme::unescape).map(|s| clean(&s)).unwrap_or_default();
+            let size = row.split("class=\"file_size\"").nth(1).and_then(|r| r.split_once('>')).map(|r| plain(r.1.split("</span></span>").next().unwrap_or("").split("</span>").next().unwrap_or(""))).unwrap_or_default();
+            if !name.is_empty() {
+                p.files.push(File { name, size, linux: row.contains("icon-tux") });
+            }
+        }
+    }
+    for j in html.split("application/ld+json\">").skip(1) {
+        let v: Value = j.split("</script>").next().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        let r = &v["aggregateRating"];
+        let n = |v: &Value| v.as_f64().or_else(|| v.as_str()?.parse().ok());
+        if let (Some(a), Some(c)) = (n(&r["ratingValue"]), n(&r["ratingCount"])) {
+            p.rating = (0.0..=5.0).contains(&a).then_some((a, c as u64));
+        }
+    }
+    let info = html.find("class=\"game_info_panel_widget").map_or("", |i| &html[i..]);
+    for row in info.split("<tr>").skip(1).take(30) {
+        let mut cells = row.split("</tr>").next().unwrap_or("").split("<td>").skip(1).map(plain);
+        if let (Some(k), Some(v)) = (cells.next(), cells.next()) {
+            if let Some((_, l)) = FACTS.iter().find(|f| f.0 == k).filter(|_| !v.is_empty() && v.len() < 200) {
+                p.facts.push((l, v));
+            }
+        }
+    }
+    // Las capturas en grande, si la página las enlaza.
+    for a in html.split("data-image_lightbox=\"true\"").skip(1).filter_map(|r| r.split("src=\"").nth(1)?.split('"').next()) {
+        let a = readme::unescape(a);
+        let big = html.find(&format!("src=\"{a}\"")).and_then(|i| html[..i].rfind("href=\"").and_then(|j| html[j + 6..].split('"').next())).and_then(image);
+        if let (Some(s), Some(b)) = (p.shots.iter_mut().find(|s| s.0 == a), big) {
+            s.1 = b;
+        }
+    }
+}
+
+/// Dirección de la página de un juego, sin parámetros.
+fn page_url(url: &str) -> Option<String> {
+    let u = url.split(['?', '#']).next()?.trim_end_matches('/');
+    is_page(u).then(|| u.to_string())
+}
+
+pub fn page(url: &str) -> Result<Page, Problem> {
+    let url = page_url(url).ok_or_else(|| Problem::format(url))?;
+    let (data, html) = std::thread::scope(|s| {
+        let html = s.spawn(|| fetch(&url, LIST_TTL, |t| t.contains("<html").then(|| t.to_string())));
+        (fetch(&format!("{url}/data.json"), LIST_TTL, |t| parse_data(t, &url)), html.join())
+    });
+    let (mut p, stale) = data?;
+    p.stale = stale;
+    match html {
+        Ok(Ok((t, _))) => parse_page(&t, &mut p),
+        _ => p.partial = true,
+    }
+    p.partial |= p.description.is_empty() && p.files.is_empty();
+    Ok(p)
+}
+
+/// Todas las imágenes de una ficha, para dejarlas pasar por media://.
+pub fn images(p: &Page) -> impl Iterator<Item = String> + '_ {
+    p.cover.iter().cloned().chain(p.shots.iter().flat_map(|s| [s.0.clone(), s.1.clone()])).chain(readme::images(&p.description))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RSS: &str = include_str!("../pruebas/muestras/lista.xml");
+    const DATA: &str = include_str!("../pruebas/muestras/data.json");
+    const PAGE: &str = include_str!("../pruebas/muestras/pagina.html");
+
+    #[test]
+    fn lista() {
+        let v = parse_rss(RSS).unwrap();
+        assert_eq!(v.len(), 3);
+        assert!(v.iter().all(|i| i.url.starts_with("https://") && i.platforms.iter().any(|p| p == "linux") && i.cover.is_some()), "{v:?}");
+        assert_eq!((v[0].title.as_str(), v[0].author.as_str(), &v[0].price), ("Juego & Prueba", "autora", &None));
+        assert_eq!(v[1].price.as_deref(), Some("$4.99"));
+        assert_eq!(v[2].title, "Sin título limpio", "si falta plainTitle, sale del otro");
+        assert!(!v[0].text.contains('<'));
+    }
+
+    #[test]
+    fn lista_que_ha_cambiado() {
+        assert!(parse_rss("<html>Hola</html>").is_none());
+        assert!(parse_rss("<rss><channel><item><nombre>x</nombre></item></channel></rss>").is_none(), "hay juegos y no se entiende ninguno");
+        assert_eq!(parse_rss("<rss><channel></channel></rss>"), Some(vec![]), "una lista vacía es una lista");
+        // Un juego raro no se lleva por delante a los demás.
+        let v = parse_rss("<rss><item><plainTitle>a</plainTitle><link>javascript:x</link></item><item><plainTitle>b</plainTitle><link>https://a.itch.io/b</link></item></rss>").unwrap();
+        assert_eq!(v.len(), 1);
+    }
+
+    #[test]
+    fn direcciones() {
+        let c = config::get();
+        let u = |f: Filter| list_url(c, &f, 2);
+        assert_eq!(u(Filter::default()), "https://itch.io/games/platform-linux.xml?page=2");
+        assert_eq!(u(Filter { order: "top-rated".into(), price: "free".into(), genre: "puzzle".into(), tag: "horror".into(), ..Default::default() }), "https://itch.io/games/top-rated/free/genre-puzzle/platform-linux/tag-horror.xml?page=2");
+        assert_eq!(u(Filter { order: "../x".into(), genre: "?".into(), tag: "a/b".into(), tools: true, ..Default::default() }), "https://itch.io/tools/platform-linux.xml?page=2");
+        for bad in ["https://itch.io.evil.com/x", "http://a.itch.io/x", "https://a.itch.io@evil.com/", "file:///etc/passwd", "https://evilitch.io/x"] {
+            assert!(!is_page(bad), "{bad}");
+        }
+        assert_eq!(page_url("https://a.itch.io/b/?x=1#y").as_deref(), Some("https://a.itch.io/b"));
+    }
+
+    #[test]
+    fn ficha() {
+        let mut p = parse_data(DATA, "https://autora.itch.io/juego").unwrap();
+        assert_eq!((p.id, p.title.as_str(), p.author.as_str(), &p.price), (4661327, "Juego & Prueba", "Autora", &None));
+        assert_eq!(p.suggested.as_deref(), Some("$2.00"));
+        parse_page(PAGE, &mut p);
+        assert_eq!(p.description[0].t, "h");
+        assert!(p.description.len() > 2);
+        assert!(readme::spans(&p.description).filter_map(|s| s.link.as_ref()).all(|l| l.kind == "web" && !l.url.contains("github.com")));
+        assert_eq!(p.files.iter().map(|f| (f.name.as_str(), f.size.as_str(), f.linux)).collect::<Vec<_>>(), [("juego-linux.zip", "891 MB", true), ("juego-win.zip", "900 MB", false)]);
+        assert_eq!(p.rating, Some((4.9, 41)));
+        assert!(p.facts.iter().any(|f| f.0 == "Estado" && f.1 == "In development"), "{:?}", p.facts);
+        assert!(p.shots[0].1.contains("/original/"), "{:?}", p.shots);
+    }
+
+    #[test]
+    fn ficha_que_ha_cambiado() {
+        assert!(parse_data("{\"sorpresa\":true}", "https://a.itch.io/b").is_none());
+        assert!(parse_data("<html>", "https://a.itch.io/b").is_none());
+        let mut p = parse_data(DATA, "https://a.itch.io/b").unwrap();
+        for html in ["", "<html></html>", "<div class=\"formatted_description\"><p>sin cerrar", "<div class=\"game_info_panel_widget\"><tr><td>"] {
+            parse_page(html, &mut p);
+        }
+        assert!(p.description.is_empty());
+    }
+
+    /// Contra itch.io de verdad: LS_RED=1 cargo test itch -- --ignored
+    #[test]
+    #[ignore]
+    fn itch_real() {
+        let l = list(&Filter::default(), 1).unwrap();
+        assert!(l.items.len() > 20 && l.stale.is_none());
+        let p = page(&l.items[0].url).unwrap();
+        println!("{} de {}: {} archivos, {} capturas, {} bloques, {:?} {:?}", p.title, p.author, p.files.len(), p.shots.len(), p.description.len(), p.rating, p.facts);
+        assert!(!p.partial && p.files.iter().any(|f| f.linux));
+    }
+}

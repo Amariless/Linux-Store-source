@@ -44,7 +44,7 @@
   $effect(() => {
     const q = store.query.trim();
     const srcs = $state.snapshot(store.sources);
-    if (q.length < 3 || !store.available.includes("snap")) return;
+    if (q.length < 3 || !store.available.includes("snap") || store.isHidden("snap")) return;
     const t = setTimeout(async () => {
       const found = await api.searchOnline(q, srcs).catch(() => false);
       if (found && q === store.query.trim()) extra++;

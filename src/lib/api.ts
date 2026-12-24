@@ -3,7 +3,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type SourceKind = "pacman" | "apt" | "dnf" | "zypper" | "flatpak" | "snap";
+export type SourceKind = "pacman" | "apt" | "dnf" | "zypper" | "flatpak" | "elementary" | "snap";
+/** Todo lo que se puede quitar en Ajustes: las fuentes y las demás tiendas. */
+export type StoreId = SourceKind | "github" | "appimagehub" | "itch";
 export type Scope = "system" | "user";
 
 export interface AppEntry {
@@ -81,6 +83,18 @@ export interface AppDetail {
   installed_version: string | null;
   verified_developer: boolean;
   alternatives: AppEntry[];
+  trust: Trust;
+  /** Lo que propone pagar el autor (nunca es obligatorio). */
+  payment: { price: number | null; url: string | null } | null;
+  notes: string[];
+}
+
+/** Quién responde de lo que se instala. */
+export interface Trust {
+  level: "ok" | "warn" | "bad";
+  title: string;
+  text: string;
+  keys: string[];
 }
 
 /** Secciones de la portada (listas de Flathub). */
@@ -207,6 +221,8 @@ export interface Settings {
   theme: "auto" | "light" | "dark" | "system";
   /** Ya se ha visto la bienvenida. */
   welcomed: boolean;
+  /** Tiendas que no se enseñan. */
+  hidden: StoreId[];
 }
 
 export interface Theme {
@@ -219,7 +235,7 @@ export interface Theme {
 export interface JobEvent {
   id: number;
   kind: "install" | "remove" | "update" | "repair";
-  source: SourceKind;
+  source: SourceKind | "itch";
   target: string | null;
   name: string;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -373,11 +389,17 @@ export interface GhRepo {
   kinds: GhKind[];
   released: string | null;
   signed: boolean;
+  /** GitHub guarda un certificado de origen de sus archivos. */
+  attested: boolean;
+  hub: boolean;
+  abandoned: boolean;
   flathub: string | null;
 }
 export interface GhPage {
   repos: GhRepo[];
   total: number;
+  active: number;
+  abandoned: number;
   languages: [string, number][];
   date: string;
 }
@@ -386,6 +408,9 @@ export interface GhFilter {
   category?: string | null;
   language?: string | null;
   signed?: boolean;
+  unsigned?: boolean;
+  hub?: boolean;
+  state?: "" | "active" | "abandoned";
   order: string;
   offset?: number;
   limit: number;

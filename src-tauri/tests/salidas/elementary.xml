@@ -1,0 +1,236 @@
+<?xml version='1.0' encoding='utf-8'?>
+<components version="0.8" origin="flatpak">
+  <component type="desktop">
+    <id>com.github.akiraux.akira</id>
+    <translation type="gettext">com.github.akiraux.akira</translation>
+    <name>Akira</name>
+    <summary>The Linux Design Tool</summary>
+    <developer_name>Alessandro Castellani</developer_name>
+    <description><p>A modern UX Design Application for UI and UX Designers</p><p>⚠ WARNING! Akira is still under development and not ready for production. Missing features, random bugs, and black holes opening in your kitchen are to be expected.</p><p>Akira is a native Linux Design application built in Vala and Gtk. Akira focuses on offering a modern and fast approach to UI and UX Design, mainly targeting web and graphic designers. The main goal is to offer a valid and professional solution for designers who want to use Linux as their main OS.</p><p>Features Include:</p><ul><li>Fully vector canvas for infinite resizing without quality loss</li><li>Smart option panel that shows the editable features of a selected item</li><li>Layers panel with easy Drag and Drop and smart ordering</li><li>Create Artboards to better organize your design iterations and views</li><li>Control the size and quality of exported images</li><li>Customizable icon set</li><li>And so much more…</li></ul></description>
+    <icon type="cached" height="64" width="64">com.github.akiraux.akira.png</icon>
+    <icon type="cached" height="128" width="128">com.github.akiraux.akira.png</icon>
+    <categories>
+      <category>Graphics</category>
+      <category>Utility</category>
+    </categories>
+    <keywords>
+      <keyword>Design</keyword>
+      <keyword>Graphics</keyword>
+      <keyword>UI</keyword>
+      <keyword>UX</keyword>
+      <keyword>Web</keyword>
+    </keywords>
+    <kudos>
+      <kudo>HiDpiIcon</kudo>
+      <kudo>HighContrast</kudo>
+      <kudo>ModernToolkit</kudo>
+    </kudos>
+    <mimetypes>
+      <mimetype>application/x-akira</mimetype>
+    </mimetypes>
+    <project_license>GPL-3.0+</project_license>
+    <url type="bugtracker">https://github.com/akiraux/akira/issues</url>
+    <url type="donation">https://www.paypal.me/alecaddd</url>
+    <url type="help">https://github.com/akiraux/akira/issues</url>
+    <url type="homepage">https://github.com/akiraux/akira</url>
+    <screenshots>
+      <screenshot type="default">
+        <image type="source">https://raw.githubusercontent.com/akiraux/akira/master/data/screenshots/screenshot-1.png</image>
+      </screenshot>
+      <screenshot>
+        <image type="source">https://raw.githubusercontent.com/akiraux/akira/master/data/screenshots/screenshot-2.png</image>
+      </screenshot>
+      <screenshot>
+        <image type="source">https://raw.githubusercontent.com/akiraux/akira/master/data/screenshots/screenshot-3.png</image>
+      </screenshot>
+      <screenshot>
+        <image type="source">https://raw.githubusercontent.com/akiraux/akira/master/data/screenshots/screenshot-4.png</image>
+      </screenshot>
+    </screenshots>
+    <content_rating type="oars-1.1">
+      <content_attribute id="violence-cartoon">none</content_attribute>
+      <content_attribute id="violence-fantasy">none</content_attribute>
+      <content_attribute id="violence-realistic">none</content_attribute>
+      <content_attribute id="violence-bloodshed">none</content_attribute>
+      <content_attribute id="violence-sexual">none</content_attribute>
+      <content_attribute id="violence-desecration">none</content_attribute>
+      <content_attribute id="violence-slavery">none</content_attribute>
+      <content_attribute id="violence-worship">none</content_attribute>
+      <content_attribute id="drugs-alcohol">none</content_attribute>
+      <content_attribute id="drugs-narcotics">none</content_attribute>
+      <content_attribute id="drugs-tobacco">none</content_attribute>
+      <content_attribute id="sex-nudity">none</content_attribute>
+      <content_attribute id="sex-themes">none</content_attribute>
+      <content_attribute id="sex-homosexuality">none</content_attribute>
+      <content_attribute id="sex-prostitution">none</content_attribute>
+      <content_attribute id="sex-adultery">none</content_attribute>
+      <content_attribute id="sex-appearance">none</content_attribute>
+      <content_attribute id="language-profanity">none</content_attribute>
+      <content_attribute id="language-humor">none</content_attribute>
+      <content_attribute id="language-discrimination">none</content_attribute>
+      <content_attribute id="social-chat">none</content_attribute>
+      <content_attribute id="social-info">none</content_attribute>
+      <content_attribute id="social-audio">none</content_attribute>
+      <content_attribute id="social-location">none</content_attribute>
+      <content_attribute id="social-contacts">none</content_attribute>
+      <content_attribute id="money-purchasing">none</content_attribute>
+      <content_attribute id="money-gambling">none</content_attribute>
+    </content_rating>
+    <releases>
+      <release timestamp="1628985600" version="0.0.16">
+        <description><p>elementary OS 6 Odin release</p></description>
+      </release>
+      <release timestamp="1626739200" version="0.0.15">
+        <description><p>Performance improvements and Global colors library</p><ul><li>Improved "Modes" detection (insert, select, transform).</li><li>Fixed Artboard label issues on zoom.</li><li>Improved Pixel Grid detection and z-index stack with other items.</li><li>Implemented editable zoom value.</li><li>Fix application activation when opening a new file.</li><li>Fix sizing issue when dropping images into the Canvas.</li><li>Implemented Global colors library.</li><li>Italian translation.</li></ul></description>
+      </release>
+      </releases>
+    <provides>
+      <binary>com.github.akiraux.akira</binary>
+    </provides>
+    <launchable type="desktop-id">com.github.akiraux.akira.desktop</launchable>
+    <languages>
+      <lang percentage="100">ar</lang>
+      <lang percentage="89">de</lang>
+      <lang percentage="92">es</lang>
+      <lang percentage="100">fr</lang>
+      <lang percentage="92">it</lang>
+      <lang percentage="100">ko</lang>
+      <lang percentage="100">ml</lang>
+      <lang percentage="99">nl</lang>
+      <lang percentage="92">pt_BR</lang>
+      <lang percentage="100">tr</lang>
+      <lang percentage="91">zh_CN</lang>
+    </languages>
+    <metadata>
+      <value key="x-appcenter-color-primary">#3f3f3f</value>
+      <value key="x-appcenter-color-primary-text">#ffffff</value>
+      <value key="x-appcenter-stripe">pk_live_515yF9YDvXGakAYGJ74PQwmIwxs6xQrm0q0ULEAYO6vZyzsTIaOI40ZtDYj6qUGq6sjzCgwd25VQ4REbJob6pkB9r00tU1lgu6W</value>
+      <value key="x-appcenter-suggested-price">15</value>
+    </metadata>
+    <bundle type="flatpak" runtime="io.elementary.Platform/x86_64/6" sdk="io.elementary.Sdk/x86_64/6">app/com.github.akiraux.akira/x86_64/stable</bundle>
+  </component><component type="desktop-application">
+    <id>com.github.phase1geo.annotator</id>
+    <name>Annotator</name>
+    <summary>Communicate with images better</summary>
+    <project_license>GPL-3.0+</project_license>
+    <description>
+      <p>
+      Communicate with images. Better.  Open image files or take screenshots, add various types
+      of image annotations, and export the annotated image in a number of image formats.
+    </p>
+      <ul>
+        <li>Load image from the file system, clipboard or a screenshot.</li>
+        <li>Add shapes, stickers, images, text, drawings, and other callouts to highlight image details.</li>
+        <li>Save custom shapes for easy reuse.</li>
+        <li>Add magnifiers to enhance image details.</li>
+        <li>Blur out portions of the image to obfuscate data.</li>
+        <li>Crop, resize and add image borders.</li>
+        <li>Control colors, line thickness and font details.</li>
+        <li>Built-in color picker to copy image pixel color to clipboard.</li>
+        <li>Zoom support.</li>
+        <li>Unlimited undo/redo of any change.</li>
+        <li>Export to JPEG, PNG, TIFF, BMP, PDF, SVG and WebP image formats.</li>
+        <li>Support for copying annotated image to clipboard.</li>
+        <li>Support for dragging out a PNG image to another app or location.</li>
+        <li>Printer support.</li>
+      </ul>
+    </description>
+    <developer id="com.github.phase1geo">
+      <name>Trevor Williams</name>
+      <name xml:lang="de">Trevor Williams</name>
+      <name xml:lang="it">Trevor Williams</name>
+      <name xml:lang="nl">Trevor Williams</name>
+      <name xml:lang="pt_BR">Trevor Williams</name>
+      <name xml:lang="ru">Trevor Williams</name>
+    </developer>
+    <developer_name>Trevor Williams</developer_name>
+    <launchable type="desktop-id">com.github.phase1geo.annotator.desktop</launchable>
+    <icon type="cached" width="48" height="48">com.github.phase1geo.annotator.png</icon>
+    <icon type="cached" width="64" height="64">com.github.phase1geo.annotator.png</icon>
+    <icon type="cached" width="64" height="64" scale="2">com.github.phase1geo.annotator.png</icon>
+    <icon type="cached" width="128" height="128">com.github.phase1geo.annotator.png</icon>
+    <icon type="cached" width="128" height="128" scale="2">com.github.phase1geo.annotator.png</icon>
+    <icon type="stock">com.github.phase1geo.annotator</icon>
+    <icon type="remote" width="128" height="128">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/icons/128x128/com.github.phase1geo.annotator.png</icon>
+    <icon type="remote" width="128" height="128" scale="2">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/icons/128x128@2/com.github.phase1geo.annotator.png</icon>
+    <url type="homepage">https://github.com/phase1geo/Annotator/</url>
+    <url type="bugtracker">https://github.com/phase1geo/Annotator/issues/</url>
+    <categories>
+      <category>Utility</category>
+      <category>Graphics</category>
+    </categories>
+    <provides>
+      <binary>com.github.phase1geo.annotator</binary>
+      <mediatype>image/bmp</mediatype>
+      <mediatype>image/gif</mediatype>
+      <mediatype>image/png</mediatype>
+      <mediatype>image/jpeg</mediatype>
+      <mediatype>image/svg+xml</mediatype>
+      <mediatype>image/tiff</mediatype>
+      <mediatype>image/wmf</mediatype>
+      <mediatype>image/xbm</mediatype>
+      <mediatype>image/xpm</mediatype>
+      <mediatype>image/x-icns</mediatype>
+      <mediatype>image/x-quicktime</mediatype>
+      <mediatype>image/x-tga</mediatype>
+      <mediatype>application/com.github.phase1geo.annotator</mediatype>
+    </provides>
+    <screenshots>
+      <screenshot>
+        <caption>Welcome Screen</caption>
+        <image type="source" width="1219" height="899">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-1_orig.png</image>
+        <image type="thumbnail" width="752" height="554">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-1_752x554@1.png</image>
+        <image type="thumbnail" width="624" height="460">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-1_624x460@1.png</image>
+        <image type="thumbnail" width="224" height="165">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-1_224x165@1.png</image>
+      </screenshot>
+      <screenshot type="default">
+        <caption>Annotation Editor</caption>
+        <image type="source" width="1054" height="856">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-2_orig.png</image>
+        <image type="thumbnail" width="752" height="610">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-2_752x610@1.png</image>
+        <image type="thumbnail" width="624" height="506">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-2_624x506@1.png</image>
+        <image type="thumbnail" width="224" height="181">https://flatpak.elementary.io/repo/screenshots/com/github/phase1geo.annotator/e006adfc1658af9b2a3bf1914a3e5470/screenshots/image-2_224x181@1.png</image>
+      </screenshot>
+    </screenshots>
+    <keywords>
+      <keyword>annotator</keyword>
+      <keyword>image</keyword>
+      <keyword>annotate</keyword>
+    </keywords>
+    <releases>
+      <release type="stable" version="2.0.3" timestamp="1776988800">
+        <description>
+          <p>Changes</p>
+          <ul>
+            <li>Updated Italian translation (thanks to Albano Battistella).</li>
+          </ul>
+          <p>Bug Fixes</p>
+          <ul>
+            <li>Fixed issue with Annotator window not hiding during a screenshot (thanks to Achille Leduc for fixing).</li>
+            <li>Fixed issue with screenshotting on various systems (thanks to Achille Leduc for fixing).</li>
+            <li>Fixed display issues with HiDPI and scaled displays.</li>
+          </ul>
+        </description>
+      </release>
+      <release type="stable" version="2.0.2" timestamp="1771113600">
+        <description>
+          <p>New</p>
+          <ul>
+            <li>Added ability to zoom in and out using Control-Scrollwheel (thanks to Loric Brevet)</li>
+            <li>Added ability to pan canvas with middle click and drag (thanks to Loric Brevet)</li>
+          </ul>
+          <p>Bug Fixes</p>
+          <ul>
+            <li>Fixed drawing issues with RTL languages and the text tool</li>
+          </ul>
+        </description>
+      </release>
+      </releases>
+    <content_rating type="oars-1.1" />
+    <custom>
+      <value key="x-appcenter-color-primary">#007367</value>
+      <value key="x-appcenter-color-primary-text">#ffffff</value>
+      <value key="x-appcenter-stripe">pk_live_51Ccoj4BJm4hDdHaF1YKGdyGLCLtShzElKsr4GM9hJDJAoZArcWrNHsjL9b8SBs01GQBYpakj0l1tYenVJOqke93300TULHWdph</value>
+      <value key="x-appcenter-suggested-price">10</value>
+    </custom>
+    <bundle type="flatpak" runtime="io.elementary.Platform/x86_64/8.2" sdk="io.elementary.Sdk/x86_64/8.2">app/com.github.phase1geo.annotator/x86_64/stable</bundle>
+  </component></components>

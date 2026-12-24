@@ -20,12 +20,15 @@
   import SettingsDialog from "./components/SettingsDialog.svelte";
   import TitleBar from "./components/TitleBar.svelte";
   import DownloadDialog from "./components/DownloadDialog.svelte";
+  import Itch from "../itch/ui/Itch.svelte";
+  import ItchDialogs from "../itch/ui/Dialogs.svelte";
+  import ItchSafe from "../itch/ui/Safe.svelte";
   import Github from "./pages/Github.svelte";
   import Explore from "./pages/Explore.svelte";
   import Installed from "./pages/Installed.svelte";
   import Updates from "./pages/Updates.svelte";
 
-  const order: Tab[] = ["explore", "github", "installed", "updates"];
+  const order: Tab[] = ["explore", "github", "itch", "installed", "updates"];
   // Cada pestaña se monta la primera vez que se abre y después se queda viva
   // (oculta): volver a ella es instantáneo y conserva el scroll.
   let visited = $state<Record<string, boolean>>({ explore: true });
@@ -157,6 +160,7 @@
         <div class="view" bind:this={viewEl[t]} class:active={store.tab === t} class:leaving={leaving === t && store.tab !== t} class:idle={store.tab !== t && leaving !== t} class:enter={t === "explore" && entering} class:first={firstEnter} inert={store.tab !== t || store.welcoming}>
           {#if t === "explore"}<Explore />
           {:else if t === "github"}<Github />
+          {:else if t === "itch"}<ItchSafe><Itch /></ItchSafe>
           {:else if t === "installed"}<Installed />
           {:else}<Updates />{/if}
         </div>
@@ -174,6 +178,7 @@
   {#if store.repairTarget}<RepairDialog target={store.repairTarget} />{/if}
   {#if store.resetTarget}<ResetDialog target={store.resetTarget} />{/if}
   {#if store.removeTarget}<RemoveDialog target={store.removeTarget} />{/if}
+  <ItchSafe quiet><ItchDialogs /></ItchSafe>
   {#if store.settingsOpen}<SettingsDialog />{/if}
   {#if store.flathubOpen}<FlathubDialog />{/if}
   {#if store.localFile}

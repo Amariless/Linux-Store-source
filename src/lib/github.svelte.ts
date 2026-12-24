@@ -31,5 +31,9 @@ export interface GhList {
   category: string | null;
   order: GhOrder;
   signed: boolean;
+  unsigned?: boolean;
   language: string | null;
+  /** Solo AppImageHub. */
+  hub?: boolean;
+  state?: "" | "active" | "abandoned";
 }

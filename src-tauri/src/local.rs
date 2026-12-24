@@ -102,6 +102,7 @@ pub fn scan() -> Vec<LocalApp> {
         .filter(|p| p.extension().is_some_and(|e| e == "desktop"))
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(crate::launch::valid_desktop_id))
         .filter_map(|p| crate::desktop::read(&p))
+        .filter(|d| !crate::itch::is_launcher(&d.id))
         .filter_map(|d| classify(&d, &home))
         .collect();
     v.sort_by_key(|a| a.name.to_lowercase());

@@ -1,9 +1,10 @@
 import { setLocale, t } from "./i18n.svelte";
-import { api, on, type Settings, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type UpdatesReport } from "./api";
+import { api, on, type Settings, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type StoreId, type UpdatesReport } from "./api";
 
 import type { GhList } from "./github.svelte";
+import { itch, type Place as ItchPlace } from "../../itch/ui/itch.svelte";
 
-export type Tab = "explore" | "github" | "installed" | "updates";
+export type Tab = "explore" | "github" | "itch" | "installed" | "updates";
 
 export interface JobView extends JobEvent {
   startedAt: number;
@@ -19,6 +20,7 @@ interface Place {
   gh: string;
   list: GhList | null;
   repo: string | null;
+  itch: ItchPlace;
 }
 
 class Store {
@@ -59,6 +61,12 @@ class Store {
     const last = this.#back[this.#back.length - 1];
     if (last && last.tab === "github" && !last.repo) this.go(-1);
     else this.repo = null;
+  }
+
+  closeGame() {
+    const last = this.#back[this.#back.length - 1];
+    if (last && last.tab === "itch" && !last.itch.game) this.go(-1);
+    else itch.game = null;
   }
 
   /** Abre una página en el navegador. */
@@ -113,7 +121,7 @@ class Store {
   /** La última consulta falló (la cajita del contador se cierra). */
   updatesFailed = $state(false);
   get updatesCount(): number | null {
-    return this.updates ? this.updates.updates.length + this.ghUpdates.length : null;
+    return this.updates ? this.updates.updates.length + this.ghUpdates.length + itch.updates.length : null;
   }
 
   /** Cuándo se comprobó por última vez (ms). */
@@ -135,6 +143,21 @@ class Store {
 
   #reports: Partial<Record<SourceKind, UpdatesReport>> = {};
 
+  /** ¿Se ha quitado esta tienda en Ajustes? */
+  isHidden(s: StoreId): boolean {
+    return !!this.env?.settings.hidden.includes(s);
+  }
+  /** Quita o devuelve una tienda. Lo instalado desde ella no se toca. */
+  async setHidden(s: StoreId, hide: boolean) {
+    const hidden = (this.env?.settings.hidden ?? []).filter((x) => x !== s);
+    if (!(await this.saveSettings({ hidden: hide ? [...hidden, s] : hidden }))) return;
+    this.sources = this.sources.filter((x) => x !== s);
+    if ((s === "github" && this.tab === "github") || (s === "itch" && this.tab === "itch")) this.tab = "explore";
+    if (s === "appimagehub" && this.ghList?.hub) this.ghList = null;
+    this.#prefetched.clear();
+    this.catalogTick++;
+  }
+
   /** Gestores que hay en este equipo. */
   get available(): SourceKind[] {
     return (this.env?.sources ?? []).filter((s) => s.available).map((s) => s.kind);
@@ -143,7 +166,10 @@ class Store {
   /** Pregunta a cada fuente por separado y enseña cada respuesta según
    *  llega: Flathub sin conexión no esconde lo que ya sabe APT. */
   async checkUpdates(only?: SourceKind, now = false) {
-    if (!only) this.checkGithub(now);
+    if (!only) {
+      this.checkGithub(now);
+      itch.check(now);
+    }
     const kinds = (only ? [only] : this.available).filter((k) => !this.updatesWaiting.includes(k));
     if (!kinds.length) return;
     this.updatesWaiting = [...this.updatesWaiting, ...kinds];
@@ -163,6 +189,10 @@ class Store {
     );
     this.updatesAt = Date.now();
     this.updatesFailed = failed === kinds.length && !this.updates?.updates.length;
+  }
+  #recheck(s: SourceKind | "itch") {
+    if (s === "itch") itch.check();
+    else this.checkUpdates(s);
   }
   #mergeReports() {
     const all = this.available.map((x) => this.#reports[x]).filter((r) => r !== undefined);
@@ -208,12 +238,12 @@ class Store {
 
   /** Queda algo por cargar (una fuente que aún no ha empezado también cuenta). */
   get catalogLoading(): boolean {
-    return !this.env || this.env.sources.some((s) => s.available && !["ready", "error"].includes(s.status.state));
+    return !this.env || this.env.sources.some((s) => s.available && !this.isHidden(s.kind) && !["ready", "error"].includes(s.status.state));
   }
 
   /** Fuentes que no se han podido cargar o actualizar, con su motivo. */
   get catalogErrors(): { kind: SourceKind; label: string; error: string; count: number }[] {
-    return (this.env?.sources ?? []).filter((s) => s.available && s.status.error).map((s) => ({ kind: s.kind, label: s.label, error: s.status.error!, count: s.status.count }));
+    return (this.env?.sources ?? []).filter((s) => s.available && s.status.error && !this.isHidden(s.kind)).map((s) => ({ kind: s.kind, label: s.label, error: s.status.error!, count: s.status.count }));
   }
 
   /** Vuelve a cargar el catálogo. Si ya hay una carga en marcha, al terminar. */
@@ -266,7 +296,7 @@ class Store {
   // ---------- Atrás y adelante ----------
   #back: Place[] = [];
   #forward: Place[] = [];
-  #here: Place = { tab: "explore", detail: null, category: null, query: "", gh: "", list: null, repo: null };
+  #here: Place = { tab: "explore", detail: null, category: null, query: "", gh: "", list: null, repo: null, itch: itch.place };
   #replace = false;
   /** Lo que hay abierto encima (diálogos, captura en grande): «atrás» lo
    *  cierra antes de cambiar de sitio. */
@@ -280,7 +310,7 @@ class Store {
   }
 
   get place(): Place {
-    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim(), gh: this.ghQuery, list: this.ghList, repo: this.repo };
+    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim(), gh: this.ghQuery, list: this.ghList, repo: this.repo, itch: itch.place };
   }
 
   /** Se llama con cada cambio de sitio (App.svelte). */
@@ -312,6 +342,7 @@ class Store {
     if (p.gh !== this.ghQuery) this.ghInput = this.ghQuery = p.gh;
     if (JSON.stringify(p.list) !== JSON.stringify(this.ghList)) this.ghList = p.list;
     this.repo = p.repo;
+    itch.place = p.itch;
     if (JSON.stringify(p.detail) !== JSON.stringify(this.detail)) {
       if (p.detail) this.detailKey++;
       this.detail = p.detail;
@@ -372,6 +403,7 @@ class Store {
         first = false;
       });
     });
+    itch.init();
     on("installed-changed", () => {
       this.installedTick++;
       // El backend vacía su caché de fichas: hay que volver a prepararlas.
@@ -388,21 +420,21 @@ class Store {
         this.#logTick++;
       }
       this.jobs[ev.id] = { ...ev, line: null, startedAt: prev?.startedAt ?? Date.now(), progress: ev.progress ?? prev?.progress ?? null };
-      if (ev.kind !== "remove" && ev.finished.length) this.#applied(ev.source, ev.finished);
+      if (ev.kind !== "remove" && ev.source !== "itch" && ev.finished.length) this.#applied(ev.source, ev.finished);
       if (ev.state === "done") {
         const msg = ev.kind === "install" ? t("{name}: instalado", { name: ev.name }) : ev.kind === "remove" ? t("{name}: desinstalado", { name: ev.name }) : ev.kind === "repair" ? t("{name}: reparado", { name: ev.name }) : t("{name}: actualizado", { name: ev.name });
         this.showToast(msg);
-        if (ev.kind === "update") this.checkUpdates(ev.source);
+        if (ev.kind === "update") this.#recheck(ev.source);
         if (ev.kind === "install" && ev.target === "flatpak" && ev.source === this.#flathubAfter) {
           this.#flathubAfter = null;
           this.#addFlathub().catch((e) => this.showToast(String(e), "error"));
         }
       } else if (ev.state === "failed") {
         // Lo que se llegó a actualizar, y lo que no, según el gestor.
-        if (ev.kind === "update") this.checkUpdates(ev.source);
+        if (ev.kind === "update") this.#recheck(ev.source);
         this.showToast(`${ev.name}: ${ev.error ?? t("error")}`, "error");
       } else if (ev.state === "cancelled") {
-        if (ev.kind === "update" && ev.error) this.checkUpdates(ev.source);
+        if (ev.kind === "update" && ev.error) this.#recheck(ev.source);
         // Si estaba en marcha, el aviso explica qué ha quedado: más tiempo.
         setTimeout(() => this.dismissJob(ev.id), ev.error ? 9000 : 2500);
       }

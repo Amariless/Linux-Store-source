@@ -58,6 +58,12 @@ pub struct Repo {
     pub released: Option<String>,
     /// Publica una firma o un certificado de origen.
     pub signed: bool,
+    /// GitHub guarda un certificado de con qué código se hizo cada archivo.
+    pub attested: bool,
+    /// Está en AppImageHub.
+    pub hub: bool,
+    /// Archivado, o más de dos años sin cambios ni versiones.
+    pub abandoned: bool,
     /// Id de la misma app en Flathub.
     pub flathub: Option<String>,
 }
@@ -377,6 +383,9 @@ fn flathub_is(id: &str, repo: &str) -> bool {
 pub async fn gh_browse(state: St<'_>, filter: catalog::Filter) -> Result<catalog::Page, String> {
     let st = state.inner().clone();
     blocking(move || {
+        if filter.hub && st.is_hidden("appimagehub") {
+            return Err(tr!("Has quitado esta tienda en Ajustes."));
+        }
         let p = catalog::browse(&filter, Host::detect(st.distro.family), today());
         st.allowed_media.lock().unwrap().extend(p.repos.iter().filter_map(|r| r.icon.clone()));
         Ok(p)
@@ -417,13 +426,13 @@ pub async fn gh_search(state: St<'_>, query: String, language: Option<String>, s
         let path = format!("/search/repositories?q={}{sort}&per_page={PER_PAGE}&page={page}", encode(&q));
         let v: Value = serde_json::from_str(&api(&path, JSON, HOUR)?).map_err(|e| e.to_string())?;
         // Primero los que se llaman así y se sabe que se pueden instalar.
-        let mut out = if page == 1 && language.is_none() && sort.is_empty() { catalog::named(&text, host) } else { vec![] };
+        let mut out = if page == 1 && language.is_none() && sort.is_empty() { catalog::named(&text, host, !st.is_hidden("appimagehub"), today()) } else { vec![] };
         for item in v["items"].as_array().into_iter().flatten() {
             if let Some(mut r) = repo_from(item) {
                 // Ya vale como respuesta de la ficha: una consulta menos.
                 store(&format!("{JSON} {API}/repos/{}", r.full_name), &item.to_string());
                 if let Some(e) = catalog::find(&r.full_name) {
-                    e.enrich(&mut r, host);
+                    e.enrich(&mut r, host, today());
                 }
                 match out.iter_mut().find(|x| x.full_name.eq_ignore_ascii_case(&r.full_name)) {
                     Some(x) => *x = r,
@@ -462,7 +471,7 @@ pub async fn gh_project(state: St<'_>, repo: String) -> Result<Project, String> 
             Err(e) => (vec![], Some(e)),
         };
         match catalog::find(&full) {
-            Some(e) => e.enrich(&mut repo, host),
+            Some(e) => e.enrich(&mut repo, host, today()),
             None => {
                 // No está en el catálogo: cuesta una consulta más.
                 repo.languages = languages(&full);
@@ -473,6 +482,8 @@ pub async fn gh_project(state: St<'_>, repo: String) -> Result<Project, String> 
             }
         }
         // Lo de ahora manda sobre lo del catálogo.
+        let last = releases.iter().map(|r| r.date.as_str()).max().unwrap_or("").max(repo.pushed.as_str()).to_string();
+        repo.abandoned = repo.archived || catalog::old(&last, today());
         if let Some(r) = releases.iter().find(|r| !r.prerelease).or(releases.first()) {
             repo.downloads = Some(r.assets.iter().map(|a| a.downloads).sum()).filter(|n| *n > 0);
             repo.signed |= r.assets.iter().any(|a| a.signed);

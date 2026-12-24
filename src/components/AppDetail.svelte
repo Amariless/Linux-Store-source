@@ -10,6 +10,7 @@
   import Lightbox from "./Lightbox.svelte";
   import Reviews from "./Reviews.svelte";
   import Stars from "./Stars.svelte";
+  import TrustCard from "./TrustCard.svelte";
 
   let { source, id }: { source: SourceKind; id: string } = $props();
   let d = $state<AppDetail | null>(null);
@@ -143,7 +144,6 @@
                 >{SOURCE_SHORT[p.source]}{#if p.installed}<Icon name="check" size={12} />{/if}</button>
               {/if}
             {/each}
-            {#if d.verified_developer}<span class="badge ok"><Icon name="check" size={12} />{t("Desarrollador verificado")}</span>{/if}
             {#if store.reviews && d.entry.rating && d.entry.rating_n}
               <span class="rating" title={tn(d.entry.rating_n, "{n} voto en ODRS para este paquete", "{n} votos en ODRS para este paquete")}><Stars value={d.entry.rating} />{d.entry.rating.toFixed(1)}</span>
             {/if}
@@ -175,6 +175,16 @@
           {/if}
         </div>
       </div>
+
+      <TrustCard trust={d.trust} extra={d.verified_developer ? t("El desarrollador está verificado: la publica quien la hace.") : null} />
+      {#if d.payment && !installed}
+        <div class="aside-note">
+          <Icon name="star" size={18} />
+          <p>{#if d.payment.price}<strong>{t("El autor propone pagar {price} $.", { price: d.payment.price })}</strong>{" "}{/if}{t("Es opcional: se instala entera sin pagar nada.")}</p>
+          {#if d.payment.url}<button class="btn small tonal" onclick={() => store.openLink(d!.payment!.url!)}><Icon name="external" size={16} />{t("Apoyar al autor")}</button>{/if}
+        </div>
+      {/if}
+      {#each d.notes as n}<div class="aside-note"><Icon name="warn" size={18} /><p>{n}</p></div>{/each}
 
       {#if d.screenshots.length}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -252,6 +262,26 @@
 {/if}
 
 <style>
+  .aside-note {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin-top: 10px;
+    padding: 10px 18px;
+    border-radius: var(--radius-m);
+    background: var(--surface-container-low);
+    font-size: 13px;
+  }
+  .aside-note p {
+    flex: 1;
+    max-width: 78ch;
+  }
+  .aside-note strong {
+    font-weight: 600;
+  }
+  .aside-note :global(svg) {
+    flex: none;
+  }
   .care {
     display: flex;
     flex-wrap: wrap;

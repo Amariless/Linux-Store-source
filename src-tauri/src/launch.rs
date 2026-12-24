@@ -31,7 +31,7 @@ pub fn valid_desktop_id(s: &str) -> bool {
 
 /// Qué abrir para un paquete instalado (None si no tiene lanzador).
 pub fn resolve(source: &str, id: &str, launchable: Option<&str>) -> Option<Target> {
-    if source == "flatpak" {
+    if crate::model::is_flatpak(source) {
         return valid_flatpak_id(id).then(|| Target::Flatpak(id.to_string()));
     }
     if source == "snap" {

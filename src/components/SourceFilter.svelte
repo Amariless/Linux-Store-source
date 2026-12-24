@@ -3,7 +3,9 @@
   import { SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import type { SourceKind } from "../lib/api";
-  const available = $derived(store.env?.sources.filter((s) => s.available) ?? []);
+  /** `all`: también las quitadas en Ajustes (en Instaladas siguen estando). */
+  let { all = false }: { all?: boolean } = $props();
+  const available = $derived(store.env?.sources.filter((s) => s.available && (all || !store.isHidden(s.kind))) ?? []);
   function toggle(k: SourceKind) {
     store.sources = store.sources.includes(k) ? store.sources.filter((x) => x !== k) : [k];
   }

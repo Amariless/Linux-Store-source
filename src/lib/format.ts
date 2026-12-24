@@ -20,18 +20,23 @@ export function categoryLabel(id: string | null): string {
 }
 
 /** La distro primero, luego Flathub y luego snap. */
-export const SOURCE_ORDER: Record<SourceKind, number> = { pacman: 0, apt: 0, dnf: 0, zypper: 0, flatpak: 1, snap: 2 };
+export const SOURCE_ORDER: Record<SourceKind, number> = { pacman: 0, apt: 0, dnf: 0, zypper: 0, flatpak: 1, elementary: 2, snap: 3 };
 
 /** El gestor de paquetes de la propia distro. */
 export const isNative = (s: SourceKind) => SOURCE_ORDER[s] === 0;
 
-export const SOURCE_SHORT: Record<SourceKind, string> = {
+/** Sus apps las gestiona flatpak. */
+export const isFlatpak = (s: SourceKind | "itch") => s === "flatpak" || s === "elementary";
+
+export const SOURCE_SHORT: Record<SourceKind | "itch", string> = {
   pacman: "pacman",
   apt: "APT",
   dnf: "DNF",
   zypper: "zypper",
   flatpak: "Flathub",
+  elementary: "elementary",
   snap: "Snap",
+  itch: "itch.io",
 };
 
 export function bytes(n: number | null | undefined): string {

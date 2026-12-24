@@ -68,6 +68,7 @@
         add(r.repos, next);
         total = r.total;
         languages = r.languages;
+        counts = { active: r.active, abandoned: r.abandoned };
         day = r.date;
         more = (repos?.length ?? 0) < total;
       }
@@ -121,6 +122,12 @@
     store.ghInput = store.ghQuery = "";
     store.ghList = { category: null, order: "stars", signed: false, language: null, ...l };
   };
+  // AppImageHub: mismos proyectos y misma ficha, otra lista. Empieza por lo
+  // que sigue vivo; lo abandonado está en su propio apartado.
+  const hub = $derived(!!list?.hub && !searching);
+  const openHub = () => open({ hub: true, state: "active" });
+  let counts = $state({ active: 0, abandoned: 0 });
+  const sign = $derived(list?.signed ? "yes" : list?.unsigned ? "no" : "");
   const set = (l: Partial<GhList>) => list && (store.ghList = { ...list, ...l });
   function home() {
     store.ghInput = store.ghQuery = "";
@@ -152,9 +159,16 @@
     </span>
   </p>
 
+  {#if !store.isHidden("appimagehub")}
+    <div class="seg" role="group" aria-label={t("Lista")}>
+      <button class:on={!hub} aria-pressed={!hub} onclick={home}><Icon name="branch" size={16} />GitHub</button>
+      <button class:on={hub} aria-pressed={hub} onclick={openHub}><Icon name="box" size={16} />AppImageHub</button>
+    </div>
+  {/if}
+
   <div class="chips cats">
-    <button class="chip" class:on={!list && !searching} aria-pressed={!list && !searching} onclick={home}><Icon name="compass" size={16} />{t("Destacados")}</button>
-    <button class="chip" class:on={!!list && !list.category && !searching} aria-pressed={!!list && !list.category && !searching} onclick={() => open({})}><Icon name="grid" size={16} />{t("Todos")}</button>
+    {#if !hub}<button class="chip" class:on={!list && !searching} aria-pressed={!list && !searching} onclick={home}><Icon name="compass" size={16} />{t("Destacados")}</button>{/if}
+    <button class="chip" class:on={!!list && !list.category && !searching} aria-pressed={!!list && !list.category && !searching} onclick={() => (hub ? set({ category: null, language: null }) : open({}))}><Icon name="grid" size={16} />{t("Todos")}</button>
     {#each CATEGORIES as c}
       <button class="chip" class:on={list?.category === c.id && !searching} aria-pressed={list?.category === c.id && !searching} onclick={() => open({ ...(list ?? {}), language: null, category: c.id })}><Icon name={c.icon} size={16} />{t(c.label)}</button>
     {/each}
@@ -177,11 +191,21 @@
   {:else if list}
     <div class="head">
       <div>
-        <h1 class="page-title">{list.category ? categoryLabel(list.category) : t("Todos los proyectos")}</h1>
+        <h1 class="page-title">{list.category ? categoryLabel(list.category) : hub ? "AppImageHub" : t("Todos los proyectos")}</h1>
         <p class="muted">{#if repos}{tn(total, "{n} proyecto que se puede instalar aquí", "{n} proyectos que se pueden instalar aquí", { n: total.toLocaleString(i18n.locale) })}{:else}&nbsp;{/if}</p>
       </div>
       <div class="tools">
-        <button class="chip" class:on={list.signed} aria-pressed={list.signed} title={t("El proyecto publica una firma o un certificado de origen. Linux Store avisa de que existe, pero no la comprueba.")} onclick={() => set({ signed: !list.signed })}><Icon name="shield" size={16} />{t("Publican firma")}</button>
+        {#if hub}
+          <div class="seg" role="group" aria-label={t("Mantenimiento")}>
+            <button class:on={list.state === "active"} aria-pressed={list.state === "active"} onclick={() => set({ state: "active", language: null })}>{t("Con mantenimiento")}{#if repos}<span class="n">{counts.active.toLocaleString(i18n.locale)}</span>{/if}</button>
+            <button class:on={list.state === "abandoned"} aria-pressed={list.state === "abandoned"} onclick={() => set({ state: "abandoned", language: null })}>{t("Abandonados")}{#if repos}<span class="n">{counts.abandoned.toLocaleString(i18n.locale)}</span>{/if}</button>
+          </div>
+        {/if}
+        <select bind:value={() => sign, (v) => set({ signed: v === "yes", unsigned: v === "no" })} aria-label={t("Firma")} title={t("El proyecto publica una firma o un certificado de origen. Linux Store avisa de que existe, pero no la comprueba.")}>
+          <option value="">{t("Con y sin firma")}</option>
+          <option value="yes">{t("Con firma")}</option>
+          <option value="no">{t("Sin firma")}</option>
+        </select>
         <select bind:value={() => list.language, (v) => set({ language: v })} aria-label={t("Lenguaje")}>
           <option value={null}>{t("Todos los lenguajes")}</option>
           {#each langOptions as [l, n]}<option value={l}>{l} ({n})</option>{/each}
@@ -191,6 +215,13 @@
     </div>
   {/if}
 
+  {#if hub}
+    <p class="muted about">
+      {list?.state === "abandoned"
+        ? t("El autor los ha archivado o llevan más de dos años sin cambios. Pueden no abrirse en un sistema actual y sus fallos no se arreglan.")
+        : t("AppImageHub es la lista de la comunidad de AppImage. No revisa ni firma los programas: cada archivo viene del proyecto de su autor en GitHub.")}
+    </p>
+  {/if}
   {#if error}
     <div class="empty">
       <Icon name="warn" />
@@ -228,6 +259,49 @@
 {/if}
 
 <style>
+  .seg {
+    display: inline-flex;
+    margin-bottom: 14px;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--surface-container);
+  }
+  .tools .seg {
+    height: 32px;
+    margin: 0;
+    padding: 2px;
+    border-radius: 10px;
+  }
+  .seg button {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    height: 32px;
+    padding: 0 16px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--on-surface-variant);
+  }
+  .tools .seg button {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 8px;
+  }
+  .seg button.on {
+    background: var(--selected);
+    color: var(--on-selected);
+  }
+  .n {
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+  }
+  .about {
+    max-width: 82ch;
+    margin: -6px 0 18px;
+    font-size: 13px;
+  }
   .caution {
     display: flex;
     gap: 12px;

@@ -18,12 +18,13 @@
       <span class="name">{r.name}</span>
       <span class="owner">{r.owner}</span>
     </span>
-    {#if r.signed}<span class="seal" title={t("Publica una firma o un certificado de origen de sus archivos.")}><Icon name="shield" size={16} /><span class="sr-only">{t("Con firma")}</span></span>{/if}
   </span>
   <span class="summary">{r.description}</span>
   <span class="tags">
-    {#if r.archived}<span class="badge">{t("Archivado")}</span>{/if}
-    {#each r.kinds as k}<span class="badge ok">{KIND_SHORT[k] ?? k}</span>{/each}
+    {#if r.abandoned}<span class="badge warn" title={r.archived ? t("El autor ha archivado el proyecto: ya no recibe arreglos.") : t("Lleva más de dos años sin cambios ni versiones nuevas.")}>{t("Abandonado")}</span>{/if}
+    {#if r.signed}<span class="badge ok" title={t("Publica una firma o un certificado de origen de sus archivos.")}><Icon name="shield" size={12} />{t("Con firma")}</span>
+    {:else if r.kinds.length}<span class="badge" title={t("No hay forma de comprobar quién hizo sus archivos.")}>{t("Sin firma")}</span>{/if}
+    {#each r.kinds as k}<span class="badge">{KIND_SHORT[k] ?? k}</span>{/each}
     {#if r.flathub}<span class="badge flatpak">Flathub</span>{/if}
   </span>
   <span class="facts">
@@ -92,10 +93,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .seal {
-    align-self: start;
-    color: var(--secondary-text);
   }
   .summary {
     display: -webkit-box;

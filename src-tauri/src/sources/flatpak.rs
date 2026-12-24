@@ -1,6 +1,10 @@
 //! Flathub. Metadatos desde la API pública (https://flathub.org/api/v2);
 //! la instalación siempre con `flatpak` y el remoto `flathub` con su
 //! verificación GPG. Funciona igual en cualquier distro.
+//!
+//! Lo que no es propio de Flathub (comprobar el remoto, añadirlo, listar,
+//! quitar, actualizar) sirve para cualquier otro repositorio de Flatpak: cada
+//! uno es un `Remote` con su dirección y su clave (ver `elementary.rs`).
 
 use super::*;
 use crate::exec::{run_capture, run_capture_for, system_bin, valid_flatpak_id, CommandSpec, NETWORK_TIMEOUT};
@@ -10,20 +14,45 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-pub const REMOTE: &str = "flathub";
-pub const REMOTE_URL: &str = "https://dl.flathub.org/repo/";
+/// Un repositorio de Flatpak del que se instala. Todo es fijo: ni la dirección
+/// ni la clave salen de internet.
+pub struct Remote {
+    pub kind: SourceKind,
+    /// Nombre del remoto en `flatpak remotes`.
+    pub name: &'static str,
+    /// Como se le llama en los avisos.
+    pub title: &'static str,
+    /// Direcciones con las que se acepta (la primera es la de ahora).
+    pub urls: &'static [&'static str],
+    /// Descripción oficial del repositorio (dirección y clave).
+    pub repo_file: &'static str,
+    /// Huella de la clave con la que firma.
+    pub key: &'static str,
+}
+
+pub static FLATHUB: Remote = Remote {
+    kind: SourceKind::Flatpak,
+    name: "flathub",
+    title: "Flathub",
+    urls: &["https://dl.flathub.org/repo/"],
+    repo_file: "https://dl.flathub.org/repo/flathub.flatpakrepo",
+    key: "6E5C05D979C76DAF93C081354184DD4D907A7CAE",
+};
+
+impl Remote {
+    fn url_ok(&self, url: &str) -> bool {
+        self.urls.iter().any(|u| u.trim_end_matches('/') == url.trim_end_matches('/'))
+    }
+}
+
 const API: &str = "https://flathub.org/api/v2";
 
-/// Huella de la clave con la que Flathub firma su repositorio.
-pub const FLATHUB_KEY: &str = "6E5C05D979C76DAF93C081354184DD4D907A7CAE";
-/// Descripción oficial del repositorio (dirección y clave).
-pub const REPO_FILE: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
-
 pub struct Flatpak {
+    pub remote: &'static Remote,
     details: Mutex<HashMap<String, (Value, Value)>>,
 }
 
-fn repo_dir(scope: FlatpakScope) -> PathBuf {
+pub fn repo_dir(scope: FlatpakScope) -> PathBuf {
     match scope {
         FlatpakScope::System => std::env::var_os("FLATPAK_SYSTEM_DIR")
             .map(PathBuf::from)
@@ -36,24 +65,24 @@ fn repo_dir(scope: FlatpakScope) -> PathBuf {
     }
 }
 
-/// Comprueba la sección `[remote "flathub"]` del config de un repo OSTree.
+/// Comprueba la sección `[remote "…"]` del config de un repo OSTree.
 /// Devuelve Err(motivo) si no se puede instalar con seguridad.
-pub fn check_remote_config(config: &str) -> Result<(), String> {
+pub fn check_remote_config(config: &str, r: &Remote) -> Result<(), String> {
     let sections = parse_ini(config);
-    let Some((_, kv)) = sections.iter().find(|(s, _)| s == &format!("remote \"{REMOTE}\"")) else {
-        return Err(tr!("El remoto «flathub» no está configurado en esta instalación."));
+    let Some((_, kv)) = sections.iter().find(|(s, _)| s == &format!("remote \"{}\"", r.name)) else {
+        return Err(tr!("El remoto «{remote}» no está configurado en esta instalación.", remote = r.name));
     };
-    let url = kv.get("url").map(|s| s.trim_end_matches('/')).unwrap_or("");
-    if url != REMOTE_URL.trim_end_matches('/') {
-        return Err(tr!("El remoto «flathub» apunta a «{url}» en vez de {REMOTE_URL}.", url = url, REMOTE_URL = REMOTE_URL));
+    let url = kv.get("url").map(|s| s.as_str()).unwrap_or("");
+    if !r.url_ok(url) {
+        return Err(tr!("El remoto «{remote}» apunta a «{url}» en vez de {good}.", remote = r.name, url = url, good = r.urls[0]));
     }
     for key in ["gpg-verify", "gpg-verify-summary"] {
         if kv.get(key).and_then(|v| truthy(v)) == Some(false) {
-            return Err(tr!("El remoto «flathub» tiene {key}=false: no se verificarían las firmas.", key = key));
+            return Err(tr!("El remoto «{remote}» tiene {key}=false: no se verificarían las firmas.", remote = r.name, key = key));
         }
     }
     if kv.get("xa.disable").and_then(|v| truthy(v)) == Some(true) {
-        return Err(tr!("El remoto «flathub» está desactivado."));
+        return Err(tr!("El remoto «{remote}» está desactivado.", remote = r.name));
     }
     Ok(())
 }
@@ -75,51 +104,61 @@ pub fn flathub_state() -> Flathub {
         return Flathub::NoFlatpak;
     }
     let fp = Flatpak::new();
-    let scopes = [FlatpakScope::System, FlatpakScope::User];
-    if scopes.iter().any(|s| fp.verify_scope(*s).is_ok()) {
-        return Flathub::Ready;
+    if fp.ready_scope().is_some() {
+        Flathub::Ready
+    } else if fp.named() {
+        Flathub::Blocked
+    } else {
+        Flathub::NoRemote
     }
-    let section = format!("[remote \"{REMOTE}\"]");
-    let named = scopes.iter().any(|s| std::fs::read_to_string(repo_dir(*s).join("config")).is_ok_and(|c| c.lines().any(|l| l.trim() == section)));
-    if named { Flathub::Blocked } else { Flathub::NoRemote }
 }
 
-/// La descripción del repositorio es la de Flathub: su dirección y, sobre
+const SCOPES: [FlatpakScope; 2] = [FlatpakScope::System, FlatpakScope::User];
+
+/// La descripción del repositorio es la que se espera: su dirección y, sobre
 /// todo, su clave. Si la clave no es la conocida, no se añade.
-pub fn check_repo_file(text: &str) -> Result<(), String> {
+pub fn check_repo_file(text: &str, r: &Remote) -> Result<(), String> {
     let sections = parse_ini(text);
-    let kv = sections.iter().find(|(s, _)| s == "Flatpak Repo").map(|(_, kv)| kv).ok_or_else(|| tr!("El archivo de Flathub no tiene el formato esperado."))?;
-    let url = kv.get("Url").map(|u| u.trim_end_matches('/')).unwrap_or("");
-    if url != REMOTE_URL.trim_end_matches('/') {
-        return Err(tr!("El archivo de Flathub apunta a otra dirección: {url}", url = url));
+    let kv = sections.iter().find(|(s, _)| s == "Flatpak Repo").map(|(_, kv)| kv).ok_or_else(|| tr!("El archivo de {store} no tiene el formato esperado.", store = r.title))?;
+    let url = kv.get("Url").map(|u| u.as_str()).unwrap_or("");
+    if !r.url_ok(url) {
+        return Err(tr!("El archivo de {store} apunta a otra dirección: {url}", store = r.title, url = url));
     }
     let key = kv.get("GPGKey").and_then(|k| pgp::decode(k)).unwrap_or_default();
-    if pgp::key_fingerprints(&key) != [FLATHUB_KEY] {
-        return Err(tr!("La clave que ha enviado el servidor no es la de Flathub: no se añade."));
+    if pgp::key_fingerprints(&key) != [r.key] {
+        return Err(tr!("La clave que ha enviado el servidor no es la de {store}: no se añade.", store = r.title));
     }
     Ok(())
 }
 
-pub fn build_remote_add(bin: &str, file: &str) -> CommandSpec {
-    CommandSpec::new(bin, &["remote-add", "--user", "--if-not-exists", "--from", REMOTE, file])
+pub fn build_remote_add(bin: &str, r: &Remote, file: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["remote-add", "--user", "--if-not-exists", "--from", r.name, file])
 }
 
-/// Añade Flathub para este usuario (no hace falta ser administrador), solo si
-/// su clave es la conocida.
-pub fn add_flathub() -> Result<(), String> {
+/// Añade el repositorio para este usuario (no hace falta ser administrador),
+/// solo si su clave es la conocida. `probe`: en una instalación aparte, para
+/// preguntar por él sin tocar la del usuario.
+pub fn add_remote(r: &'static Remote, probe: Option<&std::path::Path>) -> Result<(), String> {
     let bin = system_bin("flatpak").ok_or_else(|| tr!("flatpak no está instalado"))?;
-    let body = http::get_bytes_from(REPO_FILE, REMOTE_URL, 64 * 1024)?;
+    let body = http::get_bytes_from(r.repo_file, r.repo_file, 64 * 1024)?;
     let text = String::from_utf8_lossy(&body);
-    check_repo_file(&text)?;
-    let file = crate::paths::cache_dir().join("flathub.flatpakrepo");
+    check_repo_file(&text, r)?;
+    let file = crate::paths::cache_dir().join(format!("{}{}.flatpakrepo", r.name, if probe.is_some() { "-consulta" } else { "" }));
     std::fs::write(&file, text.as_bytes()).map_err(|e| e.to_string())?;
-    let r = run_capture_for(&build_remote_add(&bin, &file.to_string_lossy()), NETWORK_TIMEOUT);
-    let _ = std::fs::remove_file(&file);
-    let (code, _, err) = r?;
-    if code != 0 {
-        return Err(tr!("No se pudo añadir Flathub: {e}", e = err.trim()));
+    let mut spec = build_remote_add(&bin, r, &file.to_string_lossy());
+    if let Some(dir) = probe {
+        spec = spec.env("FLATPAK_USER_DIR", dir.to_string_lossy());
     }
-    Flatpak::new().verify_scope(FlatpakScope::User).map(|_| ())
+    let out = run_capture_for(&spec, NETWORK_TIMEOUT);
+    let _ = std::fs::remove_file(&file);
+    let (code, _, err) = out?;
+    if code != 0 {
+        return Err(tr!("No se pudo añadir {store}: {e}", store = r.title, e = err.trim()));
+    }
+    if probe.is_some() {
+        return Ok(());
+    }
+    Flatpak::with(r).verify_scope(FlatpakScope::User).map(|_| ())
 }
 
 /// HTML sencillo de AppStream (<p>, <ul><li>) a párrafos de texto plano.
@@ -329,7 +368,7 @@ pub fn hit_to_entry(h: Hit) -> Option<AppEntry> {
         summary: h.summary.unwrap_or_default(),
         category: crate::appstream::main_category(&cats),
         icon: h.icon.filter(|i| http::host_allowed(i, http::API_HOSTS)),
-        repo: Some(REMOTE.into()),
+        repo: Some(FLATHUB.name.into()),
         desktop: h.kind.as_deref() != Some("console-application"),
         popularity: ((h.installs_last_month.unwrap_or(0.0) + 1.0).log10() / 6.0).clamp(0.0, 1.0),
         keywords: format!("{id} {keywords} {}", h.developer_name.unwrap_or_default()),
@@ -370,8 +409,8 @@ fn page_entries(p: Page) -> Vec<AppEntry> {
 // Sin --noninteractive: esa opción usa la transacción "silenciosa" de flatpak,
 // que no informa del progreso. Con -y y la salida en una tubería, flatpak
 // imprime una línea por cada cambio ("Installing 1/2… ███ 45%").
-pub fn build_install(bin: &str, scope: FlatpakScope, id: &str) -> CommandSpec {
-    CommandSpec::new(bin, &["install", scope.flag(), "-y", "--", REMOTE, id])
+pub fn build_install(bin: &str, scope: FlatpakScope, r: &Remote, id: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["install", scope.flag(), "-y", "--", r.name, id])
 }
 /// Instalar desde un .flatpakref: flatpak añade su repositorio con la clave
 /// GPG que trae y verifica todo con ella.
@@ -395,8 +434,8 @@ pub fn build_remove(bin: &str, scope: FlatpakScope, id: &str) -> CommandSpec {
     CommandSpec::new(bin, &["uninstall", scope.flag(), "-y", "--", id])
 }
 /// Los datos (~/.var/app) no se tocan: solo los borra --delete-data.
-pub fn build_repair(bin: &str, scope: FlatpakScope, id: &str) -> CommandSpec {
-    CommandSpec::new(bin, &["install", scope.flag(), "--reinstall", "-y", "--", REMOTE, id])
+pub fn build_repair(bin: &str, scope: FlatpakScope, r: &Remote, id: &str) -> CommandSpec {
+    CommandSpec::new(bin, &["install", scope.flag(), "--reinstall", "-y", "--", r.name, id])
 }
 pub fn build_update(bin: &str, scope: FlatpakScope, id: Option<&str>) -> CommandSpec {
     let mut c = CommandSpec::new(bin, &["update", scope.flag(), "-y"]);
@@ -414,11 +453,30 @@ impl Default for Flatpak {
 
 impl Flatpak {
     pub fn new() -> Self {
-        Flatpak { details: Mutex::new(HashMap::new()) }
+        Self::with(&FLATHUB)
+    }
+
+    pub fn with(remote: &'static Remote) -> Self {
+        Flatpak { remote, details: Mutex::new(HashMap::new()) }
+    }
+
+    /// Instalación en la que el remoto está y se verifica.
+    pub fn ready_scope(&self) -> Option<FlatpakScope> {
+        SCOPES.into_iter().find(|s| self.verify_scope(*s).is_ok())
+    }
+
+    /// Hay un remoto con ese nombre, sea o no de fiar.
+    pub fn named(&self) -> bool {
+        let section = format!("[remote \"{}\"]", self.remote.name);
+        SCOPES.iter().any(|s| std::fs::read_to_string(repo_dir(*s).join("config")).is_ok_and(|c| c.lines().any(|l| l.trim() == section)))
+    }
+
+    pub fn keyring(&self, scope: FlatpakScope) -> PathBuf {
+        repo_dir(scope).join(format!("{}.trustedkeys.gpg", self.remote.name))
     }
 
     /// Se busca cada vez: puede instalarse con la tienda abierta.
-    fn bin(&self) -> Result<String, String> {
+    pub fn bin(&self) -> Result<String, String> {
         system_bin("flatpak").ok_or_else(|| tr!("flatpak no está instalado"))
     }
 
@@ -426,11 +484,11 @@ impl Flatpak {
         let dir = repo_dir(scope);
         let cfg = std::fs::read_to_string(dir.join("config"))
             .map_err(|_| tr!("No hay instalación Flatpak de {a} configurada.", a = if scope == FlatpakScope::System { "sistema" } else { "usuario" }))?;
-        check_remote_config(&cfg)?;
-        let keyring = std::fs::read(dir.join(format!("{REMOTE}.trustedkeys.gpg"))).unwrap_or_default();
+        check_remote_config(&cfg, self.remote)?;
+        let keyring = std::fs::read(self.keyring(scope)).unwrap_or_default();
         let keys = pgp::key_fingerprints(&keyring);
         if keys.is_empty() {
-            return Err(tr!("No se encontró la clave GPG de Flathub para esta instalación: no se puede verificar."));
+            return Err(tr!("No se encontró la clave GPG de {store} para esta instalación: no se puede verificar.", store = self.remote.title));
         }
         Ok(keys)
     }
@@ -449,14 +507,42 @@ impl Flatpak {
         Ok(pair)
     }
 
-    fn installed_scope(&self, id: &str) -> Option<FlatpakScope> {
+    pub fn installed_scope(&self, id: &str) -> Option<FlatpakScope> {
         self.installed().ok()?.into_iter().find(|a| a.id == id).and_then(|a| a.scope.as_deref().and_then(FlatpakScope::parse))
+    }
+}
+
+impl Flatpak {
+    /// Flatpak no admite la misma app de dos repositorios a la vez.
+    pub fn check_free(&self, id: &str) -> Result<(), String> {
+        let (code, out, _) = run_capture(&CommandSpec::new(self.bin()?, &["list", "--app", "--columns=application,origin"]))?;
+        let other = out.lines().filter_map(|l| l.split_once('\t')).find(|(a, o)| a.trim() == id && o.trim() != self.remote.name);
+        match other.filter(|_| code == 0) {
+            Some((_, o)) => Err(tr!("Ya la tienes instalada desde el remoto «{remote}» de Flatpak. Desinstálala antes de instalarla desde aquí.", remote = o.trim())),
+            None => Ok(()),
+        }
+    }
+
+    pub fn origin(&self, scope: FlatpakScope) -> String {
+        if scope == FlatpakScope::System {
+            tr!("Remoto «{remote}» (sistema)", remote = self.remote.name)
+        } else {
+            tr!("Remoto «{remote}» (usuario)", remote = self.remote.name)
+        }
+    }
+
+    pub fn signing(&self, keys: &[String], scope: Option<FlatpakScope>) -> SigningInfo {
+        SigningInfo {
+            method: tr!("Commit OSTree firmado con GPG (verificado por flatpak)"),
+            keys: keys.iter().map(|k| pgp::pretty(k)).collect(),
+            detail: scope.map(|s| format!("Keyring: {}", self.keyring(s).display())),
+        }
     }
 }
 
 impl Source for Flatpak {
     fn kind(&self) -> SourceKind {
-        SourceKind::Flatpak
+        self.remote.kind
     }
 
     fn available(&self) -> bool {
@@ -517,7 +603,7 @@ impl Source for Flatpak {
         if code != 0 {
             return Err(err);
         }
-        Ok(parse_list(&out))
+        Ok(parse_list(&out, self.remote))
     }
 
     fn updates(&self) -> Result<(Vec<UpdateInfo>, Vec<String>), String> {
@@ -530,7 +616,7 @@ impl Source for Flatpak {
             }
             let spec = CommandSpec::new(
                 self.bin()?,
-                &["remote-ls", scope.flag(), "--updates", "--app", "--columns=application,version,download-size", REMOTE],
+                &["remote-ls", scope.flag(), "--updates", "--app", "--columns=application,version,download-size", self.remote.name],
             );
             match run_capture_for(&spec, NETWORK_TIMEOUT) {
                 Ok((0, out, _)) => {
@@ -542,7 +628,7 @@ impl Source for Flatpak {
                         }
                         let cur = installed.iter().find(|a| a.id == id && a.scope.as_deref() == Some(scope.as_str()));
                         ups.push(UpdateInfo {
-                            source: "flatpak".into(),
+                            source: self.remote.kind.as_str().into(),
                             id: id.into(),
                             name: cur.map(|c| c.name.clone()).unwrap_or_else(|| id.into()),
                             current: cur.map(|c| c.version.clone()).unwrap_or_default(),
@@ -571,7 +657,7 @@ impl Source for Flatpak {
             }
         }
         if !any {
-            problems.push(tr!("Ninguna instalación de Flatpak tiene el remoto Flathub verificado."));
+            problems.push(tr!("Ninguna instalación de Flatpak tiene el remoto {store} verificado.", store = self.remote.title));
         }
         VerifyReport::from_problems(problems, notes)
     }
@@ -609,12 +695,14 @@ impl Source for Flatpak {
             alternatives: vec![],
             borrowed_from: None,
             can_open: false,
+            ..Default::default()
         })
     }
 
     fn plan_install(&self, entry: &AppEntry, opts: &ActionOptions) -> Result<InstallPlan, String> {
         let scope = opts.scope.unwrap_or(FlatpakScope::System);
         let keys = self.verify_scope(scope)?;
+        self.check_free(&entry.id)?;
         let d = self.detail(entry)?;
         let (_, summary) = self.fetch_detail(&entry.id)?;
         let meta = summary.get("metadata").cloned().unwrap_or(Value::Null);
@@ -623,9 +711,9 @@ impl Source for Flatpak {
             warnings.push(tr!("El desarrollador no está verificado en Flathub (la app puede estar empaquetada por terceros)."));
         }
         let runtime = s(&meta, "runtime");
-        let mut packages = vec![PlanPackage { name: entry.id.clone(), version: d.entry.version.clone(), size: d.download_size, repo: Some(REMOTE.into()) }];
+        let mut packages = vec![PlanPackage { name: entry.id.clone(), version: d.entry.version.clone(), size: d.download_size, repo: Some(self.remote.name.into()) }];
         if !runtime.is_empty() {
-            packages.push(PlanPackage { name: tr!("{runtime} (runtime, si no está ya)", runtime = runtime), version: String::new(), size: None, repo: Some(REMOTE.into()) });
+            packages.push(PlanPackage { name: tr!("{runtime} (runtime, si no está ya)", runtime = runtime), version: String::new(), size: None, repo: Some(self.remote.name.into()) });
         }
         Ok(InstallPlan {
             source: "flatpak".into(),
@@ -633,13 +721,9 @@ impl Source for Flatpak {
             id: entry.id.clone(),
             name: entry.name.clone(),
             version: d.entry.version.clone(),
-            origin: if scope == FlatpakScope::System { tr!("Remoto «{remote}» (sistema)", remote = REMOTE) } else { tr!("Remoto «{remote}» (usuario)", remote = REMOTE) },
-            origin_url: Some(REMOTE_URL.into()),
-            signing: SigningInfo {
-                method: tr!("Commit OSTree firmado con GPG (verificado por flatpak)"),
-                keys: keys.iter().map(|k| pgp::pretty(k)).collect(),
-                detail: Some(format!("Keyring: {}", repo_dir(scope).join(format!("{REMOTE}.trustedkeys.gpg")).display())),
-            },
+            origin: self.origin(scope),
+            origin_url: Some(self.remote.urls[0].into()),
+            signing: self.signing(&keys, Some(scope)),
             download_size: d.download_size,
             installed_size: d.installed_size,
             packages,
@@ -657,7 +741,7 @@ impl Source for Flatpak {
             return Err(tr!("App-id no válido: {a}", a = entry.id));
         }
         let scope = opts.scope.unwrap_or(FlatpakScope::System);
-        Ok(vec![build_install(&self.bin()?, scope, &entry.id)])
+        Ok(vec![build_install(&self.bin()?, scope, self.remote, &entry.id)])
     }
 
     fn remove_steps(&self, id: &str, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
@@ -674,7 +758,7 @@ impl Source for Flatpak {
             return Err(tr!("App-id no válido: {id}", id = id));
         }
         let scope = opts.scope.or_else(|| self.installed_scope(id)).unwrap_or(FlatpakScope::System);
-        Ok(vec![build_repair(&self.bin()?, scope, id)])
+        Ok(vec![build_repair(&self.bin()?, scope, self.remote, id)])
     }
 
     fn update_steps(&self, id: Option<&str>, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String> {
@@ -734,15 +818,21 @@ fn abandoned(options: &str) -> Option<String> {
     (!reason.contains(",eol-rebase=")).then(|| reason.trim().to_string())
 }
 
-pub fn parse_list(out: &str) -> Vec<InstalledApp> {
+/// Lo instalado que viene de `r`. Lo que no es de ningún repositorio con
+/// tienda propia (otro remoto, un .flatpak suelto) cuenta como de Flathub.
+pub fn parse_list(out: &str, r: &Remote) -> Vec<InstalledApp> {
     out.lines()
         .filter_map(|l| {
             let t: Vec<&str> = l.split('\t').map(|x| x.trim()).collect();
             if t.len() < 4 || !valid_flatpak_id(t[0]) {
                 return None;
             }
+            let own = [&super::elementary::ELEMENTARY].into_iter().find(|o| t.get(4) == Some(&o.name)).map_or(FLATHUB.kind, |o| o.kind);
+            if own != r.kind {
+                return None;
+            }
             Some(InstalledApp {
-                source: "flatpak".into(),
+                source: r.kind.as_str().into(),
                 id: t[0].into(),
                 name: if t[1].is_empty() { t[0].into() } else { t[1].into() },
                 version: t[2].into(),
@@ -766,31 +856,31 @@ mod tests {
     #[test]
     fn archivo_de_flathub() {
         let ok = include_str!("../../tests/salidas/flathub.flatpakrepo");
-        assert_eq!(check_repo_file(ok), Ok(()));
-        assert!(check_repo_file(&ok.replace("https://dl.flathub.org/", "https://example.org/")).is_err());
+        assert_eq!(check_repo_file(ok, &FLATHUB), Ok(()));
+        assert!(check_repo_file(&ok.replace("https://dl.flathub.org/", "https://example.org/"), &FLATHUB).is_err());
         // Otra clave, o ninguna: no se añade.
-        assert!(check_repo_file(&ok.replace("GPGKey=mQINBFlD2sABEADs", "GPGKey=mQINBFlD2sABEADt")).is_err());
-        assert!(check_repo_file(&ok.replace("GPGKey=", "X=")).is_err());
-        assert_eq!(build_remote_add("flatpak", "/x").args, ["remote-add", "--user", "--if-not-exists", "--from", "flathub", "/x"]);
+        assert!(check_repo_file(&ok.replace("GPGKey=mQINBFlD2sABEADs", "GPGKey=mQINBFlD2sABEADt"), &FLATHUB).is_err());
+        assert!(check_repo_file(&ok.replace("GPGKey=", "X="), &FLATHUB).is_err());
+        assert_eq!(build_remote_add("flatpak", &FLATHUB, "/x").args, ["remote-add", "--user", "--if-not-exists", "--from", "flathub", "/x"]);
     }
 
     #[test]
     fn config_remoto() {
-        assert!(check_remote_config(OK).is_ok());
+        assert!(check_remote_config(OK, &FLATHUB).is_ok());
         // Sin claves gpg-verify explícitas: por defecto flatpak verifica.
-        assert!(check_remote_config("[remote \"flathub\"]\nurl=https://dl.flathub.org/repo\n").is_ok());
-        assert!(check_remote_config(&OK.replace("gpg-verify=true", "gpg-verify=false")).is_err());
-        assert!(check_remote_config(&OK.replace("gpg-verify-summary=true", "gpg-verify-summary=false")).is_err());
-        assert!(check_remote_config(&OK.replace("https://dl.flathub.org/repo/", "http://dl.flathub.org/repo/")).is_err());
-        assert!(check_remote_config(&OK.replace("https://dl.flathub.org/repo/", "https://evil.example/repo/")).is_err());
-        assert!(check_remote_config("[core]\nrepo_version=1\n").is_err());
-        assert!(check_remote_config(&format!("{OK}xa.disable=true\n")).is_err());
+        assert!(check_remote_config("[remote \"flathub\"]\nurl=https://dl.flathub.org/repo\n", &FLATHUB).is_ok());
+        assert!(check_remote_config(&OK.replace("gpg-verify=true", "gpg-verify=false"), &FLATHUB).is_err());
+        assert!(check_remote_config(&OK.replace("gpg-verify-summary=true", "gpg-verify-summary=false"), &FLATHUB).is_err());
+        assert!(check_remote_config(&OK.replace("https://dl.flathub.org/repo/", "http://dl.flathub.org/repo/"), &FLATHUB).is_err());
+        assert!(check_remote_config(&OK.replace("https://dl.flathub.org/repo/", "https://evil.example/repo/"), &FLATHUB).is_err());
+        assert!(check_remote_config("[core]\nrepo_version=1\n", &FLATHUB).is_err());
+        assert!(check_remote_config(&format!("{OK}xa.disable=true\n"), &FLATHUB).is_err());
     }
 
     #[test]
     fn comandos_fijos() {
         assert_eq!(
-            build_install("/usr/bin/flatpak", FlatpakScope::System, "org.gimp.GIMP").argv(),
+            build_install("/usr/bin/flatpak", FlatpakScope::System, &FLATHUB, "org.gimp.GIMP").argv(),
             vec!["/usr/bin/flatpak", "install", "--system", "-y", "--", "flathub", "org.gimp.GIMP"]
         );
         assert_eq!(
@@ -805,7 +895,7 @@ mod tests {
             vec!["/usr/bin/flatpak", "update", "--system", "-y"]
         );
         // Flatpak gestiona su propio polkit: nunca pasa por pkexec.
-        assert!(!build_install("/usr/bin/flatpak", FlatpakScope::System, "org.a.B").privileged);
+        assert!(!build_install("/usr/bin/flatpak", FlatpakScope::System, &FLATHUB, "org.a.B").privileged);
     }
 
     #[test]
@@ -854,12 +944,12 @@ mod tests {
 
     #[test]
     fn lista_instaladas() {
-        let v = parse_list("app.zen_browser.zen\tZen\t1.24\tsystem\tflathub\t440,7\u{a0}MB\nbasura\n");
+        let v = parse_list("app.zen_browser.zen\tZen\t1.24\tsystem\tflathub\t440,7\u{a0}MB\nbasura\norg.x.Y\tY\t1\tuser\tappcenter\t1 MB\n", &FLATHUB);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].size, Some(440_700_000));
         assert_eq!(v[0].scope.as_deref(), Some("system"));
         assert_eq!(v[0].eol, None);
-        let l = |o: &str| parse_list(&format!("org.a.B\tB\t1\tuser\tflathub\t1 MB\t{o}\n"))[0].eol.clone();
+        let l = |o: &str| parse_list(&format!("org.a.B\tB\t1\tuser\tflathub\t1 MB\t{o}\n"), &FLATHUB)[0].eol.clone();
         assert_eq!(l("user,current,eol=No longer maintained, sorry.").as_deref(), Some("No longer maintained, sorry."));
         assert_eq!(l("user,current,eol=Renamed.,eol-rebase=app/org.b.C/x86_64/stable"), None);
         assert_eq!(l("user,current"), None);

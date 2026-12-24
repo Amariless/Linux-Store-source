@@ -3,6 +3,7 @@
 
 pub mod apt;
 pub mod dnf;
+pub mod elementary;
 pub mod flatpak;
 pub mod pacman;
 pub mod snap;
@@ -54,6 +55,24 @@ pub trait Source: Send + Sync {
     /// Revisa que la fuente exige firmas. Si `ok` es false, no se instala nada.
     fn verify(&self) -> VerifyReport;
     fn detail(&self, entry: &AppEntry) -> Result<AppDetail, String>;
+    /// Quién firma lo que se instala desde aquí, para la ficha.
+    fn trust(&self) -> Trust {
+        let r = self.verify();
+        if !r.ok {
+            return Trust { level: "bad".into(), title: tr!("No se pueden comprobar las firmas"), text: r.problems.join(" "), keys: vec![] };
+        }
+        let (title, text) = match self.kind() {
+            SourceKind::Flatpak => (tr!("Firmada por Flathub"), tr!("Flatpak comprueba la firma antes de instalar. Si alguien cambia un archivo por el camino, no se instala.")),
+            SourceKind::Elementary => (tr!("Firmada por elementary"), tr!("elementary revisa cada app antes de publicarla y Flatpak comprueba la firma al instalar.")),
+            SourceKind::Snap => (tr!("Firmada por la Snap Store"), tr!("snapd comprueba la firma de Canonical antes de instalar.")),
+            _ => (tr!("Firmada por tu distribución"), tr!("El gestor de paquetes comprueba la firma antes de instalar. Si alguien cambia un archivo por el camino, no se instala.")),
+        };
+        Trust { level: "ok".into(), title, text, keys: vec![] }
+    }
+    /// Deja lista la fuente para instalar (añadir su repositorio, si falta).
+    fn prepare(&self) -> Result<(), String> {
+        Ok(())
+    }
     fn plan_install(&self, entry: &AppEntry, opts: &ActionOptions) -> Result<InstallPlan, String>;
     fn install_steps(&self, entry: &AppEntry, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
     fn remove_steps(&self, id: &str, opts: &ActionOptions) -> Result<Vec<CommandSpec>, String>;
@@ -251,6 +270,10 @@ pub fn enrich(e: &mut AppEntry, c: &Component) {
         homepage: c.homepage.clone(),
         license: c.license.clone(),
         developer: c.developer.clone(),
+        price: c.price,
+        donate: c.donate.clone(),
+        runtime: c.runtime.clone(),
+        year: c.year,
     };
     e.extra = serde_json::to_string(&extra).ok();
 }

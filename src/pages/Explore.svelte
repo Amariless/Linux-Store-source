@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
   import { api, type AppEntry, type SortOrder } from "../lib/api";
-  import { CATEGORIES, categoryLabel, isNative } from "../lib/format";
+  import { CATEGORIES, categoryLabel } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import CardGrid from "../components/CardGrid.svelte";
   import Icon from "../components/Icon.svelte";
@@ -89,14 +89,13 @@
   }
 
   const searching = $derived(store.query.trim() !== "");
-  const distro = $derived(store.env?.distro.name ?? "Linux");
 </script>
 
 <div class="page browse" class:hidden={searching} bind:this={page} onscroll={onScroll} inert={searching}>
   <section class="hero">
     <div>
       <h1 class="page-title">{t("Explorar")}</h1>
-      <p class="muted">{!store.available.some(isNative) ? t("Apps de Flathub, con firmas verificadas.") : store.available.includes("flatpak") ? t("Apps de los repositorios oficiales de {distro} y de Flathub, con firmas verificadas.", { distro }) : t("Apps de los repositorios oficiales de {distro}, con firmas verificadas.", { distro })}</p>
+      <p class="muted">{t("Todo lo que sale aquí va firmado, y la firma se comprueba al instalar.")}</p>
     </div>
     <SourceFilter />
   </section>

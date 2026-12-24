@@ -35,6 +35,9 @@ pub struct CommandSpec {
     /// Variables de entorno fijas para el proceso privilegiado (pkexec borra
     /// el entorno; se pasan vía `/usr/bin/env CLAVE=valor`).
     pub root_env: Vec<(&'static str, &'static str)>,
+    /// Variables fijas para un proceso sin privilegios (la carpeta en la que
+    /// trabaja flatpak al hacer una consulta).
+    pub user_env: Vec<(&'static str, String)>,
     /// Limpieza final: si falla, la tarea sigue dándose por buena.
     pub optional: bool,
 }
@@ -46,8 +49,14 @@ impl CommandSpec {
             args: args.iter().map(|s| s.to_string()).collect(),
             privileged: false,
             root_env: vec![],
+            user_env: vec![],
             optional: false,
         }
+    }
+
+    pub fn env(mut self, k: &'static str, v: impl Into<String>) -> Self {
+        self.user_env.push((k, v.into()));
+        self
     }
 
     pub fn optional(mut self) -> Self {
@@ -96,6 +105,9 @@ impl CommandSpec {
             if let Some(v) = crate::launch::system_env(k) {
                 c.env(k, v);
             }
+        }
+        for (k, v) in &self.user_env {
+            c.env(k, v);
         }
         c.stdin(Stdio::null());
         c

@@ -1,13 +1,14 @@
 <script lang="ts">
   import { i18n, t, tn, tk } from "../lib/i18n.svelte";
   import { fade, fly } from "svelte/transition";
-  import { api, type GhAsset, type GhKind, type GhLink, type GhProject, type GhSignal } from "../lib/api";
+  import { api, type GhAsset, type GhKind, type GhLink, type GhProject, type GhSignal, type Trust } from "../lib/api";
   import { bytes, date } from "../lib/format";
   import { compact, langColor, loadColors } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
   import Readme from "./Readme.svelte";
+  import TrustCard from "./TrustCard.svelte";
 
   let { name }: { name: string } = $props();
   let p = $state.raw<GhProject | null>(null);
@@ -29,6 +30,13 @@
   }
   load();
   loadColors();
+
+  const trust = $derived.by<Trust>(() => {
+    const r = p?.repo;
+    if (r?.attested) return { level: "ok", title: t("Con certificado de origen de GitHub"), text: t("GitHub guarda constancia de que sus archivos se hicieron con el código de este proyecto. Al descargar uno se mira si tiene el suyo."), keys: [] };
+    if (r?.signed) return { level: "ok", title: t("El autor firma sus archivos"), text: t("Publica una firma junto a cada descarga. Linux Store la ve, pero no tiene una clave de confianza con la que comprobarla por ti."), keys: [] };
+    return { level: "warn", title: t("Sin firma"), text: t("No hay forma de comprobar quién hizo sus archivos. Instálalo solo si confías en el autor."), keys: [] };
+  });
 
   const fits = (a: GhAsset) => !a.why;
   /** La última estable con algo para este equipo; si no hay, la última. */
@@ -132,6 +140,11 @@
         </div>
         <button class="btn outlined" onclick={() => p && store.openLink(p.repo.url)}><Icon name="external" />{t("Ver en GitHub")}</button>
       </div>
+
+      {#if p.repo.abandoned}
+        <TrustCard trust={{ level: "bad", title: t("Proyecto abandonado"), text: p.repo.archived ? t("El autor lo ha archivado. Los fallos de seguridad que aparezcan ya no se arreglarán.") : t("Lleva más de dos años sin cambios ni versiones nuevas. Los fallos de seguridad que aparezcan quizá no se arreglen."), keys: [] }} />
+      {/if}
+      {#if p.releases.length}<TrustCard {trust} />{/if}
 
       <div class="body">
         <div class="main">

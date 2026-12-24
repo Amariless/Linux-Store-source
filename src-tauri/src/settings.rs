@@ -24,6 +24,10 @@ pub struct Settings {
     /// hubiera no la ve.
     #[serde(default = "yes")]
     pub welcomed: bool,
+    /// Tiendas que no se enseñan: fuentes («flatpak», «snap»…) y pestañas
+    /// («github», «appimagehub», «itch»). Lo instalado desde ellas se queda.
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -36,7 +40,7 @@ fn default_scope() -> FlatpakScope {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), theme: Default::default(), welcomed: true }
+        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), theme: Default::default(), welcomed: true, hidden: vec![] }
     }
 }
 

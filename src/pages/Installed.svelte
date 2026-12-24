@@ -2,12 +2,15 @@
   import { slide } from "svelte/transition";
   import { t, tn } from "../lib/i18n.svelte";
   import { api, type InstalledApp, type LocalApp, type Orphan, type SourceKind } from "../lib/api";
-  import { bytes, SOURCE_SHORT } from "../lib/format";
+  import { bytes, isFlatpak, SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import AppIcon from "../components/AppIcon.svelte";
   import Icon from "../components/Icon.svelte";
   import LocalRemoveDialog from "../components/LocalRemoveDialog.svelte";
   import SourceFilter from "../components/SourceFilter.svelte";
+  import ItchGames from "../../itch/ui/Games.svelte";
+  import ItchSafe from "../../itch/ui/Safe.svelte";
+  import { itch } from "../../itch/ui/itch.svelte";
 
   /** Lo instalado de cada fuente, según va contestando. */
   let bySource = $state.raw<Partial<Record<SourceKind, InstalledApp[]>>>({});
@@ -55,12 +58,14 @@
 
   const shown = $derived.by(() => {
     const v = (apps ?? []).filter(
-      (a) => (store.sources.length === 0 || store.sources.includes(a.source)) && (!onlyApps || a.icon || a.source === "flatpak") && match(a.name, a.id),
+      (a) => (store.sources.length === 0 || store.sources.includes(a.source)) && (!onlyApps || a.icon || isFlatpak(a.source)) && match(a.name, a.id),
     );
     return order === "size" ? v.sort((a, b) => (b.size ?? 0) - (a.size ?? 0)) : v;
   });
   // Tus apps no son de ninguna fuente: se ocultan si se filtra por una.
   const mine = $derived(store.sources.length ? [] : local.filter((a) => match(a.name, a.path)));
+
+  const games = $derived(store.sources.length ? [] : itch.games.filter((g) => match(g.title, g.author)).sort((a, b) => (order === "size" ? b.size - a.size : a.title.localeCompare(b.title))));
 
   async function openLocal(a: LocalApp) {
     try {
@@ -126,7 +131,7 @@
       {#if apps}<p class="muted">{t("{shown} de {total} instaladas", { shown: shown.length, total: apps.length })}{local.length ? ` · ${tn(local.length, "{n} tuya", "{n} tuyas")}` : ""}</p>{/if}
     </div>
     <div class="filters">
-      <SourceFilter />
+      <SourceFilter all />
       <button class="chip" class:on={onlyApps} aria-pressed={onlyApps} onclick={() => (onlyApps = !onlyApps)}><Icon name="monitor" size={16} />{t("Solo apps")}</button>
       <div class="seg" role="group" aria-label={t("Ordenar")}>
         <button class:on={order === "name"} aria-pressed={order === "name"} onclick={() => (order = "name")}>{t("Nombre")}</button>
@@ -153,7 +158,7 @@
     <div class="list">
       {#each Array(8) as _}<div class="row card"><div class="skeleton" style="width:44px;height:44px;border-radius:12px"></div><div class="skeleton" style="height:14px;width:30%"></div></div>{/each}
     </div>
-  {:else if shown.length === 0 && mine.length === 0 && !waiting.length}
+  {:else if shown.length === 0 && mine.length === 0 && games.length === 0 && !waiting.length}
     <div class="empty"><Icon name="grid" /><p>{t("Nada que mostrar con estos filtros.")}</p></div>
   {:else}
     {#if mine.length}
@@ -193,6 +198,12 @@
         </div>
         </div>
         {/if}
+      </section>
+    {/if}
+    {#if games.length}
+      <section class="mine">
+        {@render fold("itch", t("Juegos de itch.io"), games.length)}
+        {#if !folded.itch}<div transition:slide={{ duration: 220 }}><ItchSafe quiet><ItchGames {games} /></ItchSafe></div>{/if}
       </section>
     {/if}
     {#if gone.length && !store.sources.length}

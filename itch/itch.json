@@ -1,0 +1,29 @@
+{
+  "_": "Todo lo de itch.io que puede cambiar con el tiempo. Se incluye al compilar; ~/.config/linux-store/itch.json, si existe, cambia los valores que traiga sin compilar nada. Explicado en itch/LEEME.md.",
+  "site": "https://itch.io",
+  "butler": {
+    "base": "https://broth.itch.zone/butler",
+    "version": "15.32.0",
+    "sha256": {
+      "linux-amd64": "2335971394ef6596f95ded0833e85ee28755e13761716ef4c91d6b11f69162f5",
+      "linux-arm64": "4f2da37785fd9cbc15052427490e4e4f5cd735a019f21554d6273fa9a3490152"
+    },
+    "methods": [
+      "Version.Get", "Profile.List", "Profile.LoginWithAPIKey", "Profile.LoginWithOAuthCode", "Profile.Forget",
+      "Search.Games", "Fetch.ProfileOwnedKeys", "Fetch.Cave", "Install.GetUploads", "Install.PlanUpload",
+      "Install.Locations.List", "Install.Locations.Add", "Install.Queue", "Install.Perform", "Install.Cancel",
+      "Launch.GetTargets", "CheckUpdate", "Uninstall.Perform"
+    ]
+  },
+  "oauth": {
+    "client_id": "",
+    "authorize": "https://itch.io/user/oauth",
+    "scope": "itch",
+    "redirect_path": "/itch"
+  },
+  "keys_page": "https://itch.io/user/settings/api-keys",
+  "register_page": "https://itch.io/register",
+  "orders": ["", "new-and-popular", "top-rated", "top-sellers", "newest"],
+  "prices": ["", "free", "on-sale", "5-dollars-or-less"],
+  "genres": ["action", "adventure", "card-game", "educational", "fighting", "interactive-fiction", "platformer", "puzzle", "racing", "rhythm", "rpg", "shooter", "simulation", "sports", "strategy", "survival", "visual-novel", "other"]
+}

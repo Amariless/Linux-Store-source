@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "types": ["svelte"]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte"]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "itch/**/*.ts", "itch/**/*.svelte"]
 }

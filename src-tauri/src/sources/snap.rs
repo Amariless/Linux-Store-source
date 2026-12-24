@@ -197,6 +197,7 @@ fn entry(i: Item, cat: Option<&str>) -> AppEntry {
         homepage: https(&i.website),
         license: Some(i.license).filter(|l| !l.is_empty() && l != "unset"),
         developer: Some(i.publisher.display_name).filter(|d| !d.is_empty()),
+        ..Default::default()
     };
     AppEntry {
         source: "snap".into(),

@@ -207,6 +207,7 @@ fn component(d: Doc, h: &Header, lang: Option<&str>) -> Option<Component> {
         developer: d.developer.map(|x| x.name).or(d.developer_name).and_then(|n| pick(&n, lang).0.cloned()),
         origin: h.origin.clone(),
         launchable: d.launchable.get("desktop-id").and_then(|v| v.iter().find(|l| l.ends_with(".desktop"))).cloned(),
+        ..Default::default()
     })
 }
 

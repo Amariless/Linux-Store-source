@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, type Settings, type VerifyReport } from "../lib/api";
+  import { slide } from "svelte/transition";
+  import { api, type Settings, type StoreId, type VerifyReport } from "../lib/api";
   import { SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import { i18n, t } from "../lib/i18n.svelte";
@@ -28,6 +29,26 @@
     }
   }
 
+  // ---------- Tiendas que se enseñan ----------
+  /** Tienda que se va a quitar: antes se dice qué pasa con lo instalado. */
+  let hiding = $state<StoreId | null>(null);
+  const OTHERS: { id: StoreId; label: string; about: string }[] = $derived([
+    { id: "github", label: t("Proyectos de GitHub"), about: t("Sin revisar y casi siempre sin firma: se avisa antes de instalar.") },
+    { id: "appimagehub", label: "AppImageHub", about: t("Lista de AppImage de la comunidad. Sale dentro de la pestaña GitHub.") },
+    { id: "itch", label: "itch.io", about: t("Juegos independientes. Sin firma: se abren aislados del resto del equipo.") },
+  ]);
+  const visible = $derived([...(store.env?.sources ?? []).filter((s) => s.available).map((s) => s.kind as StoreId), ...OTHERS.map((o) => o.id)].filter((s) => !store.isHidden(s)));
+  function toggle(s: StoreId) {
+    if (store.isHidden(s)) store.setHidden(s, false);
+    else hiding = hiding === s ? null : s;
+  }
+  const kept = (s: StoreId) =>
+    s === "github" || s === "appimagehub"
+      ? t("No se borra nada: los programas que instalaste desde ahí siguen en tu menú y en Instaladas, y se siguen avisando sus versiones nuevas.")
+      : s === "itch"
+        ? t("No se borra nada: tus juegos siguen en Instaladas, y desde ahí se abren y se desinstalan.")
+        : t("No se borra nada: los programas que instalaste desde ahí siguen en Instaladas, y se siguen abriendo, actualizando y desinstalando igual.");
+
   // Los avisos de cada fuente vienen en el idioma anterior.
   const relabel = async () => (reports = await api.verify());
   const MODES = $derived<{ id: Settings["performance"]; label: string }[]>([
@@ -36,6 +57,23 @@
     { id: "full", label: t("Completo") },
   ]);
 </script>
+
+{#snippet show(s: StoreId, label: string)}
+  {@const on = !store.isHidden(s)}
+  {@const last = on && visible.length === 1}
+  <input type="checkbox" checked={on} disabled={last} title={last ? t("Tiene que quedar al menos una.") : t("Mostrar {name}", { name: label })} aria-label={t("Mostrar {name}", { name: label })} onclick={(e) => (e.preventDefault(), toggle(s))} />
+{/snippet}
+{#snippet confirm(s: StoreId)}
+  {#if hiding === s}
+    <div class="hide" transition:slide={{ duration: 180 }}>
+      <p>{t("Dejará de salir en la tienda y en las búsquedas.")} {kept(s)}</p>
+      <div class="two">
+        <button class="btn small text" onclick={() => (hiding = null)}>{t("Cancelar")}</button>
+        <button class="btn small tonal" onclick={() => (store.setHidden(s, true), (hiding = null))}>{t("Quitar de la tienda")}</button>
+      </div>
+    </div>
+  {/if}
+{/snippet}
 
 <Modal onclose={close} width={560}>
   <h2 class="selectable">Linux Store <span class="ver">{store.env?.version}</span></h2>
@@ -47,13 +85,15 @@
   <h3 id="theme-h">{t("Tema")}</h3>
   <ThemePicker labelledby="theme-h" />
 
-  <h3>{t("Fuentes y verificación de firmas")}</h3>
+  <h3>{t("Tiendas")}</h3>
+  <p class="muted small gap">{t("Desmarca las que no quieras ver. De las que se instalan con firma se comprueba aquí que se exija.")}</p>
   {#if store.env?.distro.immutable}<p class="muted small gap">{t("El sistema de {distro} es de solo lectura: aquí las apps se instalan con Flatpak, no con el gestor de la distro.", { distro: store.env.distro.name })}</p>{/if}
   <div class="sources">
     {#each store.env?.sources ?? [] as s}
       {@const r = reports?.[s.kind]}
       <div class="src card">
         <div class="shead">
+          {#if s.available}{@render show(s.kind, s.label)}{/if}
           <span class="badge {s.kind}">{SOURCE_SHORT[s.kind]}</span>
           <span class="label">{s.label}</span>
           {#if !s.available}<span class="muted small">{t("no instalado")}</span>
@@ -71,6 +111,18 @@
           {#each r.problems as p}<p class="bad small">{p}</p>{/each}
           {#each r.notes as n}<p class="muted small">{n}</p>{/each}
         {/if}
+        {@render confirm(s.kind)}
+      </div>
+    {/each}
+    {#each OTHERS as o (o.id)}
+      <div class="src card">
+        <div class="shead">
+          {@render show(o.id, o.label)}
+          <span class="label">{o.label}</span>
+          <span class="muted small">{t("Sin firma")}</span>
+        </div>
+        <p class="muted small">{o.about}</p>
+        {@render confirm(o.id)}
       </div>
     {/each}
   </div>
@@ -101,7 +153,7 @@
   <p class="muted small">{store.env?.light ? t("Modo ligero activo: sin animaciones y con menos apps en la portada, para equipos modestos.") : t("El modo ligero quita las animaciones y reduce la memoria. En automático se activa con dos núcleos o menos de 4 GB. La memoria baja al volver a abrir la app.")}</p>
 
   <h3>{t("Privacidad")}</h3>
-  <p class="muted small">{t("Sin telemetría, sin cuentas y sin cookies. Solo se contacta con flathub.org (metadatos), odrs.gnome.org (valoraciones, si están activadas), github.com (versiones nuevas de Linux Store) y los servidores de imágenes del catálogo, siempre por HTTPS y a través del backend.")}</p>
+  <p class="muted small">{t("Sin telemetría y sin cookies. Solo se contacta con flathub.org y flatpak.elementaryos.org (metadatos), odrs.gnome.org (valoraciones, si están activadas), github.com (su pestaña y las versiones nuevas de Linux Store), itch.io (solo al abrir su pestaña o si tienes juegos suyos) y los servidores de imágenes del catálogo, siempre por HTTPS y a través del backend. La única cuenta que se puede usar es la de itch.io, y solo si entras en ella.")}</p>
 
   <h3>{t("Acerca de")}</h3>
   <p class="muted small selectable">{t("Icono: emoji «package» de Twemoji (github.com/jdecked/twemoji), © Twitter, Inc. y otros colaboradores, con licencia CC BY 4.0. Cambio: ensanchado un 11 %.")}</p>
@@ -139,6 +191,26 @@
     display: flex;
     gap: 10px;
     align-items: center;
+  }
+  .shead input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--primary);
+  }
+  .hide {
+    margin-top: 6px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-container-high);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .two {
+    display: flex;
+    justify-content: end;
+    gap: 6px;
+    margin-top: 8px;
   }
   .label {
     flex: 1;

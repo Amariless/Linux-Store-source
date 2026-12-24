@@ -2,10 +2,13 @@
   import { t, tn } from "../lib/i18n.svelte";
   import { slide } from "svelte/transition";
   import { api, type GhUpdate, type SourceKind, type UpdateInfo } from "../lib/api";
-  import { bytes, date, SOURCE_SHORT } from "../lib/format";
+  import { bytes, date, isFlatpak, SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import AppIcon from "../components/AppIcon.svelte";
   import Icon from "../components/Icon.svelte";
+  import ItchUpdates from "../../itch/ui/Updates.svelte";
+  import ItchSafe from "../../itch/ui/Safe.svelte";
+  import { itch } from "../../itch/ui/itch.svelte";
 
   const report = $derived(store.updates);
   const loading = $derived(store.updatesLoading);
@@ -34,8 +37,8 @@
   let folded = $state<Record<string, boolean>>(JSON.parse(localStorage.getItem("updates-folded") ?? "{}"));
   $effect(() => localStorage.setItem("updates-folded", JSON.stringify(folded)));
 
-  const count = $derived((report?.updates.length ?? 0) + store.ghUpdates.length);
-  const notes = $derived([...(report?.notes ?? []), ...store.ghNotes]);
+  const count = $derived((report?.updates.length ?? 0) + store.ghUpdates.length + itch.updates.length);
+  const notes = $derived([...(report?.notes ?? []), ...store.ghNotes, ...(itch.note ? [`itch.io: ${itch.note.text}`] : [])]);
   const total = $derived(Object.values(report?.download ?? {}).reduce((a, b) => a + (b ?? 0), 0));
 
   // Paquetes que solo se aplican del todo al reiniciar.
@@ -43,7 +46,7 @@
   const NOT_RESTART = /-(headers|docs|api-headers|firmware.*|tools|utils|settings)$/;
   const restart = $derived(
     (report?.updates ?? [])
-      .filter((u) => u.source !== "flatpak" && RESTART.test(u.id) && !NOT_RESTART.test(u.id))
+      .filter((u) => !isFlatpak(u.source) && RESTART.test(u.id) && !NOT_RESTART.test(u.id))
       .map((u) => u.id),
   );
 
@@ -149,6 +152,7 @@
         </div>
       </section>
     {/if}
+    {#if itch.updates.length}<ItchSafe quiet><ItchUpdates /></ItchSafe>{/if}
     {#each groups as g (g.source)}
       {@const allOnly = !!report?.all_only.includes(g.source)}
       {@const dl = report?.download[g.source]}

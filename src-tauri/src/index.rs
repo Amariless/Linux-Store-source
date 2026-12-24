@@ -259,9 +259,10 @@ pub fn poorly_rated(e: &AppEntry) -> bool {
 /// valorado y, si empatan, nativo antes que Flatpak y este antes que snap.
 fn preferred(a: &AppEntry, b: &AppEntry) -> bool {
     let order = |e: &AppEntry| match e.source.as_str() {
-        "flatpak" => 1,
+        "flatpak" => 2,
+        "elementary" => 1,
         "snap" => 0,
-        _ => 2,
+        _ => 3,
     };
     (a.installed, score(a), order(a)) > (b.installed, score(b), order(b))
 }
@@ -556,7 +557,7 @@ impl Index {
                -- Paquete que representa a la app (y el que se abre): el
                -- instalado; si no, el mejor valorado; si empatan, el nativo.
                WINDOW w AS (PARTITION BY COALESCE(a.grp, a.uid)
-                            ORDER BY (i.uid IS NULL), {SCORE} DESC, (CASE a.source WHEN 'flatpak' THEN 1 WHEN 'snap' THEN 2 ELSE 0 END), a.uid)
+                            ORDER BY (i.uid IS NULL), {SCORE} DESC, (CASE a.source WHEN 'flatpak' THEN 1 WHEN 'elementary' THEN 2 WHEN 'snap' THEN 3 ELSE 0 END), a.uid)
              )
              SELECT a.source, a.id, a.name, a.summary, a.version, a.category, a.icon, a.repo, a.desktop, a.pop, a.keywords, a.appstream_id, a.any_inst, a.grp, a.rating, a.rating_n, a.srcs
              FROM r a WHERE a.rn=1
@@ -745,7 +746,7 @@ impl Index {
         let mut n = 0;
         for (uid, source, id, asid, launchable, link, old_key, old_n) in rows {
             let mut keys = rating_keys(&source, &id, asid.as_deref(), launchable.as_deref(), link.as_deref());
-            if source == "flatpak" {
+            if crate::model::is_flatpak(&source) {
                 for k in [id.to_lowercase(), format!("{}.desktop", id.to_lowercase())] {
                     if let Some(real) = lower.get(&k) {
                         keys.push(real.to_string());
@@ -910,7 +911,7 @@ pub fn rating_keys(source: &str, id: &str, asid: Option<&str>, launchable: Optio
             v.push(k);
         }
     };
-    if source == "flatpak" {
+    if crate::model::is_flatpak(source) {
         add(id.to_string());
         add(format!("{id}.desktop"));
     } else if source == "snap" {
@@ -978,7 +979,10 @@ fn source_filter(sources: &[String]) -> String {
         .iter()
         .filter_map(|s| crate::model::SourceKind::parse(s).map(|k| k.as_str()))
         .collect();
-    if valid.is_empty() {
+    if sources == ["-"] {
+        // Todas quitadas en Ajustes: nada que enseñar (ver AppState::shown).
+        "AND 0".into()
+    } else if valid.is_empty() {
         String::new()
     } else {
         format!("AND a.source IN ({})", valid.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(","))
@@ -1102,6 +1106,7 @@ mod tests {
         // Filtro de fuente desconocida se ignora; conocida sin resultados vacía.
         assert!(ix.search("gimp", &["flatpak".into()], 10).unwrap().is_empty());
         assert_eq!(ix.search("gimp", &["'; DROP TABLE apps; --".into()], 10).unwrap().len(), 2);
+        assert!(ix.search("gimp", &["-".into()], 10).unwrap().is_empty(), "todas las tiendas quitadas");
     }
 
     #[test]

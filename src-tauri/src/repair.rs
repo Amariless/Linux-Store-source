@@ -53,7 +53,7 @@ impl HomeProgram {
     /// Su carpeta de verdad (siguiendo enlaces), siempre dentro de la tuya.
     fn root(&self, source: &str, home: &Path) -> Option<PathBuf> {
         let base = home.canonicalize().ok()?;
-        let rel: &[&str] = if source == "flatpak" { std::slice::from_ref(&self.flatpak_root) } else { self.roots };
+        let rel: &[&str] = if crate::model::is_flatpak(source) { std::slice::from_ref(&self.flatpak_root) } else { self.roots };
         rel.iter().filter_map(|r| home.join(r).canonicalize().ok()).find(|d| d.starts_with(&base) && *d != base && d.is_dir() && self.proof.iter().any(|p| d.join(p).exists()))
     }
 
@@ -88,7 +88,7 @@ pub fn is_running(source: &str, id: &str) -> bool {
     if home_program(source, id).is_some_and(|p| running(p.processes)) {
         return true;
     }
-    if source == "flatpak" {
+    if crate::model::is_flatpak(source) {
         if let Some(bin) = crate::exec::system_bin("flatpak") {
             let spec = crate::exec::CommandSpec::new(bin, &["ps", "--columns=application"]);
             return crate::exec::run_capture(&spec).is_ok_and(|(_, out, _)| out.lines().any(|l| l.trim() == id));
@@ -163,7 +163,7 @@ pub fn reset_plan(source: &str, id: &str, name: &str, desktop: Option<&Path>) ->
         let blocked = Some(tr!("{name} guarda ahí también los juegos y las partidas: desde aquí no se restablece. Con «Reparar» se vuelve a instalar el programa sin tocarlos.", name = name));
         return Ok(ResetPlan { items: vec![], running: false, blocked, backups });
     }
-    let items = if source == "flatpak" { vec![home.join(".var/app").join(id)].into_iter().filter(|p| p.is_dir()).map(|p| item(&p, "data", None)).collect() } else { native_data(&home, id, name, desktop) };
+    let items = if crate::model::is_flatpak(source) { vec![home.join(".var/app").join(id)].into_iter().filter(|p| p.is_dir()).map(|p| item(&p, "data", None)).collect() } else { native_data(&home, id, name, desktop) };
     Ok(ResetPlan { items, running: is_running(source, id), blocked: None, backups })
 }
 

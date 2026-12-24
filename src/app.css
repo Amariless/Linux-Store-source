@@ -317,6 +317,14 @@ html.pi .chip:hover {
   background: color-mix(in srgb, var(--tertiary) 16%, transparent);
   color: var(--tertiary-badge);
 }
+.badge.elementary {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  color: var(--on-surface);
+}
+.badge.warn {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
 .badge.ok,
 .badge.snap {
   background: color-mix(in srgb, var(--secondary) 16%, transparent);

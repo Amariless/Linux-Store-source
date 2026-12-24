@@ -50,7 +50,7 @@ const MAX_BLOCKS: usize = 500;
 
 /// Servidores de GitHub de los que se sirven imágenes. Las de fuera ya vienen
 /// pasadas por camo, su intermediario: nadie más ve quién mira el README.
-const IMG_HOSTS: &[&str] = &["camo.githubusercontent.com", "raw.githubusercontent.com", "user-images.githubusercontent.com", "private-user-images.githubusercontent.com", "github.com"];
+const IMG_HOSTS: &[&str] = &["camo.githubusercontent.com", "raw.githubusercontent.com", "user-images.githubusercontent.com", "private-user-images.githubusercontent.com", "github.com", "img.itch.zone"];
 
 fn entity(e: &str) -> Option<char> {
     Some(match e {

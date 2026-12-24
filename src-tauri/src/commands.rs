@@ -88,6 +88,27 @@ impl AppState {
         }
     }
 
+    /// ¿La ha quitado la persona en Ajustes?
+    pub fn is_hidden(&self, store: &str) -> bool {
+        self.settings.lock().unwrap().hidden.iter().any(|h| h == store)
+    }
+
+    /// Las fuentes que se enseñan, de las que se piden (ninguna = todas).
+    /// Nunca devuelve una lista vacía: eso sería no filtrar.
+    fn shown(&self, asked: Vec<String>) -> Vec<String> {
+        let hidden = self.settings.lock().unwrap().hidden.clone();
+        if hidden.is_empty() {
+            return asked;
+        }
+        let all: Vec<String> = self.sources.iter().map(|s| s.kind().as_str().to_string()).filter(|s| !hidden.contains(s)).collect();
+        let some: Vec<String> = asked.into_iter().filter(|s| all.contains(s)).collect();
+        match (some.is_empty(), all.is_empty()) {
+            (false, _) => some,
+            (true, false) => all,
+            _ => vec!["-".into()],
+        }
+    }
+
     pub fn media_allowed(&self, url: &str) -> bool {
         crate::http::host_allowed(url, crate::http::API_HOSTS)
             || crate::http::host_allowed(url, &["avatars.githubusercontent.com"])
@@ -194,7 +215,11 @@ pub async fn get_theme(app: AppHandle, state: St<'_>, mode: String, choice: Opti
 #[tauri::command]
 pub async fn search(state: St<'_>, query: String, sources: Vec<String>) -> Result<Vec<AppEntry>, String> {
     let st = state.inner().clone();
-    blocking(move || st.index.lock().unwrap().search(&query, &sources, 80).map_err(db)).await
+    blocking(move || {
+        let sources = st.shown(sources);
+        st.index.lock().unwrap().search(&query, &sources, 80).map_err(db)
+    })
+    .await
 }
 
 /// Busca en las tiendas que no dan su catálogo entero (snap) y guarda lo que
@@ -203,6 +228,7 @@ pub async fn search(state: St<'_>, query: String, sources: Vec<String>) -> Resul
 pub async fn search_online(state: St<'_>, query: String, sources: Vec<String>) -> Result<bool, String> {
     let st = state.inner().clone();
     blocking(move || {
+        let sources = st.shown(sources);
         for s in st.sources.iter().filter(|s| s.available() && (sources.is_empty() || sources.iter().any(|x| x == s.kind().as_str()))) {
             let Some(found) = s.search_online(&query) else { continue };
             st.writer.lock().unwrap().add_found(s.kind().as_str(), &found?).map_err(db)?;
@@ -224,6 +250,7 @@ pub async fn browse(
 ) -> Result<Vec<AppEntry>, String> {
     let st = state.inner().clone();
     blocking(move || {
+        let sources = st.shown(sources);
         let order = order.as_deref().unwrap_or("popular");
         st.index.lock().unwrap().browse_sorted(category.as_deref(), &sources, limit.min(120), offset, order).map_err(db)
     })
@@ -248,6 +275,7 @@ pub async fn home(app: AppHandle, state: St<'_>, sources: Vec<String>) -> Result
     blocking(move || {
         // Si las listas de hoy aún no han llegado, no se enseñan las de ayer:
         // la app del día aparecería y se cambiaría por otra al llegar la real.
+        let sources = st.shown(sources);
         let pending = home_for_today(&app, &st);
         let ix = st.index.lock().unwrap();
         let l: crate::home::Lists = ix.meta("home").and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
@@ -347,7 +375,9 @@ fn compute_detail(st: &AppState, source: &str, id: &str) -> Result<AppDetail, St
     };
     d.entry.installed = entry.installed || d.installed_version.is_some();
     if let Some(grp) = &entry.grp {
+        let hidden = st.settings.lock().unwrap().hidden.clone();
         d.alternatives = st.index.lock().unwrap().alternatives(grp, &key);
+        d.alternatives.retain(|a| a.installed || !hidden.contains(&a.source));
     }
     if source != "flatpak" {
         let fp = d.alternatives.iter().find(|a| a.source == "flatpak").cloned();
@@ -371,6 +401,12 @@ fn compute_detail(st: &AppState, source: &str, id: &str) -> Result<AppDetail, St
         }
     }
     d.can_open = d.entry.installed && launch_target(st, source, id).is_some();
+    // Lo que no salió de un repositorio no lleva ninguna firma que se exija.
+    d.trust = if d.entry.repo.as_deref() == Some("local") {
+        Trust { level: "warn".into(), title: tr!("Sin firma que comprobar"), text: tr!("Se instaló fuera de los repositorios, así que aquí no se sabe quién la hizo."), keys: vec![] }
+    } else {
+        src.trust()
+    };
     {
         let mut allow = st.allowed_media.lock().unwrap();
         for s in &d.screenshots {
@@ -504,7 +540,7 @@ fn submit_id(ix: &Index, e: &AppEntry) -> String {
     let link = ix.link_desktop(&e.source, &e.id);
     let keys = crate::index::rating_keys(&e.source, &e.id, e.appstream_id.as_deref(), launchable_of(e.extra.as_deref()).as_deref(), link.as_deref());
     match e.source.as_str() {
-        "flatpak" => return e.id.clone(),
+        "flatpak" | "elementary" => return e.id.clone(),
         "snap" => return keys.into_iter().next().unwrap_or_else(|| e.id.clone()),
         _ => {}
     }
@@ -596,7 +632,7 @@ pub async fn flathub_plan(state: St<'_>) -> Result<FlathubPlan, String> {
         } else {
             None
         };
-        Ok(FlathubPlan { package, url: fp::REMOTE_URL, key: crate::pgp::pretty(fp::FLATHUB_KEY), command: fp::build_remote_add("flatpak", fp::REPO_FILE).argv() })
+        Ok(FlathubPlan { package, url: fp::FLATHUB.urls[0], key: crate::pgp::pretty(fp::FLATHUB.key), command: fp::build_remote_add("flatpak", &fp::FLATHUB, fp::FLATHUB.repo_file).argv() })
     })
     .await
 }
@@ -606,7 +642,7 @@ pub async fn flathub_plan(state: St<'_>) -> Result<FlathubPlan, String> {
 pub async fn flathub_add(state: St<'_>) -> Result<(), String> {
     let st = state.inner().clone();
     blocking(move || {
-        crate::sources::flatpak::add_flathub()?;
+        crate::sources::flatpak::add_remote(&crate::sources::flatpak::FLATHUB, None)?;
         let mut s = st.settings.lock().unwrap();
         s.flatpak_scope = FlatpakScope::User;
         crate::settings::save(&s)
@@ -628,6 +664,7 @@ pub async fn install(state: St<'_>, source: String, id: String, scope: Option<Fl
             crate::sources::flatpak::Flatpak::new().verify_scope(sc)?;
         }
         let entry = st.entry(&source, &id)?;
+        src.prepare()?;
         let steps = src.install_steps(&entry, &opts)?;
         st.jobs.enqueue(Job { kind: JobKind::Install, source: src, target: Some(id), name: entry.name, steps })
     })
@@ -692,7 +729,7 @@ pub async fn repair_plan(state: St<'_>, source: String, id: String, scope: Optio
     blocking(move || {
         let (_, _, steps) = repair_steps(&st, &source, &id, scope)?;
         Ok(RepairPlan {
-            needs_root: steps.iter().any(|s| s.privileged) || source == "flatpak" && steps.iter().any(|s| s.args.iter().any(|a| a == "--system")),
+            needs_root: steps.iter().any(|s| s.privileged) || is_flatpak(&source) && steps.iter().any(|s| s.args.iter().any(|a| a == "--system")),
             commands: steps.iter().map(|s| s.argv()).collect(),
             home: crate::repair::home_parts(&source, &id),
             running: crate::repair::is_running(&source, &id),
@@ -1006,7 +1043,7 @@ pub async fn refresh_catalog(app: AppHandle, state: St<'_>, force: bool) -> Resu
 pub async fn cancel_job(state: St<'_>, id: u64) -> Result<(), String> {
     let st = state.inner().clone();
     // Parar pacman pide la contraseña y espera la respuesta.
-    blocking(move || st.jobs.cancel(id)).await
+    blocking(move || if id >= crate::itch::FIRST_JOB { crate::itch::cancel(id) } else { st.jobs.cancel(id) }).await
 }
 
 #[tauri::command]
@@ -1015,9 +1052,17 @@ pub async fn set_settings(app: AppHandle, state: St<'_>, settings: Settings) -> 
     let language = crate::i18n::set(settings.language.as_deref()).to_string();
     // Las fichas en caché llevan textos en el idioma anterior.
     state.details.lock().unwrap().clear();
-    let turned_on = settings.reviews && !state.settings.lock().unwrap().reviews;
+    let (turned_on, back) = {
+        let old = state.settings.lock().unwrap();
+        (settings.reviews && !old.reviews, old.hidden.iter().any(|h| !settings.hidden.contains(h)))
+    };
     let light = crate::perf::light(settings.performance);
     *state.settings.lock().unwrap() = settings;
+    if back {
+        // Una tienda que vuelve: mientras no se veía no se actualizaba.
+        let (st, app) = (state.inner().clone(), app.clone());
+        std::thread::spawn(move || refresh_all(&app, &st, false));
+    }
     if turned_on {
         // Al activar las reseñas, las valoraciones se descargan ya.
         let st = state.inner().clone();
@@ -1057,7 +1102,7 @@ fn set_status(app: &AppHandle, st: &AppState, src: &str, s: CatalogStatus) {
 pub fn refresh_installed(app: &AppHandle, st: &AppState, src: &Arc<dyn Source>, always: bool) -> Result<(), String> {
     let name = src.kind().as_str();
     let list = src.installed()?;
-    let linked = src.kind() != SourceKind::Flatpak && link_desktop_apps(&st.index, &st.writer, src.as_ref(), &list)?;
+    let linked = !src.kind().flatpak() && link_desktop_apps(&st.index, &st.writer, src.as_ref(), &list)?;
     let items: Vec<(String, String)> = list.into_iter().map(|a| (a.id, a.version)).collect();
     let changed = {
         let mut w = st.writer.lock().unwrap();
@@ -1281,7 +1326,9 @@ fn refresh_all_inner(app: &AppHandle, st: &Arc<AppState>, force: bool) {
                 let name = src.kind().as_str();
                 let stamp = src.catalog_stamp();
                 let saved = |k: &str| ix.meta(&format!("{k}:{name}"));
-                let fresh = !force
+                // Una tienda quitada no se descarga; lo guardado sigue dando
+                // nombre e icono a lo que tenga instalado.
+                let fresh = !src.kind().native() && st.is_hidden(name) && ix.count(name) > 0 || !force
                     && ix.count(name) > 0
                     && saved("lang").unwrap_or_default() == lang
                     && match &stamp {
@@ -1320,7 +1367,7 @@ fn refresh_all_inner(app: &AppHandle, st: &Arc<AppState>, force: bool) {
     if changed.contains(&true) || st.index.lock().unwrap().meta(PENDING).as_deref() == Some("1") {
         // Con Flathub recién cargado (p. ej. la primera vez) se vuelven a
         // buscar las apps de Flathub de los paquetes reconocidos por .desktop.
-        for n in sources.iter().filter(|s| s.kind() != SourceKind::Flatpak) {
+        for n in sources.iter().filter(|s| !s.kind().flatpak()) {
             if let Err(e) = n.installed().and_then(|l| link_desktop_apps(&st.index, &st.writer, n.as_ref(), &l)) {
                 note_error(app, st, n.kind().as_str(), e);
             }
