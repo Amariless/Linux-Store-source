@@ -4,6 +4,7 @@
 //! saneados: del `.desktop` que trae solo se copian textos, categorías y
 //! tipos de archivo, nunca órdenes.
 
+use crate::keep::Hold;
 use crate::squashfs::{Inode, Sqfs};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -417,7 +418,7 @@ static MOVED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 /// El archivo de esta Linux Store, si se está ejecutando como AppImage.
 pub fn own() -> Option<PathBuf> {
-    if let Some(p) = MOVED.lock().unwrap().clone() {
+    if let Some(p) = MOVED.hold().clone() {
         return Some(p);
     }
     std::env::var_os("APPDIR")?;
@@ -552,7 +553,7 @@ pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String
     }
     std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", dest.display()))?;
     if own().as_deref() == Some(&src) {
-        *MOVED.lock().unwrap() = Some(dest.clone());
+        *MOVED.hold() = Some(dest.clone());
     }
 
     let data = crate::paths::data_home();

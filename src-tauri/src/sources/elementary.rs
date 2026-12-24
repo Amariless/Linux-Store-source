@@ -7,6 +7,7 @@
 //! permisos se preguntan desde una instalación de flatpak aparte, vacía, que
 //! vive en la caché.
 
+use crate::keep::Hold;
 use super::flatpak::{add_remote, build_remote_add, build_update, permissions_summary, Flatpak, Remote};
 use super::*;
 use crate::exec::{run_capture_for, valid_flatpak_id, NETWORK_TIMEOUT};
@@ -50,6 +51,15 @@ fn entry(c: &Component) -> Option<AppEntry> {
     let file = c.icons_cached.iter().filter(|(_, n)| n.ends_with(".png") && !n.contains(['/', '%', '?', '#'])).max_by_key(|(w, _)| *w);
     e.icon = file.map(|(w, n)| format!("{}/appstream/{}/icons/{w}x{w}/{n}", ELEMENTARY.urls[0], std::env::consts::ARCH));
     Some(e)
+}
+
+/// El catálogo descargado. Si no está entero no vale: se queda el de antes.
+fn entries(gz: &[u8]) -> Result<Vec<AppEntry>, String> {
+    let list: Vec<AppEntry> = appstream::parse_gz(gz, 256 * 1024 * 1024).unwrap_or_default().iter().filter_map(entry).collect();
+    if list.is_empty() {
+        return Err(tr!("{store} no devolvió aplicaciones", store = ELEMENTARY.title));
+    }
+    Ok(list)
 }
 
 /// «io.elementary.Platform/x86_64/8.2» → 8.
@@ -112,7 +122,7 @@ impl Elementary {
 
     /// Tamaño de una app o de una plataforma. Se piden todos de una vez.
     fn size(&self, id: &str) -> Sizes {
-        let mut all = self.sizes.lock().unwrap();
+        let mut all = self.sizes.hold();
         if all.is_empty() {
             match self.ask(&["remote-ls", "-a", "--columns=ref,download-size,installed-size", ELEMENTARY.name]) {
                 Ok(t) => *all = sizes(&t),
@@ -140,11 +150,7 @@ impl Source for Elementary {
     fn load_catalog(&self) -> Result<Vec<AppEntry>, String> {
         let base = ELEMENTARY.urls[0];
         let data = http::get_bytes_from(&format!("{base}/appstream/{}/appstream.xml.gz", std::env::consts::ARCH), base, 32 * 1024 * 1024)?;
-        let list: Vec<AppEntry> = appstream::parse_gz(&data).iter().filter_map(entry).collect();
-        if list.is_empty() {
-            return Err(tr!("{store} no devolvió aplicaciones", store = ELEMENTARY.title));
-        }
-        Ok(list)
+        entries(&data)
     }
 
     fn installed(&self) -> Result<Vec<InstalledApp>, String> {
@@ -342,5 +348,36 @@ mod tests {
         println!("{:#?}", s.plan_install(e, &ActionOptions::default()).unwrap());
         let d = s.detail(e).unwrap();
         println!("{:?} {:?} {:?}", d.payment, d.notes, d.download_size);
+    }
+
+    fn gz(text: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut e = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+        e.write_all(text).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn respuestas_rotas() {
+        let good = gz(XML.as_bytes());
+        let n = entries(&good).unwrap().len();
+        assert!(n > 1);
+        // Cortada, vacía o cambiada: error, y el índice se queda como estaba.
+        for cut in (0..good.len() - 8).step_by((good.len() / 200).max(1)) {
+            assert!(entries(&good[..cut]).is_err(), "{cut}/{}", good.len());
+        }
+        for bad in ["", "<html>502</html>", "<components></components>", "<components><component/></components>", &XML[..XML.len() / 2]] {
+            assert!(entries(&gz(bad.as_bytes())).is_err());
+            assert!(entries(bad.as_bytes()).is_err());
+        }
+        let t = std::time::Instant::now();
+        for bad in crate::keep::broken(XML) {
+            let _ = entries(&gz(bad.as_bytes()));
+        }
+        // Una bomba: pequeña al bajar, enorme al descomprimir.
+        let mut bomb = b"<components>".to_vec();
+        bomb.resize(20 << 20, b' ');
+        assert!(appstream::parse_gz(&gz(&bomb), 1 << 20).is_none());
+        assert!(t.elapsed() < std::time::Duration::from_secs(60), "{:?}", t.elapsed());
     }
 }

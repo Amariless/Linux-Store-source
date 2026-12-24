@@ -11,19 +11,20 @@
   let { title, items, rows = 1, min = 260, onmore, card }: { title: string; items: T[]; rows?: number; min?: number; onmore?: () => void; card?: Snippet<[T]> } = $props();
 
   const GAP = 14;
-  let row: HTMLDivElement = $state()!;
+  /** Sin elementos no hay fila. */
+  let row = $state<HTMLDivElement>();
   let width = $state(0);
   const cols = $derived(Math.max(1, Math.floor((width + GAP) / (min + GAP))));
   let at = $state({ start: true, end: false });
   function measure() {
-    at = { start: row.scrollLeft < 2, end: row.scrollLeft > row.scrollWidth - row.clientWidth - 2 };
+    if (row) at = { start: row.scrollLeft < 2, end: row.scrollLeft > row.scrollWidth - row.clientWidth - 2 };
   }
   $effect(() => {
     width;
     items;
     measure();
   });
-  const page = (d: number) => glideTo(row, "scrollLeft", row.scrollLeft + d * (row.clientWidth - 2 + GAP), 90);
+  const page = (d: number) => row && glideTo(row, "scrollLeft", row.scrollLeft + d * (row.clientWidth - 2 + GAP), 90);
 </script>
 
 {#if items.length}

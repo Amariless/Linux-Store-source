@@ -6,6 +6,8 @@
   import { store } from "../lib/store.svelte";
   import AppIcon from "../components/AppIcon.svelte";
   import Icon from "../components/Icon.svelte";
+  import Safe from "../components/Safe.svelte";
+  import { cf } from "../../curseforge/ui/curseforge.svelte";
   import ItchUpdates from "../../itch/ui/Updates.svelte";
   import ItchSafe from "../../itch/ui/Safe.svelte";
   import { itch } from "../../itch/ui/itch.svelte";
@@ -37,8 +39,8 @@
   let folded = $state<Record<string, boolean>>(JSON.parse(localStorage.getItem("updates-folded") ?? "{}"));
   $effect(() => localStorage.setItem("updates-folded", JSON.stringify(folded)));
 
-  const count = $derived((report?.updates.length ?? 0) + store.ghUpdates.length + itch.updates.length);
-  const notes = $derived([...(report?.notes ?? []), ...store.ghNotes, ...(itch.note ? [`itch.io: ${itch.note.text}`] : [])]);
+  const count = $derived((report?.updates.length ?? 0) + store.ghUpdates.length + itch.updates.length + cf.updates.length);
+  const notes = $derived([...(report?.notes ?? []), ...store.ghNotes, ...(itch.note ? [`itch.io: ${itch.note.text}`] : []), ...(cf.note ? [`CurseForge: ${cf.note.text}`] : [])]);
   const total = $derived(Object.values(report?.download ?? {}).reduce((a, b) => a + (b ?? 0), 0));
 
   // Paquetes que solo se aplican del todo al reiniciar.
@@ -153,6 +155,7 @@
       </section>
     {/if}
     {#if itch.updates.length}<ItchSafe quiet><ItchUpdates /></ItchSafe>{/if}
+    {#if cf.updates.length}<Safe name="CurseForge" quiet load={() => import("../../curseforge/ui/Updates.svelte")} />{/if}
     {#each groups as g (g.source)}
       {@const allOnly = !!report?.all_only.includes(g.source)}
       {@const dl = report?.download[g.source]}

@@ -8,11 +8,15 @@
 pub mod i18n;
 pub mod appstream;
 pub mod commands;
+/// Aparte, en su carpeta: ver curseforge/LEEME.md.
+#[path = "../../curseforge/rust/mod.rs"]
+pub mod curseforge;
 pub mod dep11;
 pub mod desktop;
 pub mod desktop_colors;
 pub mod distro;
 pub mod exec;
+pub mod fixes;
 pub mod github;
 pub mod home;
 pub mod http;
@@ -21,6 +25,7 @@ pub mod http;
 pub mod itch;
 pub mod index;
 pub mod jobs;
+pub mod keep;
 pub mod appimage;
 pub mod launch;
 pub mod local;
@@ -42,6 +47,7 @@ pub mod theme;
 pub mod titlebar;
 pub mod window;
 
+use keep::Hold;
 use commands::AppState;
 use distro::Family;
 use sources::Source;
@@ -86,7 +92,7 @@ fn webkit_workarounds() {
         Ok("0") => false,
         _ => perf::light(settings::load().performance) || !perf::has_gpu(),
     });
-    let mut own = launch::OWN_ENV.lock().unwrap();
+    let mut own = launch::OWN_ENV.hold();
     if safe {
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             own.push("WEBKIT_DISABLE_DMABUF_RENDERER");
@@ -202,7 +208,7 @@ pub fn run() {
             // saldrían negras.
             let screen = window::screen();
             let opaque = safe || !screen.transparent;
-            let light = perf::light(state.settings.lock().unwrap().performance);
+            let light = perf::light(state.settings.hold().performance);
             let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &conf)?.transparent(!opaque);
             if let Some(work) = screen.work {
                 let (w, h) = window::initial_size(work);
@@ -321,6 +327,22 @@ pub fn run() {
             github::gh_save,
             github::gh_discard,
             github::open_link,
+            curseforge::cf_status,
+            curseforge::cf_set_key,
+            curseforge::cf_forget_key,
+            curseforge::cf_heal,
+            curseforge::cf_games,
+            curseforge::cf_classes,
+            curseforge::cf_search,
+            curseforge::cf_page,
+            curseforge::cf_files,
+            curseforge::cf_pick_folder,
+            curseforge::cf_install,
+            curseforge::cf_installed,
+            curseforge::cf_folder,
+            curseforge::cf_remove,
+            curseforge::cf_updates,
+            curseforge::cf_update,
             itch::itch_status,
             itch::itch_setup,
             itch::itch_newer,

@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import LanguageSelect from "./LanguageSelect.svelte";
   import Modal from "./Modal.svelte";
+  import Safe from "./Safe.svelte";
   import ThemePicker from "./ThemePicker.svelte";
 
   let reports = $state<Record<string, VerifyReport> | null>(null);
@@ -46,7 +47,7 @@
     s === "github" || s === "appimagehub"
       ? t("No se borra nada: los programas que instalaste desde ahí siguen en tu menú y en Instaladas, y se siguen avisando sus versiones nuevas.")
       : s === "itch"
-        ? t("No se borra nada: tus juegos siguen en Instaladas, y desde ahí se abren y se desinstalan.")
+        ? t("No se borra nada: tus juegos siguen en Instaladas, y desde ahí se abren y se desinstalan. No se buscan versiones nuevas mientras no la vuelvas a activar.")
         : t("No se borra nada: los programas que instalaste desde ahí siguen en Instaladas, y se siguen abriendo, actualizando y desinstalando igual.");
 
   // Los avisos de cada fuente vienen en el idioma anterior.
@@ -125,6 +126,7 @@
         {@render confirm(o.id)}
       </div>
     {/each}
+    <Safe name="CurseForge" quiet load={() => import("../../curseforge/ui/Options.svelte")} />
   </div>
 
   {#if store.env?.sources.some((s) => s.kind === "flatpak" && s.available)}
@@ -153,7 +155,7 @@
   <p class="muted small">{store.env?.light ? t("Modo ligero activo: sin animaciones y con menos apps en la portada, para equipos modestos.") : t("El modo ligero quita las animaciones y reduce la memoria. En automático se activa con dos núcleos o menos de 4 GB. La memoria baja al volver a abrir la app.")}</p>
 
   <h3>{t("Privacidad")}</h3>
-  <p class="muted small">{t("Sin telemetría y sin cookies. Solo se contacta con flathub.org y flatpak.elementaryos.org (metadatos), odrs.gnome.org (valoraciones, si están activadas), github.com (su pestaña y las versiones nuevas de Linux Store), itch.io (solo al abrir su pestaña o si tienes juegos suyos) y los servidores de imágenes del catálogo, siempre por HTTPS y a través del backend. La única cuenta que se puede usar es la de itch.io, y solo si entras en ella.")}</p>
+  <p class="muted small">{t("Sin telemetría y sin cookies. Solo se contacta con flathub.org y flatpak.elementaryos.org (metadatos), odrs.gnome.org (valoraciones, si están activadas), github.com (su pestaña y las versiones nuevas de Linux Store), itch.io (solo al abrir su pestaña o si tienes juegos suyos), curseforge.com (solo si la activas) y los servidores de imágenes del catálogo, siempre por HTTPS y a través del backend. La única cuenta que se puede usar es la de itch.io, y solo si entras en ella.")}</p>
 
   <h3>{t("Acerca de")}</h3>
   <p class="muted small selectable">{t("Icono: emoji «package» de Twemoji (github.com/jdecked/twemoji), © Twitter, Inc. y otros colaboradores, con licencia CC BY 4.0. Cambio: ensanchado un 11 %.")}</p>

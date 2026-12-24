@@ -5,6 +5,7 @@
 //! Formato: media://localhost/u/<url en base64url>  (remota, solo https)
 //!          media://localhost/f/<ruta en base64url> (local, solo en raíces permitidas)
 
+use crate::keep::Hold;
 use crate::http;
 use base64::Engine;
 use std::collections::HashSet;
@@ -66,9 +67,9 @@ fn remote(url: &str) -> Option<(Vec<u8>, String)> {
     let cp = cache_path(url);
     let (lock, cv) = inflight();
     {
-        let mut set = lock.lock().unwrap();
+        let mut set = lock.hold();
         while set.contains(url) {
-            set = cv.wait(set).unwrap();
+            set = cv.wait(set).unwrap_or_else(|e| e.into_inner());
         }
         if let Ok(b) = std::fs::read(&cp) {
             touch(&cp);
@@ -78,14 +79,14 @@ fn remote(url: &str) -> Option<(Vec<u8>, String)> {
         set.insert(url.to_string());
     }
     let r = http::get_image(url).ok();
-    if let Some((b, _)) = &r {
+    if let Some((b, _)) = r.as_ref().filter(|_| !crate::curseforge::no_copies(url)) {
         // Escritura atómica: nadie lee nunca un archivo a medias.
         let tmp = cp.with_extension("part");
         if std::fs::write(&tmp, b).is_ok() {
             let _ = std::fs::rename(&tmp, &cp);
         }
     }
-    lock.lock().unwrap().remove(url);
+    lock.hold().remove(url);
     cv.notify_all();
     r
 }
@@ -100,7 +101,7 @@ pub fn prefetch(urls: Vec<String>) {
     for _ in 0..4 {
         let q = queue.clone();
         std::thread::spawn(move || loop {
-            let Some(u) = q.lock().unwrap().pop() else { break };
+            let Some(u) = q.hold().pop() else { break };
             if http::https_host(&u).is_some() && !cache_path(&u).exists() {
                 let _ = remote(&u);
             }
@@ -157,7 +158,7 @@ fn extra_files() -> &'static Mutex<HashSet<PathBuf>> {
 }
 
 pub fn allow_files(paths: impl Iterator<Item = String>) {
-    let mut set = extra_files().lock().unwrap();
+    let mut set = extra_files().hold();
     set.extend(paths.filter_map(|p| Path::new(&p).canonicalize().ok()));
 }
 
@@ -177,7 +178,7 @@ pub fn serve(path: &str, url_allowed: impl Fn(&str) -> bool) -> Option<(Vec<u8>,
             let p = local_allowed(&target, &crate::appstream::icon_roots()).or_else(|| {
                 let c = Path::new(&target).canonicalize().ok()?;
                 let ext = c.extension()?.to_str()?.to_ascii_lowercase();
-                (matches!(ext.as_str(), "png" | "svg" | "jpg" | "jpeg" | "webp" | "xpm") && extra_files().lock().unwrap().contains(&c)).then_some(c)
+                (matches!(ext.as_str(), "png" | "svg" | "jpg" | "jpeg" | "webp" | "xpm") && extra_files().hold().contains(&c)).then_some(c)
             })?;
             let b = std::fs::read(&p).ok()?;
             if b.len() as u64 > http::MAX_IMAGE {

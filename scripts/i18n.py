@@ -41,8 +41,8 @@ def unescape(s: str) -> str:
 
 def keys() -> list[str]:
     found: dict[str, None] = {}
-    files = [f for d in ("src", "itch") for x in ("svelte", "ts") for f in (ROOT / d).rglob(f"*.{x}")]
-    files += [f for d in ("src-tauri/src", "itch") for f in (ROOT / d).rglob("*.rs")]
+    files = [f for d in ("src", "itch", "curseforge") for x in ("svelte", "ts") for f in (ROOT / d).rglob(f"*.{x}")]
+    files += [f for d in ("src-tauri/src", "itch", "curseforge") for f in (ROOT / d).rglob("*.rs")]
     for f in sorted(files):
         text = f.read_text(encoding="utf-8")
         if f.suffix == ".rs":

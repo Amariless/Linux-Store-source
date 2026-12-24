@@ -6,6 +6,7 @@
 //!   pasado por los validadores de este módulo.
 //! - Root solo con `pkexec` (polkit). El entorno se limpia.
 
+use crate::keep::Hold;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -242,14 +243,14 @@ fn run_reading(
     let dog = std::thread::spawn(move || {
         if wait.recv_timeout(timeout) == Err(RecvTimeoutError::Timeout) {
             e2.store(true, Ordering::SeqCst);
-            let _ = c2.lock().unwrap().kill();
+            let _ = c2.hold().kill();
         }
     });
     let res = read(&mut stdout);
     drop(stdout);
     // Cerró su salida: le queda nada para terminar.
     let status = loop {
-        if let Some(s) = child.lock().unwrap().try_wait().map_err(fail)? {
+        if let Some(s) = child.hold().try_wait().map_err(fail)? {
             break s;
         }
         std::thread::sleep(Duration::from_millis(2));

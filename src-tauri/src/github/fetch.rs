@@ -2,6 +2,7 @@
 //! Solo se baja lo que el propio backend ha visto en una ficha (sus versiones
 //! o los enlaces de su README): la interfaz nunca manda una dirección suya.
 
+use crate::keep::Hold;
 use super::assets::{self, Host, Kind};
 use super::track::Origin;
 use crate::appimage::AppImageInfo;
@@ -95,7 +96,7 @@ fn stops() -> &'static Mutex<HashSet<String>> {
 }
 
 pub fn offer(url: &str, o: Offer) {
-    let mut m = offers().lock().unwrap();
+    let mut m = offers().hold();
     // Un enlace del README a un archivo de una versión: vale más lo que dice
     // la versión (trae la suma).
     if !o.release && m.get(url).is_some_and(|x| x.release) {
@@ -105,13 +106,13 @@ pub fn offer(url: &str, o: Offer) {
 }
 
 pub fn offered(url: &str) -> Result<Offer, String> {
-    offers().lock().unwrap().get(url).cloned().ok_or_else(|| tr!("URL no permitida: {url}", url = url))
+    offers().hold().get(url).cloned().ok_or_else(|| tr!("URL no permitida: {url}", url = url))
 }
 
 /// De qué versión salió lo descargado. Un enlace del README puede llevar al
 /// mismo archivo por otra dirección: entonces lo dice la suma.
 pub fn origin_of(url: &str, sha256: &str) -> Option<Origin> {
-    let m = offers().lock().unwrap();
+    let m = offers().hold();
     let o = m.get(url)?;
     o.from.clone().or_else(|| m.values().find(|x| x.repo == o.repo && x.sha256.as_deref() == Some(sha256)).and_then(|x| x.from.clone()))
 }
@@ -245,12 +246,12 @@ fn attested(repo: &str, sha256: &str) -> bool {
 // ---------- Descarga ----------
 
 pub fn cancel(url: &str) {
-    stops().lock().unwrap().insert(url.to_string());
+    stops().hold().insert(url.to_string());
 }
 
 pub fn discard(url: &str) {
     cancel(url);
-    reports().lock().unwrap().remove(url);
+    reports().hold().remove(url);
     let _ = std::fs::remove_dir_all(slot(url));
 }
 
@@ -261,7 +262,7 @@ fn hex(h: Sha256) -> String {
 pub fn download(url: &str, host: Host, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Report, String> {
     let o = offered(url)?;
     discard(url);
-    stops().lock().unwrap().remove(url);
+    stops().hold().remove(url);
     // Si GitHub ya dice la suma, se pregunta antes de bajar nada.
     if let Some(Ok(Some(list))) = o.sha256.as_deref().map(flagged_by) {
         return Err(flagged(&list));
@@ -292,7 +293,7 @@ pub fn download(url: &str, host: Host, mut progress: impl FnMut(u64, Option<u64>
         return Err(fail(flagged(list)));
     }
     let r = review(look, &path, host, Report0 { sha256, matched, signature: o.signature, attested: proven, asked: seen.is_ok() })?;
-    reports().lock().unwrap().insert(url.to_string(), r.clone());
+    reports().hold().insert(url.to_string(), r.clone());
     Ok(r)
 }
 
@@ -304,7 +305,7 @@ fn write_body(r: impl Read, path: &Path, url: &str, total: Option<u64>, progress
     let (mut done, mut last) = (0u64, Instant::now());
     progress(0, total);
     loop {
-        if stops().lock().unwrap().remove(url) {
+        if stops().hold().remove(url) {
             return Err(tr!("Descarga cancelada."));
         }
         let n = r.read(&mut buf).map_err(|e| tr!("La descarga se ha cortado: {e}", e = e))?;
@@ -384,7 +385,7 @@ fn review(mut look: Look, path: &Path, host: Host, k: Report0) -> Result<Report,
 /// El informe de algo ya descargado, si el archivo no ha cambiado.
 pub fn reviewed(url: &str, sha256: &str) -> Result<Report, String> {
     let changed = || tr!("El archivo ha cambiado desde que lo revisaste: vuelve a abrirlo.");
-    let r = reports().lock().unwrap().get(url).cloned().ok_or_else(changed)?;
+    let r = reports().hold().get(url).cloned().ok_or_else(changed)?;
     let mut h = Sha256::new();
     std::io::copy(&mut std::fs::File::open(&r.path).map_err(|_| changed())?, &mut HashWriter(&mut h)).map_err(|e| e.to_string())?;
     if r.sha256 != sha256 || hex(h) != sha256 {

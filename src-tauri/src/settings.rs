@@ -28,6 +28,9 @@ pub struct Settings {
     /// («github», «appimagehub», «itch»). Lo instalado desde ellas se queda.
     #[serde(default)]
     pub hidden: Vec<String>,
+    /// CurseForge es provisional: viene apagada y se activa con una clave propia.
+    #[serde(default)]
+    pub curseforge: bool,
 }
 
 fn yes() -> bool {
@@ -40,7 +43,7 @@ fn default_scope() -> FlatpakScope {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), theme: Default::default(), welcomed: true, hidden: vec![] }
+        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), theme: Default::default(), welcomed: true, hidden: vec![], curseforge: false }
     }
 }
 
@@ -57,10 +60,44 @@ pub fn first_run() {
 }
 
 pub fn load() -> Settings {
-    std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    std::fs::read_to_string(path()).ok().map(|t| read(&t)).unwrap_or_default()
+}
+
+/// Si un ajuste no se entiende (es de otra versión, o alguien lo ha tocado),
+/// vale el de fábrica para ese y los demás se quedan.
+fn read(text: &str) -> Settings {
+    if let Ok(s) = serde_json::from_str(text) {
+        return s;
+    }
+    let mut good = serde_json::Map::new();
+    for (k, v) in serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text).unwrap_or_default() {
+        let had = good.insert(k.clone(), v);
+        if serde_json::from_value::<Settings>(good.clone().into()).is_err() {
+            match had {
+                Some(h) => good.insert(k, h),
+                None => good.remove(&k),
+            };
+        }
+    }
+    serde_json::from_value(good.into()).unwrap_or_default()
 }
 
 pub fn save(s: &Settings) -> Result<(), String> {
     let t = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(path(), t).map_err(|e| e.to_string())
+    crate::appimage::write_atomic(&path(), t.as_bytes(), 0o600)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_ajuste_raro_no_se_lleva_a_los_demas() {
+        let s = read(r#"{"reviews":false,"theme":"arcoíris","hidden":["itch"],"curseforge":"sí","language":"de"}"#);
+        assert!(!s.reviews && s.hidden == ["itch"] && !s.curseforge && s.language.as_deref() == Some("de"));
+        for bad in crate::keep::broken(&serde_json::to_string(&s).unwrap()) {
+            read(&bad);
+        }
+        assert!(read("{\"reviews\":fal").reviews);
+    }
 }

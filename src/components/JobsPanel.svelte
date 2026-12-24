@@ -19,6 +19,7 @@
   const pace = (j: J) => [j.speed != null ? `${bytes(j.speed)}/s` : "", j.eta != null ? remaining(j.eta) : ""].filter(Boolean).join(" · ");
   function stopNote(j: J): string {
     if (j.source === "itch") return j.kind === "update" ? t("La actualización quedará a medias: para arreglarlo, vuelve a actualizar el juego.") : t("Se borra lo que se haya descargado y no se instala nada.");
+    if (j.source === "curseforge") return t("Se borra lo que se haya descargado y no se instala nada.");
     if (isFlatpak(j.source)) return t("Las apps que ya se han actualizado se quedan así; la que estaba a medias no se aplica.");
     if (j.stage !== "install") return t("Todavía está descargando: si paras ahora, no se cambia ningún programa. Pedirá tu contraseña, porque pacman corre como administrador.");
     return t("Ya se están instalando paquetes: se terminará el que está en curso y se parará. Lo ya actualizado se queda y el resto sigue como estaba. Los pasos finales (como regenerar el initramfs si se actualizó el kernel) no se ejecutan, así que conviene terminar la actualización pronto. Pedirá tu contraseña.");
@@ -46,7 +47,7 @@
         scheduled.add(j.id);
         const close = (ms: number) => setTimeout(() => store.dismissJob(j.id), ms);
         if (j.kind === "install" && j.target) {
-          (j.source === "itch" ? Promise.resolve(true) : api.canLaunch(j.source, j.target)).then(
+          (j.source === "itch" || j.source === "curseforge" ? Promise.resolve(j.source === "itch") : api.canLaunch(j.source, j.target)).then(
             (ok) => {
               openable[j.id] = ok;
               close(ok ? 15000 : 6000);
@@ -60,7 +61,7 @@
   function openApp(j: J) {
     if (!j.target) return;
     if (j.source === "itch") play({ id: Number(j.target), title: j.name });
-    else store.launch({ source: j.source, id: j.target, name: j.name });
+    else if (j.source !== "curseforge") store.launch({ source: j.source, id: j.target, name: j.name });
     store.dismissJob(j.id);
   }
 </script>

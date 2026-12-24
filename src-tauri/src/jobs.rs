@@ -2,6 +2,7 @@
 //! gestores de paquetes bloquean su base de datos. El progreso se emite en
 //! vivo al frontend.
 
+use crate::keep::Hold;
 use crate::meter::{Live, Stage};
 use crate::exec::{pkexec_error, run_streaming_pid, CommandSpec};
 use crate::model::SourceKind;
@@ -95,18 +96,18 @@ impl Jobs {
             .name("jobs".into())
             .spawn(move || {
                 for (id, job) in rx {
-                    if c2.lock().unwrap().remove(&id) {
-                        a2.lock().unwrap().retain(|a| a.0 != id);
+                    if c2.hold().remove(&id) {
+                        a2.hold().retain(|a| a.0 != id);
                         emit2(&event(id, &job, "cancelled", None, None, None, None));
                         continue;
                     }
                     int2.store(false, Ordering::SeqCst);
-                    *cur2.lock().unwrap() = Some(job.source.clone());
+                    *cur2.hold() = Some(job.source.clone());
                     r2.store(id, Ordering::SeqCst);
                     let ok = run_job(id, &job, &emit2, &pid2, &int2);
                     r2.store(0, Ordering::SeqCst);
-                    *cur2.lock().unwrap() = None;
-                    a2.lock().unwrap().retain(|a| a.0 != id);
+                    *cur2.hold() = None;
+                    a2.hold().retain(|a| a.0 != id);
                     on_done(job.source.kind(), ok);
                 }
             })
@@ -120,7 +121,7 @@ impl Jobs {
         }
         let src = job.source.kind().as_str().to_string();
         {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.active.hold();
             // La misma tarea dos veces (doble clic, dos ventanas...) no tiene sentido.
             if active.iter().any(|a| a.1 == src && a.2 == job.target && a.3 == job.kind) {
                 return Err(tr!("«{a}» ya está en la cola.", a = job.name));
@@ -129,7 +130,7 @@ impl Jobs {
             active.push((id, src, job.target.clone(), job.kind));
             drop(active);
             (self.emit)(&event(id, &job, "queued", None, None, None, None));
-            self.tx.lock().unwrap().send((id, job)).map_err(|_| tr!("La cola de tareas no responde"))?;
+            self.tx.hold().send((id, job)).map_err(|_| tr!("La cola de tareas no responde"))?;
             Ok(id)
         }
     }
@@ -140,7 +141,7 @@ impl Jobs {
     /// se mata un proceso a la fuerza.
     pub fn cancel(&self, id: u64) -> Result<(), String> {
         if self.running.load(Ordering::SeqCst) == id {
-            let src = self.current.lock().unwrap().clone().ok_or_else(|| tr!("La tarea acaba de terminar."))?;
+            let src = self.current.hold().clone().ok_or_else(|| tr!("La tarea acaba de terminar."))?;
             if !src.can_interrupt() {
                 return Err(tr!("Esta tarea ya ha empezado y no se puede parar sin riesgo."));
             }
@@ -155,10 +156,10 @@ impl Jobs {
             }
             return Ok(());
         }
-        if !self.active.lock().unwrap().iter().any(|a| a.0 == id) {
+        if !self.active.hold().iter().any(|a| a.0 == id) {
             return Err(tr!("Esa tarea ya no está en la cola."));
         }
-        self.cancelled.lock().unwrap().insert(id);
+        self.cancelled.hold().insert(id);
         Ok(())
     }
 }
@@ -362,7 +363,7 @@ mod tests {
                 let phases = Arc::new(Mutex::new(Vec::<String>::new()));
                 let p2 = phases.clone();
                 let emit: Emit = Arc::new(move |e: &JobEvent| {
-                    let mut p = p2.lock().unwrap();
+                    let mut p = p2.hold();
                     let t = format!("{} {}", e.state, e.phase.clone().unwrap_or_default());
                     if p.last() != Some(&t) {
                         p.push(t);
@@ -373,7 +374,7 @@ mod tests {
                 });
                 let job = Job { kind, source: src.clone(), target: Some(id.clone()), name: id.clone(), steps };
                 let ok = run_job(1, &job, &emit, &AtomicU32::new(0), &AtomicBool::new(false));
-                println!("{kind:?} {ok}: {}", phases.lock().unwrap().join(" | "));
+                println!("{kind:?} {ok}: {}", phases.hold().join(" | "));
                 assert!(ok);
             };
             let there = || src.installed().unwrap().iter().any(|a| a.id == id);

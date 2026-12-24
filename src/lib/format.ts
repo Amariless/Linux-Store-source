@@ -26,9 +26,9 @@ export const SOURCE_ORDER: Record<SourceKind, number> = { pacman: 0, apt: 0, dnf
 export const isNative = (s: SourceKind) => SOURCE_ORDER[s] === 0;
 
 /** Sus apps las gestiona flatpak. */
-export const isFlatpak = (s: SourceKind | "itch") => s === "flatpak" || s === "elementary";
+export const isFlatpak = (s: SourceKind | "itch" | "curseforge") => s === "flatpak" || s === "elementary";
 
-export const SOURCE_SHORT: Record<SourceKind | "itch", string> = {
+export const SOURCE_SHORT: Record<SourceKind | "itch" | "curseforge", string> = {
   pacman: "pacman",
   apt: "APT",
   dnf: "DNF",
@@ -37,6 +37,7 @@ export const SOURCE_SHORT: Record<SourceKind | "itch", string> = {
   elementary: "elementary",
   snap: "Snap",
   itch: "itch.io",
+  curseforge: "CurseForge",
 };
 
 export function bytes(n: number | null | undefined): string {

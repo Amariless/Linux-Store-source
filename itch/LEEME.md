@@ -35,7 +35,8 @@ Antes de tocar nada, la app intenta esto por su cuenta:
    `web.rs`). Se nota en que faltan detalles.
 2. **Un arreglo publicado.** Busca `itch-arreglo.json` en la última versión de
    Linux Store: un `itch.json` corregido y firmado. Lo mira una vez al día al
-   abrir la pestaña y cada vez que algo falla (`config::refresh`).
+   abrir la pestaña y cada vez que algo falla (`config::refresh`, con lo común
+   en `src-tauri/src/fixes.rs`).
 3. **Otro butler.** Si el que hay no entiende algo, prueba el último, que solo se
    usa si contesta a todo (`itch_heal`).
 4. **La versión web.** Si nada sirve, el aviso ofrece la página de itch.io en una
@@ -127,8 +128,13 @@ pruebas/
 - **Los juegos se abren aislados** con bubblewrap: ven el sistema en modo
   lectura, su carpeta y una carpeta personal propia (`datos/NÚMERO`), donde
   quedan las partidas. El usuario puede quitarlo en las opciones de cada juego.
-- **Si las listas fallan, se enseña la última copia buena** con un aviso.
-
+- **Si las listas fallan, se enseña la última copia buena** con un aviso. Una
+  respuesta cortada, vacía, enorme o que no acaba (45 s) cuenta como fallo y no
+  pisa esa copia.
+- **La lista de juegos instalados no se pierde**: si el archivo se estropea, se
+  usa el anterior, y una entrada que no se entiende se conserva tal cual
+  (`src-tauri/src/keep.rs`).
+- **Quitada en Ajustes, no usa internet**: tampoco busca versiones nuevas.
 - **La ventana web no puede hablar con la app**: no es una ventana de Tauri. No
   guarda cookies ni historial y no sale de https.
 

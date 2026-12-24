@@ -6,6 +6,7 @@
 //! quitar, actualizar) sirve para cualquier otro repositorio de Flatpak: cada
 //! uno es un `Remote` con su dirección y su clave (ver `elementary.rs`).
 
+use crate::keep::Hold;
 use super::*;
 use crate::exec::{run_capture, run_capture_for, system_bin, valid_flatpak_id, CommandSpec, NETWORK_TIMEOUT};
 use crate::{http, pgp};
@@ -497,13 +498,13 @@ impl Flatpak {
         if !valid_flatpak_id(id) {
             return Err(tr!("App-id no válido"));
         }
-        if let Some(d) = self.details.lock().unwrap().get(id) {
+        if let Some(d) = self.details.hold().get(id) {
             return Ok(d.clone());
         }
         let app = http::get_json(&format!("{API}/appstream/{id}{}", locale_query()))?;
         let summary = http::get_json(&format!("{API}/summary/{id}")).unwrap_or(Value::Null);
         let pair = (app, summary);
-        self.details.lock().unwrap().insert(id.to_string(), pair.clone());
+        self.details.hold().insert(id.to_string(), pair.clone());
         Ok(pair)
     }
 

@@ -6,6 +6,7 @@
 //! avisos «job» e «installed-changed», y `STATE.allowed_media` para las
 //! imágenes. Ningún fallo de aquí llega a las demás pestañas.
 
+use crate::keep::Hold;
 pub mod archivo;
 pub mod butler;
 pub mod config;
@@ -77,7 +78,7 @@ fn user() -> R<Option<User>> {
     }
     let stamp = [butler::db(), butler::db().with_extension("db-wal")].iter().filter_map(|p| std::fs::metadata(p).ok()?.modified().ok()).max();
     let Some(stamp) = stamp else { return Ok(None) };
-    if let Some((s, u)) = KNOWN.lock().unwrap().as_ref() {
+    if let Some((s, u)) = KNOWN.hold().as_ref() {
         if *s == stamp {
             return Ok(u.clone());
         }
@@ -85,7 +86,7 @@ fn user() -> R<Option<User>> {
     let v = butler::call("Profile.List", json!({}))?;
     let list = v["profiles"].as_array().ok_or_else(|| Problem::butler("Profile.List"))?;
     let u = list.iter().max_by_key(|p| p["lastConnected"].as_str().unwrap_or("").to_string()).and_then(user_from);
-    *KNOWN.lock().unwrap() = Some((stamp, u.clone()));
+    *KNOWN.hold() = Some((stamp, u.clone()));
     Ok(u)
 }
 
@@ -236,7 +237,7 @@ pub async fn itch_logout() -> R<()> {
 // ---------- Explorar ----------
 
 fn allow(st: &crate::commands::AppState, urls: impl Iterator<Item = String>) {
-    st.allowed_media.lock().unwrap().extend(urls);
+    st.allowed_media.hold().extend(urls);
 }
 
 #[tauri::command]
@@ -485,7 +486,7 @@ fn enqueue(emit: Emit, kind: JobKind, game: i64, name: String, work: impl FnOnce
     static ONE: Mutex<()> = Mutex::new(());
     let task = Arc::new(Task::default());
     let id = {
-        let mut t = tasks().lock().unwrap();
+        let mut t = tasks().hold();
         if t.values().any(|t| t.0 == game) {
             return Err(tr!("«{a}» ya está en la cola.", a = name).into());
         }
@@ -497,7 +498,7 @@ fn enqueue(emit: Emit, kind: JobKind, game: i64, name: String, work: impl FnOnce
     let mut r = Reporter { emit, ev, last: Instant::now() };
     r.send(None);
     std::thread::spawn(move || {
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = ONE.hold();
         let res = if task.cancelled.load(Ordering::SeqCst) {
             Err(Problem::new(Kind::Cancelled, String::new()))
         } else {
@@ -506,7 +507,7 @@ fn enqueue(emit: Emit, kind: JobKind, game: i64, name: String, work: impl FnOnce
             r.send(None);
             work(&task, &mut r)
         };
-        tasks().lock().unwrap().remove(&id);
+        tasks().hold().remove(&id);
         r.ev.cancellable = false;
         (r.ev.speed, r.ev.eta) = (None, None);
         match res {
@@ -527,9 +528,9 @@ fn enqueue(emit: Emit, kind: JobKind, game: i64, name: String, work: impl FnOnce
 
 /// Lo para, si es de aquí. Lo descargado a medias se borra.
 pub fn cancel(id: u64) -> Result<(), String> {
-    let Some((_, t)) = tasks().lock().unwrap().get(&id).cloned() else { return Err(tr!("Esa tarea ya no está en la cola.")) };
+    let Some((_, t)) = tasks().hold().get(&id).cloned() else { return Err(tr!("Esa tarea ya no está en la cola.")) };
     t.cancelled.store(true, Ordering::SeqCst);
-    let install = t.install.lock().unwrap().clone();
+    let install = t.install.hold().clone();
     if let Some(i) = install {
         butler::call("Install.Cancel", json!({ "id": i })).map_err(|e| e.to_string())?;
     }
@@ -551,14 +552,14 @@ fn perform(task: &Task, r: &mut Reporter, game: &Value, upload: &Value, build: &
     let q = butler::call_with("Install.Queue", p, Duration::from_secs(120), &mut on)?;
     let s = |k: &str| q[k].as_str().map(String::from).ok_or_else(|| Problem::butler(format!("Install.Queue: {k}")));
     let (task_id, staging, folder, cave) = (s("id")?, PathBuf::from(s("stagingFolder")?), PathBuf::from(s("installFolder")?), s("caveId")?);
-    *task.install.lock().unwrap() = Some(task_id.clone());
+    *task.install.hold() = Some(task_id.clone());
     let res = if task.cancelled.load(Ordering::SeqCst) {
         Err(Problem::new(Kind::Cancelled, String::new()))
     } else {
         // Puede pasar un buen rato callado mientras descomprime.
         butler::call_with("Install.Perform", json!({ "id": task_id, "stagingFolder": staging }), Duration::from_secs(1800), &mut on)
     };
-    *task.install.lock().unwrap() = None;
+    *task.install.hold() = None;
     if staging.starts_with(juegos::dir().join("downloads")) {
         let _ = std::fs::remove_dir_all(&staging);
     }
@@ -679,7 +680,7 @@ pub async fn itch_folder(game: i64) -> R<()> {
     .await
 }
 
-fn show_folder(p: &std::path::Path) -> R<()> {
+pub fn show_folder(p: &std::path::Path) -> R<()> {
     let bin = crate::exec::system_bin("xdg-open").ok_or_else(|| tr!("No se encontró xdg-open para abrir el navegador."))?;
     let mut c = std::process::Command::new(bin);
     c.arg(p);
@@ -738,7 +739,7 @@ fn check_updates(now: bool) -> R<Vec<Update>> {
         return Ok(vec![]);
     }
     let every = Duration::from_secs(if now { 60 } else { 6 * 3600 });
-    let fresh = UPDATES.lock().unwrap().as_ref().is_some_and(|u| u.0.elapsed() < every);
+    let fresh = UPDATES.hold().as_ref().is_some_and(|u| u.0.elapsed() < every);
     if !fresh {
         // Los instalados desde la versión web no los conoce butler.
         let caves: Vec<&str> = mine.iter().map(|g| g.cave.as_str()).filter(|c| !c.is_empty()).collect();
@@ -747,9 +748,9 @@ fn check_updates(now: bool) -> R<Vec<Update>> {
         }
         let v = butler::call_with("CheckUpdate", json!({ "caveIds": caves }), Duration::from_secs(90), &mut |_, _| {})?;
         let found = v["updates"].as_array().into_iter().flatten().filter_map(|u| Some((u["game"]["id"].as_i64()?, u.clone()))).collect();
-        *UPDATES.lock().unwrap() = Some((Instant::now(), found));
+        *UPDATES.hold() = Some((Instant::now(), found));
     }
-    let g = UPDATES.lock().unwrap();
+    let g = UPDATES.hold();
     let found = &g.as_ref().unwrap().1;
     Ok(mine
         .into_iter()
@@ -784,7 +785,7 @@ fn update(emit: Emit, done: impl FnOnce() + Send + 'static, game: i64) -> R<u64>
     if juegos::running(game) {
         return Err(tr!("«{name}» está abierto: ciérralo antes.", name = g.title).into());
     }
-    let u = UPDATES.lock().unwrap().as_ref().and_then(|u| u.1.get(&game).cloned()).ok_or_else(|| tr!("No hay nada que hacer."))?;
+    let u = UPDATES.hold().as_ref().and_then(|u| u.1.get(&game).cloned()).ok_or_else(|| tr!("No hay nada que hacer."))?;
     enqueue(
         emit,
         JobKind::Update,
@@ -794,7 +795,7 @@ fn update(emit: Emit, done: impl FnOnce() + Send + 'static, game: i64) -> R<u64>
             let (info, raw) = choice(&u).ok_or_else(|| Problem::butler("CheckUpdate"))?;
             let build = raw["build"].clone();
             perform(t, r, &u["game"], &raw, &build, &info, Some(g), None)?;
-            if let Some(u) = UPDATES.lock().unwrap().as_mut() {
+            if let Some(u) = UPDATES.hold().as_mut() {
                 u.1.remove(&game);
             }
             Ok(())
@@ -868,7 +869,7 @@ mod tests {
             let (tx, rx) = std::sync::mpsc::channel();
             let l2 = last.clone();
             let emit: Emit = Arc::new(move |e: &JobEvent| {
-                l2.lock().unwrap().push(e.state.clone());
+                l2.hold().push(e.state.clone());
                 if matches!(e.state.as_str(), "done" | "failed" | "cancelled") {
                     let _ = tx.send(e.clone());
                 }
@@ -907,7 +908,7 @@ mod tests {
         // Versión nueva: se detecta, se pone y no se pierde la partida.
         assert!(check_updates(true).unwrap().is_empty());
         hit("/@control/actualizar");
-        *UPDATES.lock().unwrap() = None;
+        *UPDATES.hold() = None;
         let ups = check_updates(true).unwrap();
         assert_eq!(ups.len(), 1);
         let e = wait(&|e, d| update(e, d, 101));
@@ -931,6 +932,6 @@ mod tests {
         butler::reset().unwrap();
         assert!(user().unwrap().is_none());
         butler::stop();
-        println!("BIEN {:?}", last.lock().unwrap());
+        println!("BIEN {:?}", last.hold());
     }
 }

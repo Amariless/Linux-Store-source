@@ -2,6 +2,7 @@
 //! `kdeglobals`; los demás, en el tema de GTK, en `gtk.css` y en el portal
 //! (acento y preferencia). Lo que falte lo pone la paleta de la app.
 
+use crate::keep::Hold;
 use crate::sources::parse_ini;
 use crate::theme::{hex_to_oklch, norm_hex};
 use gtk::gio;
@@ -182,7 +183,7 @@ static GTK: Mutex<Option<Gtk>> = Mutex::new(None);
 
 fn read_gtk() {
     let s = gtk::Settings::default();
-    *GTK.lock().unwrap() = s.map(|s| Gtk { theme: s.gtk_theme_name().map(|n| n.to_string()).unwrap_or_default(), prefer_dark: s.is_gtk_application_prefer_dark_theme() });
+    *GTK.hold() = s.map(|s| Gtk { theme: s.gtk_theme_name().map(|n| n.to_string()).unwrap_or_default(), prefer_dark: s.is_gtk_application_prefer_dark_theme() });
 }
 
 /// Los colores del tema de GTK. En el hilo principal.
@@ -243,7 +244,7 @@ pub fn dark(web: bool) -> bool {
             return d;
         }
     }
-    let g = GTK.lock().unwrap().clone().unwrap_or_default();
+    let g = GTK.hold().clone().unwrap_or_default();
     web || g.prefer_dark || g.theme.to_ascii_lowercase().contains("dark") || portal("color-scheme").and_then(|v| v.get::<u32>()) == Some(1)
 }
 
@@ -252,7 +253,7 @@ pub fn load(app: &tauri::AppHandle, dark: bool) -> Colors {
     if is_kde() {
         return kde();
     }
-    let theme = GTK.lock().unwrap().clone().unwrap_or_default().theme;
+    let theme = GTK.hold().clone().unwrap_or_default().theme;
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = app.run_on_main_thread(move || {
         let _ = tx.send(gtk_theme(&theme, dark));

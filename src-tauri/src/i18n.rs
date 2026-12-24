@@ -40,11 +40,11 @@ type Catalog = HashMap<String, String>;
 fn catalog(lang: &str) -> Option<&'static Catalog> {
     static PARSED: RwLock<Vec<(&'static str, &'static Catalog)>> = RwLock::new(Vec::new());
     let find = |v: &[(&'static str, &'static Catalog)]| v.iter().find(|c| c.0 == lang).map(|c| c.1);
-    if let Some(c) = find(&PARSED.read().unwrap()) {
+    if let Some(c) = find(&PARSED.read().unwrap_or_else(|e| e.into_inner())) {
         return Some(c);
     }
     let (code, text) = CATALOGS.iter().find(|c| c.0 == lang)?;
-    let mut v = PARSED.write().unwrap();
+    let mut v = PARSED.write().unwrap_or_else(|e| e.into_inner());
     if let Some(c) = find(&v) {
         return Some(c);
     }
@@ -85,12 +85,12 @@ pub fn system_language() -> &'static str {
 /// Fija el idioma: un código con catálogo, o «auto»/vacío para el del sistema.
 pub fn set(choice: Option<&str>) -> &'static str {
     let lang = choice.and_then(known).unwrap_or_else(system_language);
-    *CURRENT.write().unwrap() = lang;
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = lang;
     lang
 }
 
 pub fn current() -> &'static str {
-    *CURRENT.read().unwrap()
+    *CURRENT.read().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Traduce un texto en español al idioma actual.

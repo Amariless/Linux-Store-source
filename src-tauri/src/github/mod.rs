@@ -4,6 +4,7 @@
 //! cuando se abre la pestaña o si hay algo instalado desde ella (para avisar de
 //! versiones nuevas); sin cuenta ni token.
 
+use crate::keep::Hold;
 pub mod assets;
 pub mod catalog;
 pub mod fetch;
@@ -158,7 +159,7 @@ fn cached(key: &str, ttl: u64) -> Option<String> {
 }
 
 fn store(key: &str, text: &str) {
-    let _ = std::fs::write(cache_file(key), text);
+    let _ = crate::appimage::write_atomic(&cache_file(key), text.as_bytes(), 0o600);
 }
 
 /// Al arrancar: descargas que se quedaron a medias y respuestas viejas.
@@ -169,6 +170,21 @@ pub fn prune() {
             let p = e.path();
             let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
         }
+    }
+}
+
+/// ¿Es lo que se ha pedido? Lo que no, ni se usa ni pisa la última copia buena.
+fn makes_sense(path: &str, accept: &str, text: &str) -> bool {
+    if accept != JSON {
+        return !text.trim().is_empty();
+    }
+    let Ok(v) = serde_json::from_str::<Value>(text) else { return false };
+    match path.split('?').next().unwrap_or(path) {
+        p if p.ends_with("/releases") => v.as_array().is_some_and(|a| a.iter().all(|r| r["tag_name"].is_string())),
+        "/search/repositories" => v["items"].is_array(),
+        p if p.ends_with("/languages") => v.is_object(),
+        p if p.starts_with("/repos/") && p.matches('/').count() == 3 => v["full_name"].is_string(),
+        _ => v.is_object() || v.is_array(),
     }
 }
 
@@ -183,7 +199,7 @@ fn api(path: &str, accept: &str, ttl: u64) -> Result<String, String> {
     let r = http::get_status(&url, accept).and_then(|(code, resp)| {
         let header = |k: &str| resp.header(k).and_then(|v| v.parse::<u64>().ok());
         match code {
-            200 => http::body(resp),
+            200 => http::body(resp).and_then(|t| if makes_sense(path, accept, &t) { Ok(t) } else { Err(tr!("GitHub ha contestado algo que no se entiende. Suele arreglarse solo: prueba dentro de un rato.")) }),
             403 | 429 if header("x-ratelimit-remaining") == Some(0) || header("retry-after").is_some() || code == 429 => {
                 let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                 let secs = header("retry-after").or_else(|| header("x-ratelimit-reset").map(|t| t.saturating_sub(now))).unwrap_or(60);
@@ -351,7 +367,7 @@ fn scorecard(repo: &str) -> Result<Option<f64>, String> {
         None => {
             let (code, resp) = http::get_status(&url, "application/json")?;
             let t = match code {
-                200 => http::body(resp)?,
+                200 => http::body(resp).ok().filter(|t| serde_json::from_str::<Value>(t).is_ok_and(|v| v.is_object())).ok_or("?")?,
                 404 => "{}".into(),
                 _ => return Err(format!("HTTP {code}")),
             };
@@ -387,7 +403,7 @@ pub async fn gh_browse(state: St<'_>, filter: catalog::Filter) -> Result<catalog
             return Err(tr!("Has quitado esta tienda en Ajustes."));
         }
         let p = catalog::browse(&filter, Host::detect(st.distro.family), today());
-        st.allowed_media.lock().unwrap().extend(p.repos.iter().filter_map(|r| r.icon.clone()));
+        st.allowed_media.hold().extend(p.repos.iter().filter_map(|r| r.icon.clone()));
         Ok(p)
     })
     .await
@@ -440,7 +456,7 @@ pub async fn gh_search(state: St<'_>, query: String, language: Option<String>, s
                 }
             }
         }
-        st.allowed_media.lock().unwrap().extend(out.iter().filter_map(|r| r.icon.clone()));
+        st.allowed_media.hold().extend(out.iter().filter_map(|r| r.icon.clone()));
         let total = v["total_count"].as_u64().unwrap_or(0);
         Ok(Found { more: page * PER_PAGE < total.min(1000), repos: out, total })
     })
@@ -488,7 +504,7 @@ pub async fn gh_project(state: St<'_>, repo: String) -> Result<Project, String> 
             repo.downloads = Some(r.assets.iter().map(|a| a.downloads).sum()).filter(|n| *n > 0);
             repo.signed |= r.assets.iter().any(|a| a.signed);
         }
-        st.allowed_media.lock().unwrap().extend(readme::images(&readme).chain(repo.avatar.clone()).chain(repo.icon.clone()));
+        st.allowed_media.hold().extend(readme::images(&readme).chain(repo.avatar.clone()).chain(repo.icon.clone()));
         for l in readme::spans(&readme).filter_map(|s| s.link.as_ref()).filter(|l| matches!(l.kind, "file" | "maybe")) {
             fetch::offer(&l.url, Offer { repo: full.clone(), ..Default::default() });
         }
@@ -506,7 +522,7 @@ pub async fn gh_safety(state: St<'_>, repo: String, flathub: Vec<String>) -> Res
         let name = full.split('/').nth(1).unwrap_or("").to_lowercase();
         let squash = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
         let mut ids: Vec<String> = {
-            let ix = st.index.lock().unwrap();
+            let ix = st.index.hold();
             let same = ix.search(&name, &["flatpak".into()], 8).unwrap_or_default().into_iter().filter(|e| squash(&e.name) == squash(&name) || squash(&e.id).ends_with(&squash(&name))).map(|e| e.id);
             flathub.into_iter().filter(|id| ix.get("flatpak", id).is_some()).chain(same).collect()
         };
@@ -563,7 +579,7 @@ pub async fn gh_download(app: AppHandle, state: St<'_>, url: String) -> Result<R
         // Un paquete con el nombre de uno de la distro ocuparía su lugar.
         if let Some(p) = r.package.as_ref() {
             if let Some(s) = &p.source {
-                if st.index.lock().unwrap().get(s, &p.id).is_some() {
+                if st.index.hold().get(s, &p.id).is_some() {
                     r.warnings.push(tr!("Tu distro ya tiene un paquete «{name}» firmado: este ocuparía su lugar.", name = p.id));
                 }
             }
@@ -723,5 +739,33 @@ mod tests {
                 println!("    {} {:?} {}", l.0.kind, l.1, l.0.url);
             }
         }
+    }
+
+    #[test]
+    fn respuestas_rotas() {
+        let host = Host { family: Family::Arch, arch: "x86_64", flatpak: true };
+        let repo = r#"{"full_name":"o/r","owner":{"avatar_url":"https://avatars.githubusercontent.com/u/1"},"stargazers_count":5,"license":{"spdx_id":"MIT"},"language":"Rust","created_at":"2026-01-01T00:00:00Z","pushed_at":"2026-01-01T00:00:00Z","archived":false,"topics":["a"]}"#;
+        let rel = r#"[{"tag_name":"v1","published_at":"2026-01-01T00:00:00Z","name":"Uno","html_url":"https://github.com/o/r/releases/tag/v1","assets":[{"name":"a-x86_64.AppImage","browser_download_url":"https://github.com/o/r/releases/download/v1/a-x86_64.AppImage","size":5,"updated_at":"2026-01-01T00:00:00Z","digest":"sha256:00","download_count":3}]}]"#;
+        let html = r##"<h1 align="center">T</h1><p><img src="a.png" width="20"><a href="#x">y</a></p><ul><li>z</li></ul><table><tr><td>1</td></tr></table><pre><code>x</code></pre>"##;
+        let t = std::time::Instant::now();
+        for bad in crate::keep::broken(repo).iter().chain(&crate::keep::broken(rel)).chain(&crate::keep::broken(html)) {
+            readme::blocks(bad, "o/r");
+            let Ok(v) = serde_json::from_str::<Value>(bad) else { continue };
+            if let Some(r) = repo_from(&v) {
+                assert_eq!(parse_repo(&r.full_name).as_deref(), Some(r.full_name.as_str()));
+                signals(&r, &releases_from(&v, "o/r", host), 20_000);
+            }
+            for a in releases_from(&v, "o/r", host).iter().flat_map(|r| &r.assets) {
+                assert!(a.url.starts_with("https://github.com/o/r/releases/"));
+            }
+        }
+        // Lo que no es lo pedido ni se usa ni se guarda encima de lo bueno.
+        let (r, l) = ("/repos/o/r", "/repos/o/r/releases?per_page=10");
+        assert!(makes_sense(r, JSON, repo) && makes_sense(l, JSON, rel) && makes_sense(l, JSON, "[]") && makes_sense("/search/repositories?q=a", JSON, r#"{"items":[]}"#));
+        for (p, bad) in [(r, "{}"), (r, rel), (l, repo), (l, "[{}]"), (l, ""), (l, &rel[..40]), (r, "<html>"), ("/search/repositories?q=a", "{}"), ("/repos/o/r/languages", "[]")] {
+            assert!(!makes_sense(p, JSON, bad), "{p} {bad}");
+        }
+        assert!(!makes_sense("/repos/o/r/readme", HTML, " "));
+        assert!(t.elapsed() < Duration::from_secs(60), "{:?}", t.elapsed());
     }
 }

@@ -23,12 +23,14 @@
   import Itch from "../itch/ui/Itch.svelte";
   import ItchDialogs from "../itch/ui/Dialogs.svelte";
   import ItchSafe from "../itch/ui/Safe.svelte";
+  import Safe from "./components/Safe.svelte";
   import Github from "./pages/Github.svelte";
   import Explore from "./pages/Explore.svelte";
   import Installed from "./pages/Installed.svelte";
   import Updates from "./pages/Updates.svelte";
 
-  const order: Tab[] = ["explore", "github", "itch", "installed", "updates"];
+  const label = (x: Tab) => (x === "explore" ? t("Explorar") : x === "installed" ? t("Instaladas") : t("Actualizaciones"));
+  const order: Tab[] = ["explore", "github", "itch", "curseforge", "installed", "updates"];
   // Cada pestaña se monta la primera vez que se abre y después se queda viva
   // (oculta): volver a ella es instantáneo y conserva el scroll.
   let visited = $state<Record<string, boolean>>({ explore: true });
@@ -82,7 +84,7 @@
   $effect(() => {
     // En modo ligero, cuando se abran: cada una ocupa memoria.
     if (!store.booted || store.env?.light) return;
-    const t = setTimeout(() => order.forEach((o) => (visited[o] = true)), 900);
+    const t = setTimeout(() => order.forEach((o) => o !== "curseforge" && store.hasTab(o) && (visited[o] = true)), 900);
     return () => clearTimeout(t);
   });
 
@@ -156,13 +158,14 @@
   <TitleBar />
   <main>
     {#each order as t (t)}
-      {#if visited[t]}
+      {#if visited[t] && store.hasTab(t)}
         <div class="view" bind:this={viewEl[t]} class:active={store.tab === t} class:leaving={leaving === t && store.tab !== t} class:idle={store.tab !== t && leaving !== t} class:enter={t === "explore" && entering} class:first={firstEnter} inert={store.tab !== t || store.welcoming}>
-          {#if t === "explore"}<Explore />
-          {:else if t === "github"}<Github />
+          {#if t === "explore"}<Safe name={label(t)}><Explore /></Safe>
+          {:else if t === "github"}<Safe name="GitHub"><Github /></Safe>
           {:else if t === "itch"}<ItchSafe><Itch /></ItchSafe>
-          {:else if t === "installed"}<Installed />
-          {:else}<Updates />{/if}
+          {:else if t === "curseforge"}<Safe name="CurseForge" load={() => import("../curseforge/ui/Curseforge.svelte")} />
+          {:else if t === "installed"}<Safe name={label(t)}><Installed /></Safe>
+          {:else}<Safe name={label(t)}><Updates /></Safe>{/if}
         </div>
       {/if}
     {/each}

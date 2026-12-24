@@ -9,6 +9,7 @@
 //!   fichas/N        lo que lee lanzar.sh para abrirlo
 //!   registros/N.log lo que escribió la última vez
 
+use crate::keep::Hold;
 use super::butler::{self, base};
 use super::problema::{Kind, Problem};
 use serde::{Deserialize, Serialize};
@@ -58,7 +59,7 @@ fn list_path() -> PathBuf {
 }
 
 pub fn all() -> Vec<Game> {
-    std::fs::read_to_string(list_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    crate::keep::load_list(&list_path())
 }
 
 pub fn get(id: i64) -> Option<Game> {
@@ -66,12 +67,11 @@ pub fn get(id: i64) -> Option<Game> {
 }
 
 fn change<T>(f: impl FnOnce(&mut Vec<Game>) -> T) -> Result<T, Problem> {
-    let _g = LOCK.lock().unwrap();
+    let _g = LOCK.hold();
     let mut v = all();
     let r = f(&mut v);
     v.sort_by_key(|g| g.title.to_lowercase());
-    let t = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
-    crate::appimage::write_atomic(&list_path(), t.as_bytes(), 0o600)?;
+    crate::keep::save_list(&list_path(), &v)?;
     Ok(r)
 }
 

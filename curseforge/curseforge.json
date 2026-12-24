@@ -1,0 +1,35 @@
+{
+  "_": "Lo que puede cambiar con el tiempo. Ver curseforge/LEEME.md. ~/.config/linux-store/curseforge.json cambia solo los valores que traiga.",
+  "store": "curseforge",
+  "revision": 1,
+  "api": "https://api.curseforge.com",
+  "site": "https://www.curseforge.com",
+  "key_page": "https://console.curseforge.com/",
+  "terms_page": "https://support.curseforge.com/en/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions",
+  "paths": {
+    "games": "/v1/games?index={index}&pageSize=50",
+    "categories": "/v1/categories?gameId={game}",
+    "search": "/v1/mods/search?gameId={game}&classId={class}&searchFilter={query}&sortField={sort}&sortOrder={order}&index={index}&pageSize={size}",
+    "mod": "/v1/mods/{mod}",
+    "description": "/v1/mods/{mod}/description",
+    "files": "/v1/mods/{mod}/files?index={index}&pageSize={size}",
+    "file": "/v1/mods/{mod}/files/{file}",
+    "mods_by_id": "/v1/mods",
+    "files_by_id": "/v1/mods/files"
+  },
+  "page_size": 30,
+  "sorts": [
+    { "id": 2, "name": "popular", "order": "desc" },
+    { "id": 6, "name": "downloads", "order": "desc" },
+    { "id": 3, "name": "updated", "order": "desc" },
+    { "id": 4, "name": "name", "order": "asc" }
+  ],
+  "file_hosts": ["edge.forgecdn.net", "mediafilez.forgecdn.net", "mediafiles.forgecdn.net", "media.forgecdn.net"],
+  "image_hosts": ["media.forgecdn.net"],
+  "good_status": [4, 10],
+  "folders": [
+    { "game": 432, "class": 6, "path": ".minecraft/mods", "proof": ".minecraft/launcher_profiles.json" },
+    { "game": 432, "class": 12, "path": ".minecraft/resourcepacks", "proof": ".minecraft/launcher_profiles.json" },
+    { "game": 432, "class": 6552, "path": ".minecraft/shaderpacks", "proof": ".minecraft/launcher_profiles.json" }
+  ]
+}

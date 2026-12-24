@@ -223,6 +223,8 @@ export interface Settings {
   welcomed: boolean;
   /** Tiendas que no se enseñan. */
   hidden: StoreId[];
+  /** CurseForge, provisional: viene apagada. */
+  curseforge: boolean;
 }
 
 export interface Theme {
@@ -235,7 +237,7 @@ export interface Theme {
 export interface JobEvent {
   id: number;
   kind: "install" | "remove" | "update" | "repair";
-  source: SourceKind | "itch";
+  source: SourceKind | "itch" | "curseforge";
   target: string | null;
   name: string;
   state: "queued" | "running" | "done" | "failed" | "cancelled";

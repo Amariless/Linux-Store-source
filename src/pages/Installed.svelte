@@ -8,6 +8,8 @@
   import Icon from "../components/Icon.svelte";
   import LocalRemoveDialog from "../components/LocalRemoveDialog.svelte";
   import SourceFilter from "../components/SourceFilter.svelte";
+  import Safe from "../components/Safe.svelte";
+  import { cf } from "../../curseforge/ui/curseforge.svelte";
   import ItchGames from "../../itch/ui/Games.svelte";
   import ItchSafe from "../../itch/ui/Safe.svelte";
   import { itch } from "../../itch/ui/itch.svelte";
@@ -49,6 +51,7 @@
       );
     }
     api.localApps().then((l) => (local = l), () => (local = []));
+    cf.loadInstalled();
     api.orphans().then((o) => (orphans = o), () => (orphans = []));
   });
 
@@ -66,6 +69,8 @@
   const mine = $derived(store.sources.length ? [] : local.filter((a) => match(a.name, a.path)));
 
   const games = $derived(store.sources.length ? [] : itch.games.filter((g) => match(g.title, g.author)).sort((a, b) => (order === "size" ? b.size - a.size : a.title.localeCompare(b.title))));
+
+  const mods = $derived(store.sources.length ? [] : cf.installed.filter((i) => match(cf.names[i.project] ?? "", i.path)).sort((a, b) => (order === "size" ? b.size - a.size : 0)));
 
   async function openLocal(a: LocalApp) {
     try {
@@ -204,6 +209,12 @@
       <section class="mine">
         {@render fold("itch", t("Juegos de itch.io"), games.length)}
         {#if !folded.itch}<div transition:slide={{ duration: 220 }}><ItchSafe quiet><ItchGames {games} /></ItchSafe></div>{/if}
+      </section>
+    {/if}
+    {#if mods.length}
+      <section class="mine">
+        {@render fold("curseforge", t("Archivos de CurseForge"), mods.length)}
+        {#if !folded.curseforge}<div transition:slide={{ duration: 220 }}><Safe name="CurseForge" quiet load={() => import("../../curseforge/ui/Installed.svelte")} props={{ items: mods }} /></div>{/if}
       </section>
     {/if}
     {#if gone.length && !store.sources.length}

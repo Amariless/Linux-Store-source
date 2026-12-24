@@ -2,9 +2,10 @@ import { setLocale, t } from "./i18n.svelte";
 import { api, on, type Settings, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type StoreId, type UpdatesReport } from "./api";
 
 import type { GhList } from "./github.svelte";
+import { cf, type Place as CfPlace } from "../../curseforge/ui/curseforge.svelte";
 import { itch, type Place as ItchPlace } from "../../itch/ui/itch.svelte";
 
-export type Tab = "explore" | "github" | "itch" | "installed" | "updates";
+export type Tab = "explore" | "github" | "itch" | "curseforge" | "installed" | "updates";
 
 export interface JobView extends JobEvent {
   startedAt: number;
@@ -21,6 +22,7 @@ interface Place {
   list: GhList | null;
   repo: string | null;
   itch: ItchPlace;
+  cf: CfPlace;
 }
 
 class Store {
@@ -67,6 +69,12 @@ class Store {
     const last = this.#back[this.#back.length - 1];
     if (last && last.tab === "itch" && !last.itch.game) this.go(-1);
     else itch.game = null;
+  }
+
+  closeMod() {
+    const last = this.#back[this.#back.length - 1];
+    if (last && last.tab === "curseforge" && !last.cf.project) this.go(-1);
+    else cf.project = null;
   }
 
   /** Abre una página en el navegador. */
@@ -121,7 +129,7 @@ class Store {
   /** La última consulta falló (la cajita del contador se cierra). */
   updatesFailed = $state(false);
   get updatesCount(): number | null {
-    return this.updates ? this.updates.updates.length + this.ghUpdates.length + itch.updates.length : null;
+    return this.updates ? this.updates.updates.length + this.ghUpdates.length + itch.updates.length + cf.updates.length : null;
   }
 
   /** Cuándo se comprobó por última vez (ms). */
@@ -147,6 +155,24 @@ class Store {
   isHidden(s: StoreId): boolean {
     return !!this.env?.settings.hidden.includes(s);
   }
+  /** CurseForge está activada (viene apagada). */
+  get curseforge(): boolean {
+    return !!this.env?.settings.curseforge;
+  }
+  async setCurseforge(on: boolean) {
+    if (on === this.curseforge) return;
+    if (!(await this.saveSettings({ curseforge: on }))) return;
+    if (on) cf.check(true);
+    else {
+      if (this.tab === "curseforge") this.tab = "explore";
+      cf.clear();
+    }
+  }
+  /** Las pestañas que se enseñan. Las de tiendas apagadas ni se montan. */
+  hasTab(t: Tab): boolean {
+    return t === "curseforge" ? this.curseforge : !((t === "github" || t === "itch") && this.isHidden(t));
+  }
+
   /** Quita o devuelve una tienda. Lo instalado desde ella no se toca. */
   async setHidden(s: StoreId, hide: boolean) {
     const hidden = (this.env?.settings.hidden ?? []).filter((x) => x !== s);
@@ -168,7 +194,9 @@ class Store {
   async checkUpdates(only?: SourceKind, now = false) {
     if (!only) {
       this.checkGithub(now);
-      itch.check(now);
+      // Las tiendas apagadas no usan internet.
+      if (!this.isHidden("itch")) itch.check(now);
+      if (this.curseforge) cf.check(now);
     }
     const kinds = (only ? [only] : this.available).filter((k) => !this.updatesWaiting.includes(k));
     if (!kinds.length) return;
@@ -190,8 +218,11 @@ class Store {
     this.updatesAt = Date.now();
     this.updatesFailed = failed === kinds.length && !this.updates?.updates.length;
   }
-  #recheck(s: SourceKind | "itch") {
+  #recheck(s: SourceKind | "itch" | "curseforge") {
     if (s === "itch") itch.check();
+    else if (s === "curseforge") {
+      if (this.curseforge) cf.check(true);
+    }
     else this.checkUpdates(s);
   }
   #mergeReports() {
@@ -296,7 +327,7 @@ class Store {
   // ---------- Atrás y adelante ----------
   #back: Place[] = [];
   #forward: Place[] = [];
-  #here: Place = { tab: "explore", detail: null, category: null, query: "", gh: "", list: null, repo: null, itch: itch.place };
+  #here: Place = { tab: "explore", detail: null, category: null, query: "", gh: "", list: null, repo: null, itch: itch.place, cf: cf.place };
   #replace = false;
   /** Lo que hay abierto encima (diálogos, captura en grande): «atrás» lo
    *  cierra antes de cambiar de sitio. */
@@ -310,7 +341,7 @@ class Store {
   }
 
   get place(): Place {
-    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim(), gh: this.ghQuery, list: this.ghList, repo: this.repo, itch: itch.place };
+    return { tab: this.tab, detail: this.detail ? { source: this.detail.source, id: this.detail.id } : null, category: this.category, query: this.query.trim(), gh: this.ghQuery, list: this.ghList, repo: this.repo, itch: itch.place, cf: cf.place };
   }
 
   /** Se llama con cada cambio de sitio (App.svelte). */
@@ -336,13 +367,14 @@ class Store {
     if (!p) return;
     to.push(this.#here);
     this.#here = p;
-    this.tab = p.tab;
+    this.tab = this.hasTab(p.tab) ? p.tab : "explore";
     this.category = p.category;
     this.query = p.query;
     if (p.gh !== this.ghQuery) this.ghInput = this.ghQuery = p.gh;
     if (JSON.stringify(p.list) !== JSON.stringify(this.ghList)) this.ghList = p.list;
     this.repo = p.repo;
     itch.place = p.itch;
+    cf.place = p.cf;
     if (JSON.stringify(p.detail) !== JSON.stringify(this.detail)) {
       if (p.detail) this.detailKey++;
       this.detail = p.detail;
@@ -404,6 +436,7 @@ class Store {
       });
     });
     itch.init();
+    cf.init();
     on("installed-changed", () => {
       this.installedTick++;
       // El backend vacía su caché de fichas: hay que volver a prepararlas.
@@ -420,7 +453,7 @@ class Store {
         this.#logTick++;
       }
       this.jobs[ev.id] = { ...ev, line: null, startedAt: prev?.startedAt ?? Date.now(), progress: ev.progress ?? prev?.progress ?? null };
-      if (ev.kind !== "remove" && ev.source !== "itch" && ev.finished.length) this.#applied(ev.source, ev.finished);
+      if (ev.kind !== "remove" && ev.source !== "itch" && ev.source !== "curseforge" && ev.finished.length) this.#applied(ev.source, ev.finished);
       if (ev.state === "done") {
         const msg = ev.kind === "install" ? t("{name}: instalado", { name: ev.name }) : ev.kind === "remove" ? t("{name}: desinstalado", { name: ev.name }) : ev.kind === "repair" ? t("{name}: reparado", { name: ev.name }) : t("{name}: actualizado", { name: ev.name });
         this.showToast(msg);

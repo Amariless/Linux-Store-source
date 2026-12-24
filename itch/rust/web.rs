@@ -47,10 +47,15 @@ fn get(url: &str) -> Result<String, Problem> {
     if !is_page(url) {
         return Err(Problem::format(url));
     }
-    match agent().get(url).call() {
+    // El límite es para todo, no por trozo: una respuesta que gotea no acabaría
+    // nunca.
+    match agent().get(url).timeout(Duration::from_secs(45)).call() {
         Ok(r) => {
             let mut b = Vec::new();
-            r.into_reader().take(MAX).read_to_end(&mut b).map_err(Problem::net)?;
+            r.into_reader().take(MAX + 1).read_to_end(&mut b).map_err(Problem::net)?;
+            if b.len() as u64 > MAX {
+                return Err(Problem::format(format!("> {} MB: {url}", MAX >> 20)));
+            }
             Ok(String::from_utf8_lossy(&b).into_owned())
         }
         Err(ureq::Error::Status(c @ (500..=599 | 429), _)) => Err(Problem::server(c)),
@@ -191,9 +196,9 @@ fn image(u: &str) -> Option<String> {
     (u.len() < 1000 && crate::http::https_host(u).is_some_and(|h| h.ends_with("itch.zone") || h.ends_with("itch.io"))).then(|| u.to_string())
 }
 
-/// None si eso no es una lista de itch.io.
+/// None si eso no es una lista de itch.io, o no ha llegado entera.
 fn parse_rss(xml: &str) -> Option<Vec<Item>> {
-    if !xml.contains("<rss") {
+    if !xml.contains("<rss") || !xml.contains("</rss>") {
         return None;
     }
     let mut r = quick_xml::Reader::from_str(xml);
@@ -289,6 +294,9 @@ fn attr(html: &str, name: &str) -> Option<String> {
 /// La lista, sacada de la página web en vez del RSS.
 fn parse_cells(html: &str) -> Option<Vec<Item>> {
     let m = &config::get().marks;
+    if !html.contains("</html>") {
+        return None;
+    }
     let out: Vec<Item> = html
         .split(m.cell.as_str())
         .skip(1)
@@ -465,7 +473,7 @@ fn parse_page(html: &str, p: &mut Page) {
         }
     }
     // Las capturas en grande, si la página las enlaza.
-    for a in html.split(m.shot.as_str()).skip(1).filter_map(|r| r.split("src=\"").nth(1)?.split('"').next()) {
+    for a in html.split(m.shot.as_str()).skip(1).take(60).filter_map(|r| r.split("src=\"").nth(1)?.split('"').next()) {
         let a = readme::unescape(a);
         let big = html.find(&format!("src=\"{a}\"")).and_then(|i| html[..i].rfind("href=\"").and_then(|j| html[j + 6..].split('"').next())).and_then(image);
         if let (Some(s), Some(b)) = (p.shots.iter_mut().find(|s| s.0 == a), big) {
@@ -483,7 +491,7 @@ fn page_url(url: &str) -> Option<String> {
 pub fn page(url: &str) -> Result<Page, Problem> {
     let url = page_url(url).ok_or_else(|| Problem::format(url))?;
     let (data, html) = std::thread::scope(|s| {
-        let html = s.spawn(|| fetch(&url, LIST_TTL, |t| t.contains("<html").then(|| t.to_string())));
+        let html = s.spawn(|| fetch(&url, LIST_TTL, |t| (t.contains("<html") && t.contains("</html>")).then(|| t.to_string())));
         (fetch(&format!("{url}/data.json"), LIST_TTL, |t| parse_data(t, &url)), html.join())
     });
     // Sin data.json, lo básico también está en la página.
@@ -613,5 +621,22 @@ mod tests {
         let b = parse_basic(&get(&p.url).unwrap(), &p.url).unwrap();
         println!("{b:?}");
         assert_eq!((b.id, b.title, b.shots.len()), (p.id, p.title, p.shots.len()));
+    }
+
+    #[test]
+    fn respuestas_rotas() {
+        const CELLS: &str = include_str!("../pruebas/muestras/lista.html");
+        let t = std::time::Instant::now();
+        let url = "https://autora.itch.io/juego";
+        for bad in crate::keep::broken(RSS).iter().chain(&crate::keep::broken(CELLS)).chain(&crate::keep::broken(DATA)).chain(&crate::keep::broken(PAGE)) {
+            for v in [parse_rss(bad), parse_cells(bad)].into_iter().flatten().flatten() {
+                assert!(!v.title.is_empty() && is_page(&v.url), "{v:?}");
+            }
+            let mut p = parse_data(bad, url).or_else(|| parse_basic(bad, url)).unwrap_or_default();
+            parse_page(bad, &mut p);
+        }
+        // Una lista cortada no vale: pisaría la última buena con media.
+        assert!(parse_rss(&RSS[..RSS.len() * 3 / 4]).is_none() && parse_cells(&CELLS[..CELLS.len() * 3 / 4]).is_none());
+        assert!(t.elapsed() < Duration::from_secs(60), "{:?}", t.elapsed());
     }
 }

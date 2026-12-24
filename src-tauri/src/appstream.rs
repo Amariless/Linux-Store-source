@@ -336,9 +336,25 @@ pub fn parse_lang<R: BufRead>(input: R, lang: Option<&str>) -> Vec<Component> {
     out
 }
 
-/// Un catálogo descargado, comprimido con gzip.
-pub fn parse_gz(data: &[u8]) -> Vec<Component> {
-    parse_lang(BufReader::new(flate2::read::GzDecoder::new(data)), crate::paths::lang().as_deref())
+/// Un catálogo descargado, comprimido con gzip. None si no ha llegado entero o
+/// al descomprimirlo pasa de `max`: con la mitad de la lista se borraría del
+/// índice la otra mitad.
+pub fn parse_gz(data: &[u8], max: u64) -> Option<Vec<Component>> {
+    /// Deja pasar lo que se lee y se queda con el final.
+    struct Tail<R>(R, Vec<u8>);
+    impl<R: Read> Read for &mut Tail<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.extend_from_slice(&buf[..n]);
+            let extra = self.1.len().saturating_sub(64);
+            self.1.drain(..extra);
+            Ok(n)
+        }
+    }
+    let mut r = Tail(flate2::read::GzDecoder::new(data).take(max), vec![]);
+    let v = parse_lang(BufReader::new(&mut r), crate::paths::lang().as_deref());
+    let whole = r.1.windows(13).any(|w| w == b"</components>");
+    whole.then_some(v)
 }
 
 pub fn parse_file(path: &Path) -> Vec<Component> {

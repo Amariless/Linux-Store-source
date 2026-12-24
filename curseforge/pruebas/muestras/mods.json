@@ -1,0 +1,408 @@
+{
+ "data": [
+  {
+   "id": 1,
+   "gameId": 432,
+   "classId": 6,
+   "name": "Mod 1",
+   "slug": "mod-1",
+   "summary": "Un mod de prueba",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/mod-1"
+   },
+   "status": 4,
+   "downloadCount": 1234567,
+   "categories": [
+    {
+     "id": 1,
+     "name": "Tecnología"
+    }
+   ],
+   "authors": [
+    {
+     "id": 1,
+     "name": "Autora",
+     "url": "https://www.curseforge.com/members/autora"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/1/a.png",
+    "url": "https://media.forgecdn.net/avatars/1/a.png"
+   },
+   "screenshots": [
+    {
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/1/b.png",
+     "url": "https://media.forgecdn.net/attachments/1/b.png"
+    },
+    {
+     "url": "http://media.forgecdn.net/sin-https.png"
+    }
+   ],
+   "latestFiles": [
+    {
+     "id": 1001,
+     "gameId": 432,
+     "modId": 1,
+     "isAvailable": true,
+     "displayName": "Prueba 1001",
+     "fileName": "prueba-1001.jar",
+     "releaseType": 1,
+     "fileStatus": 4,
+     "hashes": [
+      {
+       "value": "dddddddddddddddddddddddddddddddd",
+       "algo": 2
+      },
+      {
+       "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "algo": 1
+      }
+     ],
+     "fileDate": "2026-01-02T03:04:05.67Z",
+     "fileLength": 1234,
+     "downloadCount": 5,
+     "downloadUrl": "https://edge.forgecdn.net/files/1/1001/prueba-1001.jar",
+     "gameVersions": [
+      "1.20.1",
+      "Fabric"
+     ],
+     "dependencies": [
+      {
+       "modId": 55,
+       "relationType": 3
+      },
+      {
+       "modId": 56,
+       "relationType": 2
+      }
+     ],
+     "isEarlyAccessContent": false
+    },
+    {
+     "id": 1002,
+     "gameId": 432,
+     "modId": 1,
+     "isAvailable": true,
+     "displayName": "Prueba 1002",
+     "fileName": "prueba-1002.jar",
+     "releaseType": 1,
+     "fileStatus": 4,
+     "hashes": [
+      {
+       "value": "dddddddddddddddddddddddddddddddd",
+       "algo": 2
+      },
+      {
+       "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "algo": 1
+      }
+     ],
+     "fileDate": "2026-01-02T03:04:05.67Z",
+     "fileLength": 1234,
+     "downloadCount": 5,
+     "downloadUrl": null,
+     "gameVersions": [
+      "1.20.1",
+      "Fabric"
+     ],
+     "dependencies": [
+      {
+       "modId": 55,
+       "relationType": 3
+      },
+      {
+       "modId": 56,
+       "relationType": 2
+      }
+     ],
+     "isEarlyAccessContent": false
+    },
+    {
+     "id": 1003,
+     "gameId": 432,
+     "modId": 1,
+     "isAvailable": true,
+     "displayName": "Prueba 1003",
+     "fileName": "prueba-1003.jar",
+     "releaseType": 1,
+     "fileStatus": 4,
+     "hashes": [
+      {
+       "value": "dddddddddddddddddddddddddddddddd",
+       "algo": 2
+      },
+      {
+       "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "algo": 1
+      }
+     ],
+     "fileDate": "2026-01-02T03:04:05.67Z",
+     "fileLength": 1234,
+     "downloadCount": 5,
+     "downloadUrl": "https://example.org/a.jar",
+     "gameVersions": [
+      "1.20.1",
+      "Fabric"
+     ],
+     "dependencies": [
+      {
+       "modId": 55,
+       "relationType": 3
+      },
+      {
+       "modId": 56,
+       "relationType": 2
+      }
+     ],
+     "isEarlyAccessContent": false
+    },
+    {
+     "id": 1004,
+     "gameId": 432,
+     "modId": 1,
+     "isAvailable": true,
+     "displayName": "Prueba 1004",
+     "fileName": "prueba-1004.jar",
+     "releaseType": 1,
+     "fileStatus": 4,
+     "hashes": [
+      {
+       "value": "dddddddddddddddddddddddddddddddd",
+       "algo": 2
+      }
+     ],
+     "fileDate": "2026-01-02T03:04:05.67Z",
+     "fileLength": 1234,
+     "downloadCount": 5,
+     "downloadUrl": "https://edge.forgecdn.net/files/1/1004/prueba-1004.jar",
+     "gameVersions": [
+      "1.20.1",
+      "Fabric"
+     ],
+     "dependencies": [
+      {
+       "modId": 55,
+       "relationType": 3
+      },
+      {
+       "modId": 56,
+       "relationType": 2
+      }
+     ],
+     "isEarlyAccessContent": false
+    },
+    {
+     "id": 1005,
+     "gameId": 432,
+     "modId": 1,
+     "isAvailable": true,
+     "displayName": "Prueba 1005",
+     "fileName": "prueba-1005.jar",
+     "releaseType": 1,
+     "fileStatus": 4,
+     "hashes": [
+      {
+       "value": "dddddddddddddddddddddddddddddddd",
+       "algo": 2
+      },
+      {
+       "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "algo": 1
+      }
+     ],
+     "fileDate": "2026-01-02T03:04:05.67Z",
+     "fileLength": 1234,
+     "downloadCount": 5,
+     "downloadUrl": "https://edge.forgecdn.net/files/1/1005/prueba-1005.jar",
+     "gameVersions": [
+      "1.20.1",
+      "Fabric"
+     ],
+     "dependencies": [
+      {
+       "modId": 55,
+       "relationType": 3
+      },
+      {
+       "modId": 56,
+       "relationType": 2
+      }
+     ],
+     "isEarlyAccessContent": true
+    },
+    {
+     "id": 1006,
+     "gameId": 432,
+     "modId": 1,
+     "isAvailable": true,
+     "displayName": "Prueba 1006",
+     "fileName": "prueba-1006.jar",
+     "releaseType": 1,
+     "fileStatus": 6,
+     "hashes": [
+      {
+       "value": "dddddddddddddddddddddddddddddddd",
+       "algo": 2
+      },
+      {
+       "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "algo": 1
+      }
+     ],
+     "fileDate": "2026-01-02T03:04:05.67Z",
+     "fileLength": 1234,
+     "downloadCount": 5,
+     "downloadUrl": "https://edge.forgecdn.net/files/1/1006/prueba-1006.jar",
+     "gameVersions": [
+      "1.20.1",
+      "Fabric"
+     ],
+     "dependencies": [
+      {
+       "modId": 55,
+       "relationType": 3
+      },
+      {
+       "modId": 56,
+       "relationType": 2
+      }
+     ],
+     "isEarlyAccessContent": false
+    },
+    {
+     "id": 1007,
+     "gameId": 432,
+     "modId": 1,
+     "isAvailable": true,
+     "displayName": "Prueba 1007",
+     "fileName": "../../.bashrc",
+     "releaseType": 1,
+     "fileStatus": 4,
+     "hashes": [
+      {
+       "value": "dddddddddddddddddddddddddddddddd",
+       "algo": 2
+      },
+      {
+       "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "algo": 1
+      }
+     ],
+     "fileDate": "2026-01-02T03:04:05.67Z",
+     "fileLength": 1234,
+     "downloadCount": 5,
+     "downloadUrl": "https://edge.forgecdn.net/files/1/1007/prueba-1007.jar",
+     "gameVersions": [
+      "1.20.1",
+      "Fabric"
+     ],
+     "dependencies": [
+      {
+       "modId": 55,
+       "relationType": 3
+      },
+      {
+       "modId": 56,
+       "relationType": 2
+      }
+     ],
+     "isEarlyAccessContent": false
+    }
+   ],
+   "dateModified": "2026-01-02T03:04:05.67Z",
+   "allowModDistribution": true,
+   "isAvailable": true
+  },
+  {
+   "id": 2,
+   "gameId": 432,
+   "classId": 6,
+   "name": "Mod 2",
+   "slug": "mod-2",
+   "summary": "Un mod de prueba",
+   "links": {
+    "websiteUrl": "https://example.org/"
+   },
+   "status": 4,
+   "downloadCount": 1234567,
+   "categories": [
+    {
+     "id": 1,
+     "name": "Tecnología"
+    }
+   ],
+   "authors": [
+    {
+     "id": 1,
+     "name": "Autora",
+     "url": "https://www.curseforge.com/members/autora"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://example.org/x.png"
+   },
+   "screenshots": [
+    {
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/1/b.png",
+     "url": "https://media.forgecdn.net/attachments/1/b.png"
+    },
+    {
+     "url": "http://media.forgecdn.net/sin-https.png"
+    }
+   ],
+   "latestFiles": [],
+   "dateModified": "2026-01-02T03:04:05.67Z",
+   "allowModDistribution": null,
+   "isAvailable": true
+  },
+  {
+   "id": 3,
+   "gameId": 432,
+   "classId": 6,
+   "name": "Mod 3",
+   "slug": "mod-3",
+   "summary": "Un mod de prueba",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/mod-3"
+   },
+   "status": 4,
+   "downloadCount": 1234567,
+   "categories": [
+    {
+     "id": 1,
+     "name": "Tecnología"
+    }
+   ],
+   "authors": [
+    {
+     "id": 1,
+     "name": "Autora",
+     "url": "https://www.curseforge.com/members/autora"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/1/a.png",
+    "url": "https://media.forgecdn.net/avatars/1/a.png"
+   },
+   "screenshots": [
+    {
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/1/b.png",
+     "url": "https://media.forgecdn.net/attachments/1/b.png"
+    },
+    {
+     "url": "http://media.forgecdn.net/sin-https.png"
+    }
+   ],
+   "latestFiles": [],
+   "dateModified": "2026-01-02T03:04:05.67Z",
+   "allowModDistribution": false,
+   "isAvailable": true
+  }
+ ],
+ "pagination": {
+  "index": 0,
+  "pageSize": 50,
+  "resultCount": 3,
+  "totalCount": 3
+ }
+}

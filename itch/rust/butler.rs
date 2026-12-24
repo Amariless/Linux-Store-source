@@ -8,6 +8,7 @@
 //! puede probar otra más nueva: antes de usarla se comprueba que arranca y que
 //! tiene todo lo que se le pide, y la anterior se queda por si acaso.
 
+use crate::keep::Hold;
 use super::config;
 use super::problema::{Kind, Problem};
 use super::web;
@@ -307,7 +308,7 @@ pub fn db() -> PathBuf {
 }
 
 fn connect() -> Result<(String, String), Problem> {
-    let mut g = DAEMON.lock().unwrap();
+    let mut g = DAEMON.hold();
     if let Some(d) = g.as_mut() {
         if matches!(d.child.try_wait(), Ok(None)) {
             return Ok((d.addr.clone(), d.secret.clone()));
@@ -321,9 +322,9 @@ fn connect() -> Result<(String, String), Problem> {
     // Se apaga solo cuando nadie lo usa: son 40 MB de memoria.
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(15));
-        let mut g = DAEMON.lock().unwrap();
+        let mut g = DAEMON.hold();
         let Some(d) = g.as_mut() else { break };
-        if BUSY.load(Ordering::SeqCst) == 0 && LAST.lock().unwrap().is_none_or(|t| t.elapsed() > IDLE) {
+        if BUSY.load(Ordering::SeqCst) == 0 && LAST.hold().is_none_or(|t| t.elapsed() > IDLE) {
             d.kill();
             *g = None;
             break;
@@ -334,7 +335,7 @@ fn connect() -> Result<(String, String), Problem> {
 
 /// Lo para. Lo que estuviera haciendo se corta.
 pub fn stop() {
-    if let Some(mut d) = DAEMON.lock().unwrap().take() {
+    if let Some(mut d) = DAEMON.hold().take() {
         d.kill();
     }
 }
@@ -348,7 +349,7 @@ impl Using {
 }
 impl Drop for Using {
     fn drop(&mut self) {
-        *LAST.lock().unwrap() = Some(Instant::now());
+        *LAST.hold() = Some(Instant::now());
         BUSY.fetch_sub(1, Ordering::SeqCst);
     }
 }

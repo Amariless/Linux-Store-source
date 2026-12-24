@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Svelte-5-3d444d" alt="Svelte 5">
 </p>
 
-Linux Store is an app store for Linux: one window to find, install, update and remove apps from the distribution's repositories, Flathub, elementary AppCenter, snap, GitHub projects and itch.io. The backend is Rust on Tauri 2; the interface is Svelte 5.
+Linux Store is an app store for Linux: one window to find, install, update and remove apps from the distribution's repositories, Flathub, elementary AppCenter, snap, GitHub projects and itch.io. CurseForge is included but turned off. The backend is Rust on Tauri 2; the interface is Svelte 5.
 
 ## How it works
 
@@ -39,9 +39,10 @@ flowchart LR
 - **Root only through polkit** (`pkexec`); Flatpak uses its own polkit rules.
 - **Network.** HTTPS only, with verified certificates. Images go through the backend's `media://` protocol, so the WebView never contacts third parties, and the CSP enforces it.
 - **GitHub is the exception**, because almost no project signs its files: the file type is decided by its content, the SHA-256 is compared with GitHub's, the hash is looked up in CIRCL hashlookup, and the user always has to tick a box. The home page comes from a list of about 2,000 projects shipped with the app (`src-tauri/data/github.jsonl`).
-
 - **AppImageHub** is a second list in the GitHub tab (`src-tauri/data/appimagehub.jsonl`), made with `scripts/github-catalog.py appimagehub`.
 - **itch.io is kept apart** in [`itch/`](itch/LEEME.md), backend and interface, because it depends on a service and a program (butler) that can change. That folder has its own guide, a check against the live service and tests with a fake server.
+- **CurseForge is provisional and off**, in [`curseforge/`](curseforge/LEEME.md). It only uses the official API with a key each user adds in Settings; no key ships with the app. While it is off, it makes no requests and its interface isn't loaded.
+- **A store can fail without breaking the rest.** Every answer is checked before it is used or saved, with size and time limits (`appstream.rs`, `github/`, `itch/`, `curseforge/`). Lists of installed things keep a previous copy and any entry they don't understand (`keep.rs`), a panic only stops its own task, and each tab has its own error boundary (`Safe.svelte`). Data files for itch.io and CurseForge can be corrected remotely with a signed fix (`fixes.rs`). The `respuestas_rotas` tests cover each store.
 
 ## Build it
 
@@ -72,6 +73,7 @@ src/                     Svelte 5 interface
 ├── lib/                 store, Tauri API wrappers, i18n, themes
 └── locales/             translations (the Spanish text is the key)
 itch/                    everything about itch.io, with its own guide (LEEME.md)
+curseforge/              everything about CurseForge (provisional, off), with its own guide
 src-tauri/
 ├── src/sources/         pacman, apt, dnf, zypper, flatpak, elementary and snap
 ├── src/github/          catalog, release assets, README, update tracking
@@ -88,19 +90,20 @@ scripts/                 release, portable build, benchmark, GitHub catalog and 
 
 ## Speed
 
-Linux Store 1.3.1 with a catalog of 4,003 apps (20,048 packages from the CachyOS repositories and Flathub):
+Linux Store 1.4.0 with a catalog of 4,096 apps (20,213 packages from the CachyOS repositories, Flathub and elementary AppCenter):
 
 | | Median | Range |
 |---|---|---|
-| Open, until the first apps show | 530 ms | 496–556 ms |
-| First search, right after opening | 84 ms | 73–91 ms |
-| Each further letter typed | 65 ms | 62–83 ms |
-| Memory after opening | 295 MB | 294–296 MB |
-| Memory after searching and scrolling | 450 MB | 447–507 MB |
+| Open, until the first apps show | 546 ms | 484–632 ms |
+| First search, right after opening | 86 ms | 74–97 ms |
+| Each further letter typed | 65 ms | 59–107 ms |
+| Memory after opening | 297 MB | 294–397 MB |
+| Memory after searching and scrolling | 455 MB | 439–549 MB |
 
-- **Scrolling** through the list of all apps: a median of 16 ms per frame, with 1.7% of the frames late and the worst at 60 ms.
-- **First launch ever**, with the catalog still to be built: 1.9 s, measured once.
+- **Scrolling** through the list of all apps: a median of 16 ms per frame, with 2.4% of the frames late and the worst at 68 ms.
+- **First launch ever**, with the catalog still to be built: 1.8 s, measured once.
 - Both search times include the 40 ms the app waits in case you type another letter. Memory is PSS and counts the WebKit processes. During the first seconds the update check adds some more: about 80 MB with pacman.
+- **Stores you hide cost nothing**: hiding GitHub, itch.io, elementary and AppImageHub made no requests to itch.io and used about 50 MB less than visiting them all.
 
 Measured on 24 December 2026 on a Ryzen 7 8700F with 62 GB of RAM, CachyOS and kernel 7.4, opening the app 10 times in an invisible 1280×800 screen (`kwin_wayland --virtual`). A slower computer will give higher figures. To repeat it on yours:
 
@@ -117,6 +120,8 @@ scripts/benchmark.py path/to/linux-store
 - `~/.cache/linux-store/index.sqlite`: the catalog. Only a cache; safe to delete.
 - `~/.cache/linux-store/media/`: icons and screenshots, at most 400 MB, and anything unused for 90 days is removed.
 - `~/.config/linux-store/settings.json`: preferences.
+- `~/.config/linux-store/curseforge.clave`: your CurseForge key, if you add one (mode 600).
+- `~/.local/share/linux-store/`: what was installed from GitHub, itch.io and CurseForge.
 - `~/.local/share/linux-store/odrs.json`: the random identifier that signs your reviews (mode 600).
 
 ## License

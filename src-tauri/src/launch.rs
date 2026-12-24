@@ -3,6 +3,7 @@
 //! shell. El entorno sí es el del usuario: la app tiene que ver su sesión
 //! gráfica, su idioma y su tema.
 
+use crate::keep::Hold;
 use crate::exec::{system_bin, valid_flatpak_id};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -144,7 +145,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
 }
 
 fn spawn(mut c: Command) -> Result<(), String> {
-    for k in OWN_ENV.lock().unwrap().iter() {
+    for k in OWN_ENV.hold().iter() {
         c.env_remove(k);
     }
     without_appimage(&mut c);

@@ -310,4 +310,17 @@ mod tests {
         let other = Host { arch: "riscv64", ..ARCH };
         assert_eq!(browse(&Filter { limit: 9, ..Default::default() }, other, 0).total, 0);
     }
+
+    /// AppImageHub no se consulta: su lista va dentro de la app. Aun así, una
+    /// línea estropeada no se lleva a las demás.
+    #[test]
+    fn lista_rota() {
+        let good = include_str!("../../data/appimagehub.jsonl");
+        let some: String = good.lines().take(4).map(|l| format!("{}\n", l.chars().take(20_000).collect::<String>())).collect();
+        for bad in crate::keep::broken(good.lines().nth(1).unwrap()) {
+            let (_, v) = read(&format!("{}\n{bad}\n{}\n", some.lines().next().unwrap(), good.lines().nth(2).unwrap()));
+            assert!(!v.is_empty(), "{bad}");
+        }
+        assert!(read("").1.is_empty());
+    }
 }

@@ -7,7 +7,9 @@
 - New source: elementary AppCenter. Its apps are signed and work on any distribution with Flatpak. If an author suggests a price, it is shown next to a button to support them; it is always optional.
 - New AppImageHub list in the GitHub tab, with abandoned projects kept apart and a filter for signed ones.
 - The app page now shows clearly who signed the app, or warns that nobody did.
-- Choose which stores to see in Settings. Hiding one doesn't remove anything you installed from it.
+- Choose which stores to see in Settings. Hiding one doesn't remove anything you installed from it, and a hidden store no longer uses the internet to load its lists.
+- CurseForge, provisional and turned off: mods and add-ons for games. It only works with a CurseForge API key of your own, added in Settings. Downloads are checked against CurseForge's SHA-1, go to the folder you choose, and never replace or delete a file Linux Store didn't put there. If an author doesn't allow downloads from other apps, it opens their page instead.
+- Sturdier when a store changes or fails: a broken, empty, cut-off, huge or very slow answer no longer replaces the last good list, loses what you have installed or closes the app. If one tab fails, the others keep working.
 
 ## 1.3.1
 

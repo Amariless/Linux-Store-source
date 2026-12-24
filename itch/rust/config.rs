@@ -8,11 +8,12 @@
 //! así que itch.io se puede arreglar sin publicar una versión nueva. Sin firma
 //! válida no se usa. Se publica con itch/publicar-arreglo.sh.
 
+use crate::fixes;
+pub use crate::fixes::local;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Mutex, RwLock};
+use std::sync::RwLock;
 use std::time::Duration;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -69,29 +70,17 @@ pub struct OAuth {
 
 const BUILT_IN: &str = include_str!("../itch.json");
 
-/// Pone los valores de `b` encima de los de `a`.
-fn merge(a: &mut Value, b: Value) {
-    match (a, b) {
-        (Value::Object(a), Value::Object(b)) => {
-            for (k, v) in b {
-                merge(a.entry(k).or_insert(Value::Null), v);
-            }
-        }
-        (a, b) => *a = b,
-    }
-}
-
 fn read(fix: Option<&str>, own: Option<&str>) -> Result<Config, serde_json::Error> {
     let mut v: Value = serde_json::from_str(BUILT_IN)?;
     for t in [fix, own].into_iter().flatten() {
-        merge(&mut v, serde_json::from_str(t)?);
+        fixes::merge(&mut v, serde_json::from_str(t)?);
     }
     serde_json::from_value(v)
 }
 
 fn load() -> &'static Config {
     let own = std::fs::read_to_string(crate::paths::config_dir().join("itch.json")).ok();
-    let fix = std::fs::read(fix_path()).ok().and_then(|b| accept(&b, crate::selfupdate::PUBKEY, built_in())).map(|f| f.1);
+    let fix = fixes::saved("itch", built_in(), number).map(|f| f.1);
     // El del usuario manda; si alguno está mal, se prueba sin él.
     let c = [(fix.as_deref(), own.as_deref()), (fix.as_deref(), None), (None, own.as_deref())].into_iter().find_map(|(f, o)| read(f, o).inspect_err(|e| eprintln!("[itch] itch.json: {e}")).ok());
     // Solo cambia con un arreglo nuevo: son unos KB que se quedan.
@@ -101,10 +90,10 @@ fn load() -> &'static Config {
 static CURRENT: RwLock<Option<&'static Config>> = RwLock::new(None);
 
 pub fn get() -> &'static Config {
-    if let Some(c) = *CURRENT.read().unwrap() {
+    if let Some(c) = *CURRENT.read().unwrap_or_else(|e| e.into_inner()) {
         return c;
     }
-    CURRENT.write().unwrap().get_or_insert_with(load)
+    CURRENT.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(load)
 }
 
 // ---------- Arreglo a distancia ----------
@@ -113,48 +102,20 @@ fn built_in() -> u32 {
     read(None, None).map_or(0, |c| c.revision)
 }
 
-fn fix_path() -> PathBuf {
-    crate::paths::data_home().join("linux-store/itch/arreglo.json")
-}
-
-/// Un arreglo que se puede usar: con firma buena, que se entiende y más nuevo
-/// que `than`. Devuelve su número y el itch.json.
-fn accept(file: &[u8], key: &str, than: u32) -> Option<(u32, String)> {
-    let v: Value = serde_json::from_slice(file).ok()?;
-    let data = v["data"].as_str()?;
-    crate::selfupdate::verify(data.as_bytes(), v["signature"].as_str()?, key).ok()?;
+/// El número de un arreglo que se entiende.
+fn number(data: &str) -> Option<u32> {
     let c = read(Some(data), None).ok()?;
-    let safe = c.site.starts_with("https://") && c.butler.base.starts_with("https://");
-    (safe && c.revision > than).then(|| (c.revision, data.to_string()))
+    (c.site.starts_with("https://") && c.butler.base.starts_with("https://")).then_some(c.revision)
 }
 
 /// Busca un arreglo, si no se ha mirado en `every`. true si hay uno nuevo y ya
-/// está en uso. Si no se puede mirar, se queda como estaba.
+/// está en uso.
 pub fn refresh(every: Duration) -> bool {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    if crate::selfupdate::PUBKEY.trim().is_empty() || local(&get().site) {
-        return false;
+    let new = !local(&get().site) && fixes::refresh("itch", every, built_in(), number);
+    if new {
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(load());
     }
-    let seen = crate::paths::cache_dir().join("itch-arreglo-mirado");
-    if std::fs::metadata(&seen).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < every)) {
-        return false;
-    }
-    let _ = crate::appimage::write_atomic(&seen, b"", 0o600);
-    let url = format!("{}latest/download/itch-arreglo.json", crate::selfupdate::BASE);
-    // Lo normal es que no haya ninguno (404).
-    let Ok(b) = crate::http::get_bytes_from(&url, crate::selfupdate::BASE, 256 * 1024) else { return false };
-    let have = std::fs::read(fix_path()).ok().and_then(|b| accept(&b, crate::selfupdate::PUBKEY, built_in())).map_or(built_in(), |f| f.0);
-    if accept(&b, crate::selfupdate::PUBKEY, have).is_none() || crate::appimage::write_atomic(&fix_path(), &b, 0o600).is_err() {
-        return false;
-    }
-    *CURRENT.write().unwrap() = Some(load());
-    true
-}
-
-/// Un itch.io de pruebas en este mismo equipo (itch/pruebas/itch_falso.py).
-pub fn local(url: &str) -> bool {
-    url.strip_prefix("http://127.0.0.1:").is_some_and(|r| r.split('/').next().is_some_and(|p| p.parse::<u16>().is_ok()))
+    new
 }
 
 #[cfg(test)]
@@ -183,6 +144,8 @@ mod tests {
     fn arreglo_solo_con_firma_y_mas_nuevo() {
         const KEY: &str = include_str!("../pruebas/muestras/clave-de-prueba.pub");
         const FIX: &[u8] = include_bytes!("../pruebas/muestras/arreglo.json");
+        let accept = |f: &[u8], k: &str, than| fixes::accept("itch", f, k, than, number);
+        assert!(fixes::accept("curseforge", FIX, KEY, 1, number).is_none(), "es de otra tienda");
         let (n, data) = accept(FIX, KEY, 1).expect("arreglo bueno");
         assert_eq!(n, 99);
         assert_eq!(read(Some(&data), None).unwrap().orders, ["", "newest"]);

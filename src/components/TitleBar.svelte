@@ -3,6 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import type { Button, EnvInfo } from "../lib/api";
   import { store, type Tab } from "../lib/store.svelte";
+  import { cf } from "../../curseforge/ui/curseforge.svelte";
   import { itch } from "../../itch/ui/itch.svelte";
   import Icon from "./Icon.svelte";
   // Icono de la app: «package» de Twemoji (CC BY 4.0, ver CREDITS.md).
@@ -26,10 +27,11 @@
     { id: "explore", label: tk("Explorar"), icon: "compass" },
     { id: "github", label: "GitHub", icon: "branch" },
     { id: "itch", label: "itch.io", icon: "game" },
+    { id: "curseforge", label: "CurseForge", icon: "box" },
     { id: "installed", label: tk("Instaladas"), icon: "grid" },
     { id: "updates", label: tk("Actualizaciones"), icon: "refresh" },
   ];
-  const tabs = $derived(ALL.filter((x) => (x.id !== "github" && x.id !== "itch") || !store.isHidden(x.id)));
+  const tabs = $derived(ALL.filter((x) => store.hasTab(x.id)));
   // Indicador deslizante medido sobre la pestaña activa (anchos variables).
   let tabEls: HTMLButtonElement[] = $state([]);
   let ind = $state({ x: 0, w: 0 });
@@ -88,7 +90,9 @@
         ? { get: () => store.ghInput, set: (v: string) => (store.ghInput = v), go: () => store.searchGithub(store.ghInput), undo: () => (store.ghInput = store.ghQuery), hint: t("Buscar en GitHub…") }
         : store.tab === "itch"
           ? { get: () => itch.input, set: (v: string) => (itch.input = v), go: () => itch.search(itch.input), undo: () => (itch.input = itch.query), hint: t("Buscar en itch.io…") }
-          : null,
+          : store.tab === "curseforge"
+            ? { get: () => cf.input, set: (v: string) => (cf.input = v), go: () => cf.search(cf.input), undo: () => (cf.input = cf.query), hint: t("Buscar en CurseForge…") }
+            : null,
   );
   const text = $derived(there ? there.get() : store.query);
 
@@ -144,7 +148,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<header class="titlebar style-{layout.style}" onmousedown={onDown}>
+<header class="titlebar style-{layout.style}" class:many={tabs.length > 5} onmousedown={onDown}>
   <div class="side left">
     {#each layout.left as b}{@render winButton(b)}{/each}
   </div>
@@ -166,6 +170,7 @@
           // Pulsar GitHub estando en un proyecto vuelve a la lista.
           if (tab.id === "github" && store.tab === "github" && !store.detail) store.repo = null;
           if (tab.id === "itch" && store.tab === "itch" && !store.detail) itch.game = null;
+          if (tab.id === "curseforge" && store.tab === "curseforge" && !store.detail) cf.project = null;
           store.tab = tab.id;
           store.detail = null;
         }}
@@ -233,6 +238,8 @@
     position: relative;
     display: flex;
     margin: 0 auto;
+    /* Si no caben, se acortan ellas: los botones de la ventana no se salen. */
+    min-width: 0;
     height: 36px;
     padding: 3px;
     border-radius: 999px;
@@ -394,6 +401,15 @@
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  @media (max-width: 1320px) {
+    .many .brand {
+      display: none;
+    }
+    .many .search {
+      width: 210px;
     }
   }
 
