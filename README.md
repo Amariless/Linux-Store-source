@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Svelte-5-3d444d" alt="Svelte 5">
 </p>
 
-Linux Store is an app store for Linux: one window to find, install, update and remove apps from the distribution's repositories, Flathub, snap and GitHub projects. The backend is Rust on Tauri 2; the interface is Svelte 5.
+Linux Store is an app store for Linux: one window to find, install, update and remove apps from the distribution's repositories, Flathub, elementary AppCenter, snap, GitHub projects and itch.io. The backend is Rust on Tauri 2; the interface is Svelte 5.
 
 ## How it works
 
@@ -21,11 +21,13 @@ flowchart LR
   CMD["commands.rs<br/>Tauri commands"]
   IDX["index.rs<br/>SQLite FTS5 catalog"]
   SRC["sources/<br/>pacman, apt, dnf,<br/>zypper, flatpak, snap"]
+  ITCH["itch/<br/>itch.io: lists, butler,<br/>sandboxed games"]
   JOBS["jobs.rs + exec.rs<br/>task queue,<br/>commands without a shell"]
   GH["github/<br/>catalog, releases,<br/>README, checks"]
   NET["http.rs + media.rs<br/>HTTPS (rustls),<br/>media:// images"]
   UI -- "source + id" --> CMD
   CMD --> IDX & SRC & JOBS & GH
+  UI --> ITCH --> NET
   SRC --> IDX
   GH --> NET
   CMD --> NET
@@ -37,6 +39,9 @@ flowchart LR
 - **Root only through polkit** (`pkexec`); Flatpak uses its own polkit rules.
 - **Network.** HTTPS only, with verified certificates. Images go through the backend's `media://` protocol, so the WebView never contacts third parties, and the CSP enforces it.
 - **GitHub is the exception**, because almost no project signs its files: the file type is decided by its content, the SHA-256 is compared with GitHub's, the hash is looked up in CIRCL hashlookup, and the user always has to tick a box. The home page comes from a list of about 2,000 projects shipped with the app (`src-tauri/data/github.jsonl`).
+
+- **AppImageHub** is a second list in the GitHub tab (`src-tauri/data/appimagehub.jsonl`), made with `scripts/github-catalog.py appimagehub`.
+- **itch.io is kept apart** in [`itch/`](itch/LEEME.md), backend and interface, because it depends on a service and a program (butler) that can change. That folder has its own guide, a check against the live service and tests with a fake server.
 
 ## Build it
 
@@ -66,8 +71,9 @@ src/                     Svelte 5 interface
 ├── components/          app cards, app page, install and remove dialogs, welcome, settings
 ├── lib/                 store, Tauri API wrappers, i18n, themes
 └── locales/             translations (the Spanish text is the key)
+itch/                    everything about itch.io, with its own guide (LEEME.md)
 src-tauri/
-├── src/sources/         pacman, apt, dnf, zypper, flatpak and snap
+├── src/sources/         pacman, apt, dnf, zypper, flatpak, elementary and snap
 ├── src/github/          catalog, release assets, README, update tracking
 ├── src/index.rs         SQLite FTS5 catalog
 ├── src/jobs.rs          task queue with live progress

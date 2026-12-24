@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- New itch.io tab: browse games and game-making tools with a Linux version, filter by genre, price, order and tag, and install, play, update and uninstall them. Browsing needs no account; itch.io requires a free one to install. Games open in a sandbox that can't see your files, and still open if itch.io or its installer stop working.
+- If itch.io changes or fails, its tab says what happened and what you can do. The rest of the store is not affected.
+- New source: elementary AppCenter. Its apps are signed and work on any distribution with Flatpak. If an author suggests a price, it is shown next to a button to support them; it is always optional.
+- New AppImageHub list in the GitHub tab, with abandoned projects kept apart and a filter for signed ones.
+- The app page now shows clearly who signed the app, or warns that nobody did.
+- Choose which stores to see in Settings. Hiding one doesn't remove anything you installed from it.
+
 ## 1.3.1
 
 - The pointer now turns into a text cursor over any text you can select, such as descriptions, reviews, versions, logs and commands. More of it can be selected and copied.
