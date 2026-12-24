@@ -77,7 +77,29 @@ src-tauri/
 ├── src/selfupdate.rs    signed self-update from the downloads repository
 └── data/github.jsonl    the GitHub tab's project list
 packaging/               .desktop file, build container and AppImage fix
-scripts/                 release, portable build, GitHub catalog and translation tools
+scripts/                 release, portable build, benchmark, GitHub catalog and translation tools
+```
+
+## Speed
+
+Linux Store 1.3.1 with a catalog of 4,003 apps (20,048 packages from the CachyOS repositories and Flathub):
+
+| | Median | Range |
+|---|---|---|
+| Open, until the first apps show | 530 ms | 496–556 ms |
+| First search, right after opening | 84 ms | 73–91 ms |
+| Each further letter typed | 65 ms | 62–83 ms |
+| Memory after opening | 295 MB | 294–296 MB |
+| Memory after searching and scrolling | 450 MB | 447–507 MB |
+
+- **Scrolling** through the list of all apps: a median of 16 ms per frame, with 1.7% of the frames late and the worst at 60 ms.
+- **First launch ever**, with the catalog still to be built: 1.9 s, measured once.
+- Both search times include the 40 ms the app waits in case you type another letter. Memory is PSS and counts the WebKit processes. During the first seconds the update check adds some more: about 80 MB with pacman.
+
+Measured on 24 December 2026 on a Ryzen 7 8700F with 62 GB of RAM, CachyOS and kernel 7.4, opening the app 10 times in an invisible 1280×800 screen (`kwin_wayland --virtual`). A slower computer will give higher figures. To repeat it on yours:
+
+```bash
+scripts/benchmark.py path/to/linux-store
 ```
 
 ## Releases
