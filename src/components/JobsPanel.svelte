@@ -72,7 +72,7 @@
           {:else if j.state === "cancelled"}<Icon name="close" size={18} />
           {:else}<span class="spinner"></span>{/if}
         </div>
-        <div class="text">
+        <div class="text selectable">
           <div class="title">
             {j.state === "done" ? t(done[j.kind]) : j.state === "failed" ? t("Error") : j.state === "cancelled" ? t("Cancelado") : t(verb[j.kind])}: {j.name}
           </div>

@@ -38,7 +38,7 @@
 </script>
 
 <Modal onclose={close} width={560}>
-  <h2>Linux Store <span class="ver">{store.env?.version}</span></h2>
+  <h2 class="selectable">Linux Store <span class="ver">{store.env?.version}</span></h2>
   <p class="muted">{store.env?.distro.name}{store.env?.distro.family === "other" ? "" : ` · ${t("familia {family}", { family: store.env?.distro.family })}`} · {store.env?.distro.desktop || t("escritorio desconocido")}</p>
 
   <h3><label for="lang">{t("Idioma")}</label></h3>

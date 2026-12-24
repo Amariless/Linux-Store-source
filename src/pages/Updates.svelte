@@ -65,7 +65,7 @@
     <Icon name="chevron" size={14} />
     {#if u.new && u.new === u.current}
       <!-- Flathub republica a veces el paquete sin cambiar la versión de la app. -->
-      <span class="new" title={t("La versión de la app es la misma; lo que cambia es el paquete")}>{t("nueva compilación")}</span>
+      <span class="new selectable" title={t("La versión de la app es la misma; lo que cambia es el paquete")}>{t("nueva compilación")}</span>
     {:else}
       <span class="new mono selectable">{u.new}</span>
     {/if}
@@ -80,7 +80,7 @@
     </button>
     <span class="ver">
       {#if u.new === u.current}
-        <span class="new">{t("nueva compilación")}</span>
+        <span class="new selectable">{t("nueva compilación")}</span>
       {:else}
         <span class="muted mono selectable">{u.current}</span>
         <Icon name="chevron" size={14} />
@@ -196,7 +196,7 @@
             <div class="rows" transition:slide={{ duration: 220 }}>
               {#each g.system as u (u.id + u.scope)}
                 <div class="row">
-                  <span class="name pkg">{u.name}</span>
+                  <span class="name pkg selectable">{u.name}</span>
                   {@render versions(u)}
                   <span class="muted small size">{u.size ? bytes(u.size) : ""}</span>
                   {@render action(u, allOnly)}

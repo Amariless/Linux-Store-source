@@ -172,7 +172,7 @@
     border-top: 1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent);
   }
   .item.fixed {
-    cursor: default;
+    cursor: auto;
   }
   .tick {
     display: grid;

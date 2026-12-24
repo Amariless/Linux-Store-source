@@ -95,18 +95,18 @@
     </div>
   {:else}
     <div class="facts" class:stale={loading}>
-      <div class="fact"><Icon name="globe" size={18} /><div><span class="k">{t("Origen")}</span><span class="v">{plan.origin}</span>{#if plan.origin_url}<span class="mono muted selectable">{plan.origin_url}</span>{/if}</div></div>
+      <div class="fact"><Icon name="globe" size={18} /><div><span class="k">{t("Origen")}</span><span class="v selectable">{plan.origin}</span>{#if plan.origin_url}<span class="mono muted selectable">{plan.origin_url}</span>{/if}</div></div>
       <div class="fact"><Icon name="box" size={18} /><div><span class="k">{t("Versión")}</span><span class="v selectable">{plan.version || "—"}</span></div></div>
       <div class="fact wide">
         <Icon name="key" size={18} />
         <div>
-          <span class="k">{t("Firma")}</span><span class="v">{plan.signing.method}</span>
+          <span class="k">{t("Firma")}</span><span class="v selectable">{plan.signing.method}</span>
           {#each plan.signing.keys as k}<span class="mono key selectable">{k}</span>{/each}
           {#if plan.signing.detail}<span class="muted small selectable">{plan.signing.detail}</span>{/if}
         </div>
       </div>
-      <div class="fact"><Icon name="download" size={18} /><div><span class="k">{t("Descarga")}</span><span class="v">{bytes(plan.download_size)}</span></div></div>
-      <div class="fact"><Icon name="cpu" size={18} /><div><span class="k">{t("En disco")}</span><span class="v">{bytes(plan.installed_size)}</span></div></div>
+      <div class="fact"><Icon name="download" size={18} /><div><span class="k">{t("Descarga")}</span><span class="v selectable">{bytes(plan.download_size)}</span></div></div>
+      <div class="fact"><Icon name="cpu" size={18} /><div><span class="k">{t("En disco")}</span><span class="v selectable">{bytes(plan.installed_size)}</span></div></div>
     </div>
 
     {#if plan.warnings.length}
@@ -127,7 +127,7 @@
         <span class:rot={showPkgs}><Icon name="chevron" size={14} /></span>{t("{n} paquetes en total (con dependencias)", { n: plan.packages.length })}
       </button>
       {#if showPkgs}
-        <div class="pkgs" transition:slide={{ duration: 220 }}>
+        <div class="pkgs selectable" transition:slide={{ duration: 220 }}>
           {#each plan.packages as p}
             <div><span>{p.name}</span><span class="muted mono">{p.version}</span><span class="muted">{bytes(p.size)}</span></div>
           {/each}

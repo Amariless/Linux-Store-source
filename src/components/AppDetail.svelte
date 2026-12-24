@@ -147,7 +147,7 @@
             {#if store.reviews && d.entry.rating && d.entry.rating_n}
               <span class="rating" title={tn(d.entry.rating_n, "{n} voto en ODRS para este paquete", "{n} votos en ODRS para este paquete")}><Stars value={d.entry.rating} />{d.entry.rating.toFixed(1)}</span>
             {/if}
-            {#if d.developer}<span class="muted small">{d.developer}</span>{/if}
+            {#if d.developer}<span class="muted small selectable">{d.developer}</span>{/if}
           </div>
         </div>
         <div class="actions">

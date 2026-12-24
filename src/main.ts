@@ -60,10 +60,11 @@ on("pointer-left", leave);
 // Ventana oculta o minimizada: nada se sigue animando.
 document.addEventListener("visibilitychange", () => root.classList.toggle("away", document.hidden));
 
-// Sin menú contextual del WebView (no es un navegador).
+// Sin menú contextual del WebView (no es un navegador), salvo donde sirve para
+// copiar o pegar: los campos y el texto que se puede seleccionar.
 window.addEventListener("contextmenu", (e) => {
   const t = e.target as HTMLElement;
-  if (!t.closest("input, textarea, .selectable")) e.preventDefault();
+  if (!t.closest("input, textarea") && getComputedStyle(t).webkitUserSelect !== "text") e.preventDefault();
 });
 
 // El idioma antes de pintar nada: sin un instante en español. Si falla,

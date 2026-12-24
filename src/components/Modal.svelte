@@ -21,6 +21,9 @@
     return () => ro.disconnect();
   });
   $effect(() => store.overlay(() => onclose()));
+  // Solo se cierra si el clic también empezó fuera: seleccionar un texto del
+  // diálogo y soltar el ratón fuera no lo cierra.
+  let outside = false;
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.stopPropagation();
@@ -32,7 +35,7 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" transition:fade={{ duration: 180 }} onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="backdrop" transition:fade={{ duration: 180 }} onmousedown={(e) => (outside = e.target === e.currentTarget)} onclick={(e) => outside && e.target === e.currentTarget && onclose()}>
   <div
     class="dialog elevated"
     class:animate

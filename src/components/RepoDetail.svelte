@@ -89,8 +89,8 @@
 {#snippet file(a: GhAsset)}
   <li>
     <span class="badge" class:ok={fits(a)}>{label(a.kind)}</span>
-    <span class="fname">
-      <span class="selectable">{a.name}</span>
+    <span class="fname selectable">
+      <span>{a.name}</span>
       <span class="muted">{bytes(a.size)} · {[date(a.updated), a.why].filter(Boolean).join(" · ")}</span>
     </span>
     <button class="btn small {fits(a) ? 'filled' : 'text'}" aria-label="{t('Descargar')}: {a.name}" onclick={() => (store.ghFile = a.url)}><Icon name="download" size={16} />{t("Descargar")}</button>
@@ -122,7 +122,7 @@
         <div class="titles">
           <h1 class="selectable">{p.repo.name}</h1>
           <p class="muted selectable">{p.repo.description}</p>
-          <div class="stats">
+          <div class="stats selectable">
             <span class="muted">{t("de {owner}", { owner: p.repo.owner })}</span>
             <span class="stat" title={t("{n} estrellas en GitHub", { n: full(p.repo.stars) })}><Icon name="star" size={16} />{compact(p.repo.stars)}</span>
             {#if p.repo.downloads}<span class="stat" title={t("{n} descargas de su última versión", { n: full(p.repo.downloads) })}><Icon name="download" size={16} />{compact(p.repo.downloads)}</span>{/if}

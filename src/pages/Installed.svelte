@@ -168,7 +168,7 @@
               <div class="main static">
                 <AppIcon src={a.icon} name={a.name} size={44} />
                 <div class="meta">
-                  <div class="name">{a.name}</div>
+                  <div class="name selectable">{a.name}</div>
                   <div class="muted small selectable" title={a.path}>{a.summary || home(a.path)}</div>
                 </div>
               </div>
@@ -207,7 +207,7 @@
                 <div class="main static">
                   <AppIcon src={null} name={o.name} size={44} />
                   <div class="meta">
-                    <div class="name">{o.name}</div>
+                    <div class="name selectable">{o.name}</div>
                     <div class="muted small selectable" title={o.missing}>
                       {#if o.other}{t("Es de una versión anterior: {name} sigue instalada.", { name: o.other })}
                       {:else if o.trashed}{t("Está en la papelera. Estaba en {path}", { path: home(o.missing) })}
@@ -404,9 +404,6 @@
   .remove-gap {
     width: 34px;
     flex: none;
-  }
-  .main.static {
-    cursor: default;
   }
   .badge.local {
     background: var(--surface-container-highest);
