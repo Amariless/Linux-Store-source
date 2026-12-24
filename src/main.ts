@@ -61,10 +61,12 @@ on("pointer-left", leave);
 document.addEventListener("visibilitychange", () => root.classList.toggle("away", document.hidden));
 
 // Sin menú contextual del WebView (no es un navegador), salvo donde sirve para
-// copiar o pegar: los campos y el texto que se puede seleccionar.
+// copiar o pegar: los campos y el texto seleccionado. Sin selección saldría el
+// del navegador («Atrás», «Recargar»).
 window.addEventListener("contextmenu", (e) => {
   const t = e.target as HTMLElement;
-  if (!t.closest("input, textarea") && getComputedStyle(t).webkitUserSelect !== "text") e.preventDefault();
+  const copy = getComputedStyle(t).webkitUserSelect === "text" && !!getSelection()?.toString();
+  if (!copy && !t.closest("input, textarea")) e.preventDefault();
 });
 
 // El idioma antes de pintar nada: sin un instante en español. Si falla,
