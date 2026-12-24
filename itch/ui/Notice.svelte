@@ -6,7 +6,7 @@
 
   /** Un fallo, dicho según de quién es y con lo que se puede hacer. `soft`:
    *  hay algo que enseñar aunque sea de antes. */
-  let { p, retry, soft = false }: { p: Problem; retry?: () => void; soft?: boolean } = $props();
+  let { p, retry, soft = false, page = null }: { p: Problem; retry?: () => void; soft?: boolean; page?: string | null } = $props();
   let busy = $state<string | null>(null);
   let said = $state("");
   let resetting = $state(false);
@@ -44,6 +44,23 @@
     p.kind === "net" ? t("Sin conexión con itch.io") : p.kind === "server" ? t("itch.io no funciona ahora") : p.kind === "format" ? t("itch.io ha cambiado") : p.kind === "butler" ? t("El instalador de itch.io falla") : p.kind === "login" ? t("Hace falta tu cuenta de itch.io") : t("No se ha podido hacer"),
   );
   const ours = $derived(p.kind === "format" || p.kind === "butler");
+  /** Con esto, la página de itch.io seguramente sí funciona. */
+  const web = $derived(ours || p.kind === "server" || p.kind === "login");
+
+  // Si ha cambiado algo, primero se intenta arreglar solo.
+  let tried = false;
+  $effect(() => {
+    if (!ours || tried) return;
+    tried = true;
+    busy = "heal";
+    itch.heal(p.kind === "butler").then((ok) => {
+      busy = null;
+      if (!ok) return;
+      store.showToast(t("La conexión con itch.io se ha actualizado sola."));
+      retry?.();
+    });
+  });
+  const openWeb = () => act("web", () => itchApi.web(page));
 </script>
 
 <div class="notice" class:soft class:bad={ours} role="alert">
@@ -56,7 +73,9 @@
       {#if ours}{t("El resto de la tienda no se ve afectado, y los juegos que ya tienes se siguen abriendo.")}{/if}
     </p>
     {#if p.detail}<details><summary>{t("Detalles")}</summary><pre class="selectable">{p.detail}</pre></details>{/if}
+    {#if busy === "heal"}<p role="status">{t("Buscando un arreglo…")}</p>{/if}
     {#if said}<p role="status">{said}</p>{/if}
+    {#if web && !resetting}<p>{t("Mientras tanto puedes usar la versión web: es la página de itch.io, dentro de Linux Store. Lo que descargues ahí también se puede instalar, sin cuenta si es gratis.")}</p>{/if}
     {#if resetting}
       <p>{t("Se borra la sesión y tendrás que volver a entrar. Los juegos instalados y sus partidas se quedan.")}</p>
       <div class="acts">
@@ -66,13 +85,13 @@
     {:else}
       <div class="acts">
         {#if p.kind === "login"}<button class="btn small tonal" onclick={() => (itch.setup = { page: null })}>{t("Entrar en itch.io")}</button>{/if}
-        {#if retry && p.kind !== "login"}<button class="btn small tonal" disabled={!!busy} onclick={retry}>{t("Reintentar")}</button>{/if}
+        {#if web}<button class="btn small tonal" disabled={busy === "web"} onclick={openWeb}><Icon name="globe" size={16} />{t("Abrir la versión web")}</button>{/if}
+        {#if retry && p.kind !== "login"}<button class="btn small {web ? "text" : "tonal"}" disabled={!!busy} onclick={retry}>{t("Reintentar")}</button>{/if}
         {#if p.kind === "butler"}
           <button class="btn small text" disabled={!!busy} onclick={newer}>{busy === "newer" ? t("Buscando…") : t("Probar un butler más nuevo")}</button>
           <button class="btn small text" disabled={!!busy} onclick={() => (resetting = true)}>{t("Empezar de cero")}</button>
         {/if}
         {#if ours}<button class="btn small text" onclick={() => store.openLink("https://github.com/Amariless/Linux-Store/releases")}>{t("Buscar una versión nueva de Linux Store")}</button>{/if}
-        {#if p.kind === "format" || p.kind === "server"}<button class="btn small text" onclick={() => store.openLink("https://itch.io/games/platform-linux")}>{t("Abrir itch.io en el navegador")}</button>{/if}
       </div>
     {/if}
   </div>

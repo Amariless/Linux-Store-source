@@ -2,7 +2,7 @@
 
 ## 1.4.0
 
-- New itch.io tab: browse games and game-making tools with a Linux version, filter by genre, price, order and tag, and install, play, update and uninstall them. Browsing needs no account; itch.io requires a free one to install. Games open in a sandbox that can't see your files, and still open if itch.io or its installer stop working.
+- New itch.io tab: browse games and game-making tools with a Linux version, filter by genre, price, order and tag, and install, play, update and uninstall them. Browsing needs no account; itch.io requires a free one to install. Games open in a sandbox that can't see your files, and still open if itch.io or its installer stop working. If itch.io changes, the tab reads it another way, picks up signed fixes on its own and, as a last resort, offers the itch.io site in a window of its own, where downloads can be installed too.
 - If itch.io changes or fails, its tab says what happened and what you can do. The rest of the store is not affected.
 - New source: elementary AppCenter. Its apps are signed and work on any distribution with Flatpak. If an author suggests a price, it is shown next to a button to support them; it is always optional.
 - New AppImageHub list in the GitHub tab, with abandoned projects kept apart and a filter for signed ones.

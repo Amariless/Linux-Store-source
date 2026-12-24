@@ -26,6 +26,35 @@ la pestaña avisa con uno de estos títulos:
 
 Lo que decía itch.io o butler, tal cual, está en «Detalles» dentro del aviso.
 
+## Lo que ya se arregla solo
+
+Antes de tocar nada, la app intenta esto por su cuenta:
+
+1. **Leerlo de otra manera.** Si falla el RSS, la lista sale de la página web; si
+   falla `data.json`, la ficha también (`parse_cells` y `parse_basic` en
+   `web.rs`). Se nota en que faltan detalles.
+2. **Un arreglo publicado.** Busca `itch-arreglo.json` en la última versión de
+   Linux Store: un `itch.json` corregido y firmado. Lo mira una vez al día al
+   abrir la pestaña y cada vez que algo falla (`config::refresh`).
+3. **Otro butler.** Si el que hay no entiende algo, prueba el último, que solo se
+   usa si contesta a todo (`itch_heal`).
+4. **La versión web.** Si nada sirve, el aviso ofrece la página de itch.io en una
+   ventana de la app (`ventana.rs`). Lo que se descargue ahí se instala sin
+   butler ni cuenta (`archivo.rs`).
+
+## Publicar un arreglo sin sacar otra versión
+
+Vale para todo lo que está en `itch.json`: direcciones, filtros, la versión de
+butler y las marcas (`marks`) por las que se reconoce cada cosa en las páginas.
+
+1. Corrige `itch.json` y **sube `revision`**: solo se usa si es mayor que la que
+   lleva la app.
+2. `itch/publicar-arreglo.sh` lo comprueba y lo firma con la clave de Alejo, que
+   solo está en su equipo.
+3. Ejecuta la orden que escribe al final. Pídele permiso antes: es público.
+
+Si hay que cambiar código, hace falta una versión nueva (`scripts/release.sh`).
+
 ## Los tres arreglos más probables
 
 **1. Cambiar la versión de butler.** Con `comprobar.py --sumas VERSIÓN` salen la
@@ -61,6 +90,8 @@ rust/
   web.rs             listas (RSS) y fichas (data.json + página), con copia guardada
   butler.rs          bajar butler, comprobarlo, arrancarlo y hablar con él (JSON-RPC)
   entrar.rs          entrar con el navegador (OAuth con PKCE)
+  ventana.rs         la versión web: la página de itch.io en una ventana aparte
+  archivo.rs         instalar un juego descargado ahí, sin butler
   juegos.rs          los juegos instalados y sus lanzadores del menú
   lanzar.sh          abre un juego aislado con bubblewrap; se copia al equipo del usuario
 ui/
@@ -70,6 +101,7 @@ ui/
   Notice.svelte      los avisos de fallo  Safe.svelte      si la interfaz falla, se queda aquí
   Games.svelte       en Instaladas        Updates.svelte   en Actualizaciones
   Options.svelte, Remove.svelte, Dialogs.svelte, actions.ts
+publicar-arreglo.sh  firma itch.json para arreglar las apps ya instaladas
 pruebas/
   comprobar.py       ¿sigue el servicio real como se espera?
   probar.sh          instalar, abrir, actualizar y quitar con el butler real y un itch.io de mentira
@@ -96,6 +128,9 @@ pruebas/
   lectura, su carpeta y una carpeta personal propia (`datos/NÚMERO`), donde
   quedan las partidas. El usuario puede quitarlo en las opciones de cada juego.
 - **Si las listas fallan, se enseña la última copia buena** con un aviso.
+
+- **La ventana web no puede hablar con la app**: no es una ventana de Tauri. No
+  guarda cookies ni historial y no sale de https.
 
 ## Reglas que no hay que romper
 

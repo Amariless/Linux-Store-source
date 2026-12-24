@@ -95,6 +95,8 @@ export interface Game {
   size: number;
   isolated: boolean;
   network: boolean;
+  /** Vacío: se instaló desde la versión web y butler no lo conoce. */
+  cave: string;
   running: boolean;
   /** Bytes de partidas y ajustes guardados. */
   data: number;
@@ -114,6 +116,9 @@ export const itchApi = {
   setup: (version: string | null) => invoke<void>("itch_setup", { version }),
   newer: () => invoke<string | null>("itch_newer"),
   reset: () => invoke<void>("itch_reset"),
+  heal: (butler: boolean) => invoke<boolean>("itch_heal", { butler }),
+  /** La página de itch.io, en una ventana de la app. */
+  web: (url: string | null) => invoke<void>("itch_web", { url }),
   loginBrowser: () => invoke<void>("itch_login_browser"),
   loginCancel: () => invoke<void>("itch_login_cancel"),
   loginKey: (key: string) => invoke<void>("itch_login_key", { key }),
@@ -195,6 +200,21 @@ class Itch {
     }
     this.open(null);
     this.input = this.query = q;
+  }
+
+  /** Se arregla solo, si se puede. Una vez cada diez minutos: varios avisos a
+   *  la vez comparten el intento. */
+  #healing: { at: number; done: Promise<boolean> } | null = null;
+  heal(butler: boolean): Promise<boolean> {
+    if (!this.#healing || Date.now() - this.#healing.at > 600_000)
+      this.#healing = {
+        at: Date.now(),
+        done: itchApi.heal(butler).then(async (ok) => {
+          if (ok) await this.loadStatus();
+          return ok;
+        }).catch(() => false),
+      };
+    return this.#healing.done;
   }
 
   installed = (url: string) => this.games.find((g) => g.url === url);

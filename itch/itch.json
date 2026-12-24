@@ -1,5 +1,6 @@
 {
   "_": "Todo lo de itch.io que puede cambiar con el tiempo. Se incluye al compilar; ~/.config/linux-store/itch.json, si existe, cambia los valores que traiga sin compilar nada. Explicado en itch/LEEME.md.",
+  "revision": 1,
   "site": "https://itch.io",
   "butler": {
     "base": "https://broth.itch.zone/butler",
@@ -20,6 +21,20 @@
     "authorize": "https://itch.io/user/oauth",
     "scope": "itch",
     "redirect_path": "/itch"
+  },
+  "marks": {
+    "cell": "class=\"game_cell ",
+    "cell_title": "class=\"title game_link\"",
+    "cell_text": "class=\"game_text\"",
+    "cell_price": "class=\"price_value\"",
+    "description": "formatted_description",
+    "files": "upload_list_widget",
+    "file": "class=\"upload\"",
+    "file_size": "class=\"file_size\"",
+    "linux": "icon-tux",
+    "info": "class=\"game_info_panel_widget",
+    "shot": "data-image_lightbox=\"true\"",
+    "id": "content=\"games/"
   },
   "keys_page": "https://itch.io/user/settings/api-keys",
   "register_page": "https://itch.io/register",

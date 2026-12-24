@@ -13,6 +13,7 @@ probar.sh e interfaz.py lo hacen solos.
 
   GET /@control/actualizar   publica una versión nueva del juego gratis
   GET /@control/romper       las listas y los data.json devuelven basura
+  GET /@control/sin-rss      quita los RSS y los data.json, pero no las páginas
   GET /@control/arreglar     vuelve a la normalidad
 """
 
@@ -45,7 +46,7 @@ def archive(version: str) -> bytes:
     return b.getvalue()
 
 
-STATE = {"version": 1, "broken": False, "date": "2026-01-01T00:00:00Z"}
+STATE = {"version": 1, "broken": False, "web_only": False, "date": "2026-01-01T00:00:00Z"}
 FILES = {1: archive("1"), 2: archive("2")}
 GAMES = {
     101: {"title": "Juego Gratis", "slug": "juego-gratis", "min_price": 0, "text": "Una prueba que se instala y se abre."},
@@ -116,13 +117,17 @@ class H(http.server.BaseHTTPRequestHandler):
                 # butler solo mira lo publicado después de haberlo instalado.
                 STATE.update(version=2, date=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5)))
             else:
-                STATE["broken"] = what == "romper"
+                STATE.update(broken=what == "romper", web_only=what == "sin-rss")
             return self.send(200, {"ok": True})
         if path.startswith("/@cdn/"):
             v = int(path.rsplit("/", 1)[1])
             return self.send(200, FILES[v], "application/zip", f"juego-v{v}-linux.zip")
         if path.startswith("/games") and path.endswith(".xml") or path.startswith("/tools"):
+            if STATE["web_only"]:
+                return self.send(404, "<html>no está</html>", "text/html")
             return self.send(200, "<html>otra cosa</html>" if STATE["broken"] else self.rss(), "application/xml")
+        if path.startswith("/games") and not re.match(r"/games/\d", path):
+            return self.send(200, "<html>otra cosa</html>" if STATE["broken"] else self.cells(), "text/html")
         if m := re.match(r"/autora/([\w-]+)(/data.json)?$", path):
             i = next((k for k, g in GAMES.items() if g["slug"] == m[1]), None)
             if i is None:
@@ -130,12 +135,16 @@ class H(http.server.BaseHTTPRequestHandler):
             if STATE["broken"]:
                 return self.send(200, {"sorpresa": True} if m[2] else "<html></html>")
             g = GAMES[i]
+            if m[2] and STATE["web_only"]:
+                return self.send(404, {"errors": ["not found"]})
             if m[2]:
                 return self.send(200, {
                     "id": i, "title": g["title"], "price": f"${g['min_price'] / 100:.2f}", "tags": ["prueba"], "screenshots": [],
                     "authors": [{"name": "Autora", "url": self.base}], "links": {"self": f"{self.base}/autora/{g['slug']}"},
                 })
-            return self.send(200, f'<html><div class="formatted_description user_formatted"><p>{g["text"]}</p></div><div class="x"></div></html>', "text/html")
+            return self.send(200, f'''<html><head><meta charset="utf-8"><meta content="games/{i}" name="itch:path"/><title>{g["title"]} by Autora</title></head><body>
+<h1>{g["title"]}</h1><div class="formatted_description user_formatted"><p>{g["text"]}</p></div><div class="x"></div>
+<a id="bajar" style="display:block;font-size:40px" href="/@cdn/{STATE["version"]}">Download</a></body></html>''', "text/html; charset=utf-8")
         # Lo demás es la API: con clave.
         query = urllib.parse.parse_qs(self.path.partition("?")[2])
         key = (self.headers.get("Authorization") or "").replace("Bearer ", "") or query.get("api_key", [""])[0]
@@ -173,6 +182,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.send(200, {"scanned_archive": {"object_type": "upload", "object_id": 1000 + v}})
             return self.send(200, {"upload": self.upload(101)})
         return self.send(404, {"errors": ["invalid api endpoint"]})
+
+    def cells(self):
+        return "<html><body>" + "".join(
+            f'''<div class="game_cell has_cover"><a href="{self.base}/autora/{g['slug']}" class="thumb_link game_link"></a><a href="{self.base}/autora/{g['slug']}" class="title game_link">{g['title']}</a>
+<div class="game_text">{g['text']}</div><span class="icon {'icon-tux' if i != 103 else 'icon-windows8'}"></span></div>'''
+            for i, g in GAMES.items()
+        ) + "</body></html>"
 
     def rss(self):
         items = "".join(

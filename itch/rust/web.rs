@@ -6,7 +6,7 @@
 //! se guarda y se enseña si la siguiente falla.
 
 use super::config;
-use super::problema::Problem;
+use super::problema::{Kind, Problem};
 use crate::github::readme::{self, Block};
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,7 @@ fn get(url: &str) -> Result<String, Problem> {
             Ok(String::from_utf8_lossy(&b).into_owned())
         }
         Err(ureq::Error::Status(c @ (500..=599 | 429), _)) => Err(Problem::server(c)),
-        Err(ureq::Error::Status(404 | 410, _)) => Err(Problem::new(super::problema::Kind::Game, tr!("Este juego ya no está en itch.io.")).with("HTTP 404")),
+        Err(ureq::Error::Status(404 | 410, _)) => Err(Problem::new(Kind::Game, tr!("Este juego ya no está en itch.io.")).with("HTTP 404")),
         Err(ureq::Error::Status(c, _)) => Err(Problem::format(format!("HTTP {c} {url}"))),
         Err(e) => Err(Problem::net(e)),
     }
@@ -257,8 +257,56 @@ fn parse_rss(xml: &str) -> Option<Vec<Item>> {
 
 pub fn list(f: &Filter, page: u32) -> Result<List, Problem> {
     let url = list_url(config::get(), f, page);
-    let (items, stale) = fetch(&url, LIST_TTL, parse_rss)?;
+    let r = fetch(&url, LIST_TTL, parse_rss);
+    // Si el RSS cambia o lo quitan, lo mismo está en la página de siempre.
+    let changed = match &r {
+        Ok((_, stale)) => stale.as_ref().is_some_and(gone),
+        Err(e) => gone(e),
+    };
+    let other = changed.then(|| fetch(&url.replacen(".xml?", "?", 1), LIST_TTL, parse_cells).ok().filter(|r| r.1.is_none())).flatten();
+    let (items, stale) = other.map_or(r, Ok)?;
     Ok(List { more: items.len() >= PER_PAGE, items, stale })
+}
+
+/// Lo que se pedía ya no está o ha cambiado (no es que itch.io esté caído).
+fn gone(p: &Problem) -> bool {
+    matches!(p.kind, Kind::Format | Kind::Game)
+}
+
+/// Lo que hay entre la etiqueta que lleva `mark` y la siguiente.
+fn after(html: &str, mark: &str) -> Option<String> {
+    let t = &html[html.find(mark)?..];
+    let t = plain(&t[t.find('>')? + 1..].split('<').next()?.replace('>', ""));
+    (!t.is_empty()).then_some(t)
+}
+
+/// El valor de un atributo: lo que va detrás de `name="`.
+fn attr(html: &str, name: &str) -> Option<String> {
+    let v = html.split_once(&format!("{name}=\""))?.1.split('"').next()?;
+    Some(readme::unescape(v))
+}
+
+/// La lista, sacada de la página web en vez del RSS.
+fn parse_cells(html: &str) -> Option<Vec<Item>> {
+    let m = &config::get().marks;
+    let out: Vec<Item> = html
+        .split(m.cell.as_str())
+        .skip(1)
+        .filter_map(|c| {
+            let url = page_url(&attr(c, "href")?)?;
+            Some(Item {
+                title: after(c, &m.cell_title)?,
+                author: author_of(&url),
+                text: after(c, &m.cell_text).unwrap_or_default(),
+                cover: attr(c, "data-lazy_src").or_else(|| attr(c, " src")).as_deref().and_then(image),
+                price: after(c, &m.cell_price).as_deref().and_then(paid),
+                updated: None,
+                platforms: [(m.linux.as_str(), "linux"), ("icon-windows", "windows"), ("icon-apple", "mac"), ("icon-android", "android"), ("web_flag", "web")].iter().filter(|p| c.contains(p.0)).map(|p| p.1.to_string()).collect(),
+                url,
+            })
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
 }
 
 // ---------- Ficha ----------
@@ -353,8 +401,33 @@ const FACTS: &[(&str, &str)] = &[
     ("License", tk!("Licencia")),
 ];
 
+/// Lo básico de la ficha, sacado de la página si data.json ya no está.
+fn parse_basic(html: &str, url: &str) -> Option<Page> {
+    let m = &config::get().marks;
+    let meta = |name: &str| html.split("<meta ").skip(1).map(|t| t.split('>').next().unwrap_or("")).find(|t| t.contains(name)).and_then(|t| attr(t, "content"));
+    let id = html.split_once(m.id.as_str())?.1.split('"').next()?.parse().ok().filter(|i: &i64| *i > 0)?;
+    let title = after(html, "<title")?;
+    let shots = html.split(m.shot.as_str()).skip(1).filter_map(|t| image(&attr(t, "src")?)).take(30).map(|u| (u.clone(), u)).collect();
+    let mut tags: Vec<String> = html.split("/games/tag-").skip(1).filter_map(|t| t.split('"').next()).filter(|t| slug(t)).map(String::from).collect();
+    tags.dedup();
+    tags.truncate(30);
+    Some(Page {
+        id,
+        url: url.into(),
+        title: title.rsplit_once(" by ").map_or(title.clone(), |t| t.0.to_string()),
+        author: title.rsplit_once(" by ").map_or_else(|| author_of(url), |t| t.1.to_string()),
+        author_url: url.rfind('/').map(|i| url[..i].to_string()),
+        cover: meta("og:image").as_deref().and_then(image),
+        price: html.split_once("\"price\":\"").and_then(|t| paid(t.1.split('"').next()?)).map(|p| format!("${p}")),
+        shots,
+        tags,
+        ..Default::default()
+    })
+}
+
 fn parse_page(html: &str, p: &mut Page) {
-    if let Some(d) = inner(html, "formatted_description") {
+    let m = &config::get().marks;
+    if let Some(d) = inner(html, &m.description) {
         p.description = readme::blocks(d, "itch.io");
         for b in &mut p.description {
             let cells = b.rows.iter_mut().flatten().flatten();
@@ -365,12 +438,12 @@ fn parse_page(html: &str, p: &mut Page) {
             }
         }
     }
-    if let Some(u) = inner(html, "upload_list_widget") {
-        for row in u.split("class=\"upload\"").skip(1) {
+    if let Some(u) = inner(html, &m.files) {
+        for row in u.split(m.file.as_str()).skip(1) {
             let name = row.split("title=\"").nth(1).and_then(|r| r.split('"').next()).map(readme::unescape).map(|s| clean(&s)).unwrap_or_default();
-            let size = row.split("class=\"file_size\"").nth(1).and_then(|r| r.split_once('>')).map(|r| plain(r.1.split("</span></span>").next().unwrap_or("").split("</span>").next().unwrap_or(""))).unwrap_or_default();
+            let size = row.split(m.file_size.as_str()).nth(1).and_then(|r| r.split_once('>')).map(|r| plain(r.1.split("</span></span>").next().unwrap_or("").split("</span>").next().unwrap_or(""))).unwrap_or_default();
             if !name.is_empty() {
-                p.files.push(File { name, size, linux: row.contains("icon-tux") });
+                p.files.push(File { name, size, linux: row.contains(m.linux.as_str()) });
             }
         }
     }
@@ -382,7 +455,7 @@ fn parse_page(html: &str, p: &mut Page) {
             p.rating = (0.0..=5.0).contains(&a).then_some((a, c as u64));
         }
     }
-    let info = html.find("class=\"game_info_panel_widget").map_or("", |i| &html[i..]);
+    let info = html.find(m.info.as_str()).map_or("", |i| &html[i..]);
     for row in info.split("<tr>").skip(1).take(30) {
         let mut cells = row.split("</tr>").next().unwrap_or("").split("<td>").skip(1).map(plain);
         if let (Some(k), Some(v)) = (cells.next(), cells.next()) {
@@ -392,7 +465,7 @@ fn parse_page(html: &str, p: &mut Page) {
         }
     }
     // Las capturas en grande, si la página las enlaza.
-    for a in html.split("data-image_lightbox=\"true\"").skip(1).filter_map(|r| r.split("src=\"").nth(1)?.split('"').next()) {
+    for a in html.split(m.shot.as_str()).skip(1).filter_map(|r| r.split("src=\"").nth(1)?.split('"').next()) {
         let a = readme::unescape(a);
         let big = html.find(&format!("src=\"{a}\"")).and_then(|i| html[..i].rfind("href=\"").and_then(|j| html[j + 6..].split('"').next())).and_then(image);
         if let (Some(s), Some(b)) = (p.shots.iter_mut().find(|s| s.0 == a), big) {
@@ -413,7 +486,16 @@ pub fn page(url: &str) -> Result<Page, Problem> {
         let html = s.spawn(|| fetch(&url, LIST_TTL, |t| t.contains("<html").then(|| t.to_string())));
         (fetch(&format!("{url}/data.json"), LIST_TTL, |t| parse_data(t, &url)), html.join())
     });
-    let (mut p, stale) = data?;
+    // Sin data.json, lo básico también está en la página.
+    let changed = match &data {
+        Ok((_, stale)) => stale.as_ref().is_some_and(gone),
+        Err(e) => gone(e),
+    };
+    let other = match &html {
+        Ok(Ok((t, None))) if changed => parse_basic(t, &url).map(|p| (p, None)),
+        _ => None,
+    };
+    let (mut p, stale) = other.map_or(data, Ok)?;
     p.stale = stale;
     match html {
         Ok(Ok((t, _))) => parse_page(&t, &mut p),
@@ -455,6 +537,24 @@ mod tests {
         // Un juego raro no se lleva por delante a los demás.
         let v = parse_rss("<rss><item><plainTitle>a</plainTitle><link>javascript:x</link></item><item><plainTitle>b</plainTitle><link>https://a.itch.io/b</link></item></rss>").unwrap();
         assert_eq!(v.len(), 1);
+    }
+
+    /// Sin RSS ni data.json, de las páginas sale lo mismo.
+    #[test]
+    fn reserva() {
+        const CELLS: &str = include_str!("../pruebas/muestras/lista.html");
+        let v = parse_cells(CELLS).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].title.as_str(), v[0].author.as_str(), v[0].text.as_str(), &v[0].price), ("Juego & Prueba", "autora", "Una prueba.", &None));
+        assert_eq!((v[1].url.as_str(), v[1].price.as_deref()), ("https://otro.itch.io/de-pago", Some("$4.99")));
+        assert!(v[0].platforms.iter().any(|p| p == "linux") && v[0].cover.is_some());
+        assert!(parse_cells("<html>otra cosa</html>").is_none());
+
+        let p = parse_basic(PAGE, "https://autora.itch.io/juego").unwrap();
+        let d = parse_data(DATA, "https://autora.itch.io/juego").unwrap();
+        assert_eq!((p.id, &p.title, &p.author), (d.id, &d.title, &d.author));
+        assert!(p.cover.is_some() && !p.shots.is_empty());
+        assert!(parse_basic("<html></html>", "https://a.itch.io/b").is_none());
     }
 
     #[test]
@@ -505,5 +605,13 @@ mod tests {
         let p = page(&l.items[0].url).unwrap();
         println!("{} de {}: {} archivos, {} capturas, {} bloques, {:?} {:?}", p.title, p.author, p.files.len(), p.shots.len(), p.description.len(), p.rating, p.facts);
         assert!(!p.partial && p.files.iter().any(|f| f.linux));
+        // Las lecturas de reserva dan lo mismo.
+        let cells = parse_cells(&get(&list_url(config::get(), &Filter::default(), 1).replacen(".xml?", "?", 1)).unwrap()).unwrap();
+        let same = cells.iter().filter(|c| l.items.iter().any(|i| i.url == c.url && i.title == c.title)).count();
+        println!("reserva: {same} de {} iguales; con precio {} y {}", l.items.len(), cells.iter().filter(|c| c.price.is_some()).count(), l.items.iter().filter(|c| c.price.is_some()).count());
+        assert!(same > 25, "{same}");
+        let b = parse_basic(&get(&p.url).unwrap(), &p.url).unwrap();
+        println!("{b:?}");
+        assert_eq!((b.id, b.title, b.shots.len()), (p.id, p.title, p.shots.len()));
     }
 }

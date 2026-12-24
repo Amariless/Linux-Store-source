@@ -19,7 +19,7 @@ pub const LEGACY_BASE: &str = "https://github.com/Amariless/Linux-Store-releases
 fn base_of(url: &str) -> Option<&'static str> {
     [BASE, LEGACY_BASE].into_iter().find(|b| url.starts_with(b))
 }
-const PUBKEY: &str = include_str!("../updater.pub");
+pub const PUBKEY: &str = include_str!("../updater.pub");
 /// El AppImage trae WebKit dentro: ronda los 80 MB.
 const MAX_BINARY: u64 = 256 * 1024 * 1024;
 
@@ -92,7 +92,7 @@ pub fn check() -> Result<Option<Release>, String> {
 }
 
 /// Clave y firma van en base64 del texto de minisign (formato de Tauri).
-fn verify(data: &[u8], signature: &str, pubkey: &str) -> Result<(), String> {
+pub fn verify(data: &[u8], signature: &str, pubkey: &str) -> Result<(), String> {
     let text = |b64: &str| {
         base64::engine::general_purpose::STANDARD
             .decode(b64.trim())

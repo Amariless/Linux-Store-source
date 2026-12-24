@@ -150,7 +150,7 @@ pub fn download(version: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Re
     if version == c.version {
         let sum = Sha256::digest(&zip).iter().map(|b| format!("{b:02x}")).collect::<String>();
         if c.sha256.get(ch) != Some(&sum) {
-            return Err(Problem::new(Kind::Butler, tr!("El archivo descargado no es el que se esperaba. No se ha instalado nada.")).with(format!("SHA-256 {sum}")));
+            return Err(Problem::new(Kind::Other, tr!("El archivo descargado no es el que se esperaba. No se ha instalado nada.")).with(format!("SHA-256 {sum}")));
         }
     }
     let files = unzip(&zip).ok_or_else(|| Problem::format("butler.zip"))?;

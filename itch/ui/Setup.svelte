@@ -85,6 +85,12 @@
       if (itch.status?.user) store.showToast(t("Has entrado en itch.io como {name}.", { name: itch.status.user.name }));
     }
   });
+  const openWeb = () =>
+    run(async () => {
+      if (!page) return;
+      await itchApi.web(page.url);
+      close();
+    });
   const install = () =>
     run(async () => {
       if (!page || !up) return;
@@ -129,6 +135,7 @@
       </div>
     </form>
     <p class="muted small">{t("La sesión se guarda solo en este equipo, en una carpeta que solo puede leer tu usuario.")} <button class="link" onclick={() => s && store.openLink(s.register_page)}>{t("Crear una cuenta")}</button></p>
+    {#if page}<p class="muted small">{t("¿Prefieres no crear una cuenta? Descárgalo desde la versión web e instálalo ahí mismo. No se actualizará solo.")} <button class="link" onclick={openWeb}>{t("Abrir la versión web")}</button></p>{/if}
   {:else if step === "offer"}
     {#if !offer && !error}
       <div class="skeleton" style="height:140px"></div>
@@ -159,7 +166,7 @@
     {/if}
   {/if}
 
-  {#if error}<Notice p={error} retry={step === "offer" && !offer ? ask : step === "wait" ? () => run(() => itch.loadStatus()) : undefined} />{/if}
+  {#if error}<Notice p={error} page={page?.url} retry={step === "offer" && !offer ? ask : step === "wait" ? () => run(() => itch.loadStatus()) : undefined} />{/if}
 
   <div class="buttons">
     <button class="btn text" onclick={close}>{t("Cancelar")}</button>

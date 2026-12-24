@@ -46,7 +46,7 @@ C = json.loads((pathlib.Path(__file__).resolve().parents[1] / "itch.json").read_
 OWN = folder("XDG_CONFIG_HOME", ".config") / "itch.json"
 if OWN.is_file():
     C = merge(C, json.loads(OWN.read_text()))
-SITE, B = C["site"], C["butler"]
+SITE, B, MARKS = C["site"], C["butler"], C["marks"]
 bad = 0
 
 
@@ -98,9 +98,24 @@ def data():
 
 def page():
     t = get(game()).decode()
-    lost = [k for k in ("formatted_description", "upload_list_widget", 'class="upload"', "game_info_panel_widget") if k not in t]
+    lost = [MARKS[k] for k in ("description", "files", "file", "info") if MARKS[k] not in t]
     assert not lost, f"ya no salen {lost}"
     return "descripción y archivos en su sitio"
+
+
+def cells():
+    t = get(f"{SITE}/games/platform-linux?page=1").decode()
+    n = t.count(MARKS["cell"])
+    lost = [MARKS[k] for k in ("cell_title", "cell_text", "linux") if MARKS[k] not in t]
+    assert n and not lost, f"{n} juegos; ya no salen {lost}"
+    return f"{n} juegos en la página"
+
+
+def basic():
+    # Un juego fijo: si falla la lista, esto se tiene que poder mirar igual.
+    t = get(first.get("url") or "https://supertuxkart.itch.io/supertuxkart").decode()
+    assert re.search(re.escape(MARKS["id"]) + r"\d+\"", t) and "<title" in t, "ya no salen el número o el título"
+    return "número y título en su sitio"
 
 
 def butler_zip(arch, version):
@@ -170,6 +185,8 @@ for g in C["genres"]:
 check("herramientas", lambda: rss("tools"), "itch/rust/web.rs (list_url)")
 check("data.json de un juego", data, "itch/rust/web.rs (parse_data)")
 check("página de un juego", page, "itch/rust/web.rs (parse_page). Sin esto la ficha sale sin descripción, pero se puede instalar")
+check("reserva de las listas", cells, "itch.json → marks (cell…), o parse_cells en itch/rust/web.rs. Solo se usa si falla el RSS")
+check("reserva de las páginas", basic, "itch.json → marks → id, o parse_basic en itch/rust/web.rs. Solo se usa si falla data.json")
 check("último butler", latest, "itch.json → butler.base, o itch/rust/butler.rs (latest)")
 if "--butler" in sys.argv:
     arch = {"x86_64": "linux-amd64", "aarch64": "linux-arm64"}[platform.machine()]

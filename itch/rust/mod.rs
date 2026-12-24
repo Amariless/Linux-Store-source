@@ -6,11 +6,13 @@
 //! avisos «job» e «installed-changed», y `STATE.allowed_media` para las
 //! imágenes. Ningún fallo de aquí llega a las demás pestañas.
 
+pub mod archivo;
 pub mod butler;
 pub mod config;
 pub mod entrar;
 pub mod juegos;
 pub mod problema;
+pub mod ventana;
 pub mod web;
 
 use crate::commands::St;
@@ -93,6 +95,8 @@ fn profile() -> R<i64> {
 
 #[tauri::command]
 pub async fn itch_status() -> R<Status> {
+    // Por si hay un arreglo publicado: sin esperarlo.
+    std::thread::spawn(|| config::refresh(Duration::from_secs(24 * 3600)));
     run(|| {
         let c = config::get();
         Ok(Status {
@@ -134,7 +138,44 @@ fn setup(app: &AppHandle, version: &str) -> R<()> {
 /// Baja butler: el probado, o `version` si se ha pedido otro más nuevo.
 #[tauri::command]
 pub async fn itch_setup(app: AppHandle, version: Option<String>) -> R<()> {
-    run(move || setup(&app, version.as_deref().unwrap_or(&config::get().butler.version))).await
+    run(move || {
+        if let Some(v) = version {
+            return setup(&app, &v);
+        }
+        let tested = &config::get().butler.version;
+        setup(&app, tested).or_else(|e| {
+            // Si ya no está para descargar o no arranca aquí, el último que
+            // publiquen, que se comprueba igual antes de usarlo. Si es que el
+            // archivo no era el esperado, no se prueba nada más.
+            let v = if matches!(e.kind, Kind::Format | Kind::Butler) { butler::latest().ok().filter(|v| v != tested) } else { None };
+            v.ok_or(()).and_then(|v| setup(&app, &v).map_err(|_| ())).map_err(|_| e)
+        })
+    })
+    .await
+}
+
+/// Intenta arreglarse solo cuando itch.io o butler han cambiado: un arreglo
+/// publicado o, si lo que falla es butler, uno más nuevo. true si ha cambiado
+/// algo y merece la pena volver a probar.
+#[tauri::command]
+pub async fn itch_heal(app: AppHandle, butler: bool) -> R<bool> {
+    run(move || {
+        if config::refresh(Duration::from_secs(600)) {
+            return Ok(true);
+        }
+        if !butler || butler::installed().is_none() {
+            return Ok(false);
+        }
+        let Some(v) = newer()? else { return Ok(false) };
+        setup(&app, &v).map(|_| true)
+    })
+    .await
+}
+
+/// La página de itch.io en una ventana de la app (ventana.rs).
+#[tauri::command]
+pub async fn itch_web(app: AppHandle, url: Option<String>) -> R<()> {
+    ventana::open(&app, &url.unwrap_or_else(|| format!("{}/games/platform-linux", config::get().site)))
 }
 
 /// Una versión de butler más nueva que la que se usa, por si esa ha dejado de
@@ -142,13 +183,14 @@ pub async fn itch_setup(app: AppHandle, version: Option<String>) -> R<()> {
 /// app).
 #[tauri::command]
 pub async fn itch_newer() -> R<Option<String>> {
-    run(|| {
-        let v = butler::latest()?;
-        let n = |v: &str| v.split('.').filter_map(|x| x.parse::<u32>().ok()).collect::<Vec<_>>();
-        let now = butler::installed().unwrap_or_else(|| config::get().butler.version.clone());
-        Ok((n(&v) > n(&now) && n(&v).first() == n(&now).first()).then_some(v))
-    })
-    .await
+    run(newer).await
+}
+
+fn newer() -> R<Option<String>> {
+    let v = butler::latest()?;
+    let n = |v: &str| v.split('.').filter_map(|x| x.parse::<u32>().ok()).collect::<Vec<_>>();
+    let now = butler::installed().unwrap_or_else(|| config::get().butler.version.clone());
+    Ok((n(&v) > n(&now) && n(&v).first() == n(&now).first()).then_some(v))
 }
 
 /// Aparta los datos de butler (hay que volver a entrar).
@@ -632,15 +674,19 @@ pub async fn itch_options(app: AppHandle, game: i64, isolated: bool, network: bo
 pub async fn itch_folder(game: i64) -> R<()> {
     run(move || {
         let g = juegos::get(game).ok_or_else(|| tr!("Ese juego ya no está instalado."))?;
-        let bin = crate::exec::system_bin("xdg-open").ok_or_else(|| tr!("No se encontró xdg-open para abrir el navegador."))?;
-        let mut c = std::process::Command::new(bin);
-        c.arg(&g.folder);
-        crate::launch::without_appimage(&mut c);
-        let mut child = c.spawn().map_err(|e| e.to_string())?;
-        std::thread::spawn(move || child.wait());
-        Ok(())
+        show_folder(std::path::Path::new(&g.folder))
     })
     .await
+}
+
+fn show_folder(p: &std::path::Path) -> R<()> {
+    let bin = crate::exec::system_bin("xdg-open").ok_or_else(|| tr!("No se encontró xdg-open para abrir el navegador."))?;
+    let mut c = std::process::Command::new(bin);
+    c.arg(p);
+    crate::launch::without_appimage(&mut c);
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 fn remove(emit: Emit, done: impl FnOnce() + Send + 'static, game: i64, data: bool) -> R<u64> {
@@ -694,7 +740,11 @@ fn check_updates(now: bool) -> R<Vec<Update>> {
     let every = Duration::from_secs(if now { 60 } else { 6 * 3600 });
     let fresh = UPDATES.lock().unwrap().as_ref().is_some_and(|u| u.0.elapsed() < every);
     if !fresh {
+        // Los instalados desde la versión web no los conoce butler.
         let caves: Vec<&str> = mine.iter().map(|g| g.cave.as_str()).filter(|c| !c.is_empty()).collect();
+        if caves.is_empty() {
+            return Ok(vec![]);
+        }
         let v = butler::call_with("CheckUpdate", json!({ "caveIds": caves }), Duration::from_secs(90), &mut |_, _| {})?;
         let found = v["updates"].as_array().into_iter().flatten().filter_map(|u| Some((u["game"]["id"].as_i64()?, u.clone()))).collect();
         *UPDATES.lock().unwrap() = Some((Instant::now(), found));

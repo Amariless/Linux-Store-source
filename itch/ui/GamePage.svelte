@@ -3,6 +3,7 @@
   import { i18n, t, tn } from "../../src/lib/i18n.svelte";
   import { mediaUrl, type GhLink } from "../../src/lib/api";
   import { bytes } from "../../src/lib/format";
+  import { dragScroll, glideTo } from "../../src/lib/scroll";
   import { store } from "../../src/lib/store.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Lightbox from "../../src/components/Lightbox.svelte";
@@ -32,6 +33,21 @@
   const job = $derived(store.busy[`itch:${game?.id ?? p?.id}`]);
   const upd = $derived(itch.updates.find((u) => u.id === game?.id));
   const shots = $derived((p?.shots ?? []).map(([thumb, full]) => ({ thumb, full, w: 0, h: 0 })));
+  // Las capturas se pasan arrastrando o con las flechas, que solo salen hacia
+  // donde queda algo.
+  let strip = $state<HTMLDivElement>();
+  let width = $state(0);
+  let at = $state({ start: true, end: true });
+  function measure() {
+    if (strip) at = { start: strip.scrollLeft < 8, end: strip.scrollLeft > strip.scrollWidth - strip.clientWidth - 8 };
+  }
+  $effect(() => {
+    width;
+    shots;
+    requestAnimationFrame(measure);
+  });
+  const slide = (dir: number) => strip && glideTo(strip, "scrollLeft", strip.scrollLeft + dir * strip.clientWidth * 0.8, 90);
+  const web = () => itchApi.web(url).catch((e) => store.showToast(problem(e).text, "error"));
   /** La página se ha leído entera y no hay nada para Linux. */
   const none = $derived(!!p && !p.partial && p.files.length > 0 && !p.files.some((f) => f.linux));
   const supported = $derived(itch.status?.supported !== false);
@@ -67,7 +83,7 @@
         <div class="header"><div class="titles"><h1 class="selectable">{game.title}</h1><p class="muted">{t("de {owner}", { owner: game.author })}</p></div>
           <button class="btn filled" onclick={() => game && play(game)}><Icon name="game" />{t("Jugar")}</button></div>
       {/if}
-      <Notice p={error} retry={load} />
+      <Notice p={error} retry={load} page={url} />
       <button class="btn text" onclick={() => store.openLink(url)}><Icon name="external" />{t("Ver en itch.io")}</button>
     {:else if !p}
       <div class="header">
@@ -105,9 +121,10 @@
         </div>
       </div>
 
-      {#if p.stale}<Notice p={p.stale} retry={load} soft />{/if}
+      {#if p.stale}<Notice p={p.stale} retry={load} page={url} soft />{/if}
       {#if none}<p class="none"><Icon name="info" size={18} />{t("Su autor no ha subido ninguna versión para Linux.")}</p>
-      {:else if !supported}<p class="none"><Icon name="info" size={18} />{t("itch.io no tiene instalador para el procesador de este equipo: descárgalo desde su página.")}</p>{/if}
+      {:else if !supported}<p class="none"><Icon name="info" size={18} />{t("itch.io no tiene instalador para el procesador de este equipo: descárgalo desde su página.")} <button class="btn small text" onclick={web}>{t("Abrir la versión web")}</button></p>{/if}
+      {#if game && !game.cave}<p class="none"><Icon name="info" size={18} /><span>{t("Lo instalaste desde la versión web, así que no se actualiza solo. Para ponerlo al día, descárgalo e instálalo otra vez: tus partidas se quedan.")}</span> <button class="btn small text" onclick={web}>{t("Abrir la versión web")}</button></p>{/if}
       <TrustCard
         trust={{
           level: "warn",
@@ -119,8 +136,12 @@
       {#if p.suggested}<p class="none pay"><Icon name="info" size={18} />{t("Es gratis. Si te gusta, el autor propone pagar {price} en itch.io.", { price: p.suggested })}</p>{/if}
 
       {#if shots.length}
-        <div class="shots">
-          {#each shots as x, i (x.thumb)}<button aria-label={t("Ver captura {n}", { n: i + 1 })} onclick={() => (shot = i)}><img src={mediaUrl(x.thumb)} alt="" loading="lazy" draggable="false" onerror={(e) => ((e.currentTarget as HTMLElement).parentElement!.hidden = true)} /></button>{/each}
+        <div class="carousel">
+        <div class="shots" use:dragScroll bind:this={strip} bind:clientWidth={width} onscroll={measure}>
+          {#each shots as x, i (x.thumb)}<button aria-label={t("Ver captura {n}", { n: i + 1 })} onclick={() => (shot = i)}><img src={mediaUrl(x.thumb)} alt="" loading="lazy" draggable="false" onload={measure} onerror={(e) => ((e.currentTarget as HTMLElement).parentElement!.hidden = true)} /></button>{/each}
+        </div>
+        {#if !at.start}<button class="icon-btn prev" aria-label={t("Capturas anteriores")} onclick={() => slide(-1)}><Icon name="back" size={20} /></button>{/if}
+        {#if !at.end}<button class="icon-btn next" aria-label={t("Capturas siguientes")} onclick={() => slide(1)}><Icon name="back" size={20} /></button>{/if}
         </div>
       {/if}
 
@@ -236,12 +257,38 @@
     flex: none;
     margin-top: 1px;
   }
+  .carousel {
+    position: relative;
+    margin-top: 22px;
+  }
   .shots {
     display: flex;
     gap: 12px;
-    margin-top: 22px;
     padding-bottom: 6px;
-    overflow-x: auto;
+    /* No «auto»: ver dragScroll. */
+    overflow: hidden;
+    cursor: grab;
+  }
+  .shots:global(.dragging) {
+    cursor: grabbing;
+  }
+  .shots:global(.dragging) button {
+    pointer-events: none;
+  }
+  .carousel > .icon-btn {
+    position: absolute;
+    top: calc(50% - 3px);
+    margin-top: -20px;
+    background: var(--surface-container-highest);
+    color: var(--on-surface);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+  }
+  .carousel > .prev {
+    left: 8px;
+  }
+  .carousel > .next {
+    right: 8px;
+    transform: rotate(180deg);
   }
   .shots button {
     flex: none;

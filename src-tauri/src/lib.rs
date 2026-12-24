@@ -111,6 +111,10 @@ pub fn release_memory() {
 /// Modo de render compatible (ver webkit_workarounds).
 static SAFE_RENDER: OnceLock<bool> = OnceLock::new();
 
+pub fn safe_render() -> bool {
+    *SAFE_RENDER.get().unwrap_or(&false)
+}
+
 pub fn run() {
     settings::first_run();
     webkit_workarounds();
@@ -320,6 +324,8 @@ pub fn run() {
             itch::itch_status,
             itch::itch_setup,
             itch::itch_newer,
+            itch::itch_heal,
+            itch::itch_web,
             itch::itch_reset,
             itch::itch_login_browser,
             itch::itch_login_cancel,
