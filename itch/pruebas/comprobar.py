@@ -120,6 +120,28 @@ def cells():
     return f"{n} juegos en la página"
 
 
+def ratings():
+    """La nota: en la lista de mejor valorados y en la página de cada juego."""
+    t = get(f"{SITE}/games/top-rated").decode()
+    assert re.search(re.escape(MARKS["rating"]) + r"[^>]*\d[^>]*\d", t), f"ya no sale «{MARKS['rating']}» en la lista"
+    t = get("https://supertuxkart.itch.io/supertuxkart").decode()
+    v = [json.loads(x.split("</script>")[0]) for x in t.split('application/ld+json">')[1:]]
+    r = next((x["aggregateRating"] for x in v if "aggregateRating" in x), None)
+    assert r and float(r["ratingValue"]) <= 5 and int(r["ratingCount"]) > 0, "la página de un juego ya no la lleva"
+    return f"SuperTuxKart, {float(r['ratingValue']):.1f} de {r['ratingCount']}"
+
+
+def adult():
+    """Lo que es para adultos sale solo si se pide, y su página lo avisa."""
+    links = lambda u: [i.find("link").text for i in ET.fromstring(get(u)).findall(".//item")]  # noqa: E731
+    v = links(f"{SITE}/games/tag-{C['adult_tags'][0]}.xml")
+    assert v, "la lista está vacía"
+    both = set(v) & set(links(f"{SITE}/games.xml"))
+    assert not both, f"salen sin pedirlos: {len(both)}"
+    assert MARKS["adult"] in get(v[0]).decode(), f"su página ya no lleva «{MARKS['adult']}»"
+    return "aparte, y con su aviso"
+
+
 def basic():
     # Un juego fijo: si falla la lista, esto se tiene que poder mirar igual.
     t = get(first.get("url") or "https://supertuxkart.itch.io/supertuxkart").decode()
@@ -200,6 +222,8 @@ check("data.json de un juego", data, "itch/rust/web.rs (parse_data)")
 check("página de un juego", page, "itch/rust/web.rs (parse_page). Sin esto la ficha sale sin descripción, pero se puede instalar")
 check("reserva de las listas", cells, "itch.json → marks (cell…), o parse_cells en itch/rust/web.rs. Solo se usa si falla el RSS")
 check("reserva de las páginas", basic, "itch.json → marks → id, o parse_basic en itch/rust/web.rs. Solo se usa si falla data.json")
+check("notas", ratings, "itch.json → marks → rating, o cell_rating y rating en itch/rust/web.rs. Mientras, las tarjetas salen sin nota")
+check("juegos para adultos", adult, "itch.json → adult_tags y marks → adult. IMPORTANTE: si salen sin pedirlos, las portadas ya no se tapan en las listas (itch/rust/web.rs, list)")
 check("último butler", latest, "itch.json → butler.base, o itch/rust/butler.rs (latest)")
 if "--butler" in sys.argv:
     arch = {"x86_64": "linux-amd64", "aarch64": "linux-arm64"}[platform.machine()]

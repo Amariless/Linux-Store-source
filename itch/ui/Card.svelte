@@ -1,24 +1,31 @@
 <script lang="ts">
-  import { t } from "../../src/lib/i18n.svelte";
+  import { num, t, tn } from "../../src/lib/i18n.svelte";
   import { mediaUrl } from "../../src/lib/api";
   import Icon from "../../src/components/Icon.svelte";
   import Wished from "../../src/components/Wished.svelte";
+  import { seen } from "./actions";
   import { itch, platformName, type Item } from "./itch.svelte";
 
   let { item: i }: { item: Item } = $props();
   let broken = $state(false);
   const cover = $derived(broken ? null : mediaUrl(i.cover));
+  const rating = $derived(itch.rating(i));
+  const veil = $derived(itch.veil(i.url, i.adult));
   const have = $derived(!!itch.installed(i.url));
 </script>
 
 <Wished what={{ store: "itch", id: i.url, name: i.title, by: i.author, icon: i.cover, price: i.price }}>
-<button class="game" onclick={() => (itch.game = i.url)}>
-  <span class="cover">
-    {#if cover}<img src={cover} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => (broken = true)} />{:else}<Icon name="game" size={36} />{/if}
+<button class="game" onclick={() => (itch.game = i.url)} use:seen={() => (!rating || i.adult === null) && itch.look(i)}>
+  <span class="cover" class:veil>
+    {#if cover}<img src={cover} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => (broken = true)} />{:else}{#if !veil}<Icon name="game" size={36} />{/if}{/if}
+    {#if veil === "adult"}<span class="mark"><Icon name="hidden" size={16} />{t("Para adultos")}</span>{/if}
   </span>
   <span class="text">
     <span class="title">{i.title}</span>
-    <span class="by">{i.author}</span>
+    <span class="line">
+      <span class="by">{i.author}</span>
+      {#if rating}<span class="rate" title={tn(rating[1], "{n} valoración en itch.io", "{n} valoraciones en itch.io", { n: num(rating[1]) })}><Icon name="star" size={13} />{num(rating[0], { maximumFractionDigits: 1 })}<span class="votes">({num(rating[1], { notation: "compact" })})</span></span>{/if}
+    </span>
     {#if i.text}<span class="about">{i.text}</span>{/if}
     <span class="tags">
       {#if have}<span class="badge ok"><Icon name="check" size={12} />{t("Instalado")}</span>{/if}
@@ -69,6 +76,44 @@
     width: 100%;
     height: 176px;
     object-fit: cover;
+  }
+  .cover.veil {
+    position: relative;
+  }
+  /* Tan borrosa que solo quedan los colores. */
+  .veil img {
+    filter: blur(26px) brightness(0.75);
+    transform: scale(1.35);
+  }
+  .mark {
+    position: absolute;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 99px;
+    background: rgb(0 0 0 / 0.62);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .line {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .rate {
+    display: inline-flex;
+    flex: none;
+    gap: 4px;
+    align-items: center;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .votes {
+    font-weight: 400;
+    color: var(--on-surface-variant);
   }
   .text {
     display: flex;

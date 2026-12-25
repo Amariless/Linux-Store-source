@@ -3,7 +3,9 @@
   import { api, type Settings, type StoreId, type VerifyReport } from "../lib/api";
   import { SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
-  import { i18n, t } from "../lib/i18n.svelte";
+  import { num, t } from "../lib/i18n.svelte";
+  import AdultOptions from "../../itch/ui/AdultOptions.svelte";
+  import ItchSafe from "../../itch/ui/Safe.svelte";
   import Icon from "./Icon.svelte";
   import LanguageSelect from "./LanguageSelect.svelte";
   import Modal from "./Modal.svelte";
@@ -103,7 +105,7 @@
           {:else}<span class="bad"><Icon name="warn" size={16} />{t("Bloqueado")}</span>{/if}
         </div>
         {#if s.available}
-          <p class="muted small">{s.status.count ? t("{n} entradas en el índice", { n: s.status.count.toLocaleString(i18n.locale) }) : t("Comprobando el catálogo…")}{s.status.count && s.status.state === "loading" ? ` · ${t("actualizando…")}` : ""}{s.status.error ? ` · ${s.status.error}` : ""}</p>
+          <p class="muted small">{s.status.count ? t("{n} entradas en el índice", { n: num(s.status.count) }) : t("Comprobando el catálogo…")}{s.status.count && s.status.state === "loading" ? ` · ${t("actualizando…")}` : ""}{s.status.error ? ` · ${s.status.error}` : ""}</p>
         {/if}
         {#if s.kind === "flatpak" && (store.env?.flathub === "no-flatpak" || store.env?.flathub === "no-remote")}
           <button class="btn small tonal" onclick={() => ((store.flathubOpen = true), close())}>{t("Activar Flathub")}</button>
@@ -137,6 +139,8 @@
     </div>
     <p class="muted small">{t("Se puede cambiar en cada instalación.")}</p>
   {/if}
+
+  {#if !store.isHidden("itch")}<ItchSafe quiet><AdultOptions /></ItchSafe>{/if}
 
   <h3>{t("Valoraciones y reseñas")}</h3>
   <div class="chips">

@@ -109,6 +109,7 @@ ui/
   Itch.svelte        la pestaña           GamePage.svelte  la ficha
   Card.svelte        una tarjeta          Setup.svelte     butler, cuenta, comprar e instalar
   Filters.svelte     plataformas y precio Tags.svelte      los géneros, con buscador
+  Adult.svelte       pregunta por lo que es para adultos; AdultOptions.svelte, en Ajustes
   Notice.svelte      los avisos de fallo  Safe.svelte      si la interfaz falla, se queda aquí
   Games.svelte       en Instaladas        Updates.svelte   en Actualizaciones
   Options.svelte, Remove.svelte, Dialogs.svelte, actions.ts
@@ -134,10 +135,25 @@ pruebas/
   pide una lista por plataforma y se mezclan (`mix`). itch.io no filtra por un
   precio máximo cualquiera: eso lo hace la app con lo que llega, y dice cuántos ha
   quitado. Los precios no se convierten de moneda.
-- **Por nombre no se puede buscar desde fuera.** La página de búsqueda está
-  vetada a los programas en su `robots.txt`, y `Search.Games` de butler solo mira
-  los juegos que ya conoce este equipo. Por eso la app busca por género y entre lo
-  tuyo, y ofrece abrir la búsqueda de itch.io en la ventana web.
+- **Por nombre solo se busca con cuenta.** La página de búsqueda está vetada a los
+  programas en su `robots.txt`, y `Search.Games` de butler solo mira los juegos que
+  ya conoce este equipo. Con la sesión iniciada, la app pregunta a la API
+  (`api` en `itch.json`, `/search/games`, `web::search`), que es lo que hacía
+  butler. No está documentada: si falla, se busca entre lo que conoce butler y se
+  avisa. La clave se lee de la base de butler en cada búsqueda
+  (`butler::session_key`), solo se manda a itch.io y no llega a la interfaz. Sin
+  cuenta se busca por género y se ofrece la búsqueda de su web.
+- **La nota y si es para adultos** no vienen en las listas (salvo la nota en
+  «Mejor valorados»). La app lee el principio de la página de cada juego que se ve
+  (`look` en `web.rs`), como mucho cada dos semanas, y lo guarda en
+  `~/.cache/linux-store/itch/notas.json`. itch.io no filtra por nota: lo hace la
+  app. Lo que es para adultos solo sale en sus listas si se pide una de las
+  etiquetas de `adult_tags`; en la búsqueda y en la biblioteca se mira juego a
+  juego y, mientras no se sabe, la portada sale tapada.
+- **Las listas guardadas salen al momento.** Con más de una hora y menos de dos
+  días se enseñan y se ponen al día por detrás para la próxima vez (`meanwhile`).
+- **Algunos géneros tienen otra dirección** (`genre-` en vez de `tag-`) e itch.io
+  redirige sin el número de página: `get` lo vuelve a poner.
 - **Lo de pago se compra en itch.io**, en el navegador. La app solo mira en la
   cuenta si ya es del usuario (`itch_own`): si no lo es, el botón dice «Comprar».
   Nunca ve ni pide datos de pago.

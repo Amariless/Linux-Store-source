@@ -27,7 +27,7 @@
   {#each itch.updates as u (u.id)}
     {@const job = store.busy[`itch:${u.id}`]}
     <div class="app">
-      <span class="who"><AppIcon src={u.cover} name={u.title} size={36} /><span class="name">{u.title}</span></span>
+      <span class="who"><AppIcon src={itch.games.some((g) => g.id === u.id && itch.veil(g.url)) ? null : u.cover} name={u.title} size={36} /><span class="name">{u.title}</span></span>
       <span class="ver selectable"><span class="muted">{u.current || "?"}</span><Icon name="chevron" size={14} /><span class="new">{u.new === u.current ? t("nueva compilación") : u.new}</span></span>
       <span class="muted size">{u.size ? bytes(u.size) : ""}</span>
       {#if job}<span class="muted" role="status">{Math.round((job.progress ?? 0) * 100)} %</span>

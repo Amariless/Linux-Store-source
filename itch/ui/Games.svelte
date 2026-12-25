@@ -22,7 +22,7 @@
     {@const job = store.busy[`itch:${g.id}`]}
     <div class="row card">
       <button class="main" onclick={() => open(g)}>
-        <AppIcon src={g.cover} name={g.title} size={44} />
+        <AppIcon src={itch.veil(g.url) ? null : g.cover} name={g.title} size={44} />
         <span class="meta"><span class="name">{g.title}</span><span class="muted small">{g.author}</span></span>
       </button>
       {#if itch.updates.some((u) => u.id === g.id)}

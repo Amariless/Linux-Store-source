@@ -2,6 +2,7 @@
   "_": "Todo lo de itch.io que puede cambiar con el tiempo. Se incluye al compilar; ~/.config/linux-store/itch.json, si existe, cambia los valores que traiga sin compilar nada. Explicado en itch/LEEME.md.",
   "revision": 1,
   "site": "https://itch.io",
+  "api": "https://api.itch.io",
   "butler": {
     "base": "https://broth.itch.zone/butler",
     "version": "15.32.0",
@@ -36,10 +37,13 @@
     "web": "html_embed_widget",
     "info": "class=\"game_info_panel_widget",
     "shot": "data-image_lightbox=\"true\"",
+    "rating": "class=\"game_rating\"",
+    "adult": "content_warning_widget",
     "tags": "class=\"tag_selector\"",
     "tag": "class=\"tag_title\"",
     "id": "content=\"games/"
   },
+  "adult_tags": ["adult", "eroge", "erotic", "hentai", "nsfw", "porn", "sex", "lewd"],
   "purchase": "/purchase",
   "purchases_page": "https://itch.io/my-purchases",
   "keys_page": "https://itch.io/user/settings/api-keys",

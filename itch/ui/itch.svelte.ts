@@ -26,6 +26,8 @@ export interface Status {
   orders: string[];
   prices: string[];
   platforms: string[];
+  /** Las etiquetas de lo que es para adultos. */
+  adult_tags: string[];
 }
 export interface User {
   id: number;
@@ -41,6 +43,8 @@ export interface Filter {
   price: string;
   /** Lo más que se quiere pagar, en dólares. No lo filtra itch.io: se hace aquí. */
   max: number | null;
+  /** La nota más baja que se quiere ver. Tampoco la filtra itch.io. */
+  min: number | null;
   /** Géneros y etiquetas: tiene que llevarlos todos. */
   tags: string[];
 }
@@ -63,7 +67,19 @@ export interface Item {
   off: number;
   updated: string | null;
   platforms: string[];
+  /** La nota y cuántos votos, si ya se sabe. */
+  rating: [number, number] | null;
+  /** Es para adultos; null: no se sabe. */
+  adult: boolean | null;
 }
+/** Lo que las listas no traen (itch/rust/web.rs, «Notas»). */
+export interface Facts {
+  rating: [number, number] | null;
+  adult: boolean;
+  at: number;
+}
+/** Los juegos para adultos no salen, salen con la portada tapada o salen tal cual. */
+export type AdultMode = "hide" | "censor" | "show";
 export interface List {
   items: Item[];
   more: boolean;
@@ -91,6 +107,7 @@ export interface Page {
   description: GhBlock[];
   files: { name: string; size: string; linux: boolean; demo: boolean }[];
   rating: [number, number] | null;
+  adult: boolean;
   facts: [string, string][];
   partial: boolean;
   stale: Problem | null;
@@ -157,8 +174,10 @@ export const itchApi = {
   logout: () => invoke<void>("itch_logout"),
   list: (filter: Filter, platforms: string[], page: number) => invoke<List>("itch_list", { filter: { ...filter, platforms }, page }),
   tags: () => invoke<Tag[]>("itch_tags"),
-  /** Lo que ya se conoce con ese nombre: no pregunta a itch.io. */
-  search: (query: string) => invoke<Item[]>("itch_search", { query }),
+  /** Por nombre, con la cuenta. */
+  search: (query: string, page: number) => invoke<List>("itch_search", { query, page }),
+  /** Nota y si es para adultos. `ask`: lo que no se sepa se mira en itch.io. */
+  facts: (urls: string[], ask: boolean, tags: boolean) => invoke<Record<string, Facts>>("itch_facts", { urls, ask, tags }),
   library: () => invoke<Item[]>("itch_library"),
   page: (url: string) => invoke<Page>("itch_page", { url }),
   /** ¿Es suyo este juego de pago? Hace falta haber entrado. */
@@ -174,7 +193,7 @@ export const itchApi = {
   update: (game: number) => invoke<number>("itch_update", { game }),
 };
 
-export const NONE: Filter = { tools: false, order: "", price: "", max: null, tags: [] };
+export const NONE: Filter = { tools: false, order: "", price: "", max: null, min: null, tags: [] };
 export const LINUX = ["linux"];
 
 /** Los filtros se guardan para la próxima vez. */
@@ -184,8 +203,9 @@ function saved(): { platforms: string[]; filter: Filter | null } {
     const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}");
     const list = (x: unknown) => (Array.isArray(x) ? x.filter((y) => typeof y === "string") : null);
     const text = (x: unknown) => (typeof x === "string" ? x : "");
-    const f = v.filter && { tools: v.filter.tools === true, order: text(v.filter.order), price: text(v.filter.price), max: typeof v.filter.max === "number" ? v.filter.max : null, tags: list(v.filter.tags) ?? [] };
-    return { platforms: list(v.platforms) ?? LINUX, filter: f && (f.price || f.max !== null || f.tags.length) ? f : null };
+    const num = (x: unknown) => (typeof x === "number" ? x : null);
+    const f = v.filter && { tools: v.filter.tools === true, order: text(v.filter.order), price: text(v.filter.price), max: num(v.filter.max), min: num(v.filter.min), tags: list(v.filter.tags) ?? [] };
+    return { platforms: list(v.platforms) ?? LINUX, filter: f && (f.price || f.max !== null || f.min !== null || f.tags.length) ? f : null };
   } catch {
     return { platforms: LINUX, filter: null };
   }
@@ -195,8 +215,22 @@ function saved(): { platforms: string[]; filter: Filter | null } {
  *  plataforma, o el precio va en otra moneda, no se esconde. */
 export const onPlatform = (i: Item, platforms: string[]) => !platforms.length || !i.platforms.length || i.platforms.some((p) => platforms.includes(p));
 export const underMax = (i: Item, max: number | null) => max === null || !i.amount || (i.currency !== "" && i.currency !== "USD") || i.amount <= max;
+/** Los que nadie ha valorado, o no se han podido mirar, no llegan a ninguna nota. */
+export const overMin = (i: Item, min: number | null) => min === null || (itch.rating(i)?.[0] ?? 0) >= min;
 const TOP: Record<string, number> = { "5-dollars-or-less": 5, "15-dollars-or-less": 15 };
 export const atPrice = (i: Item, price: string) => (price === "free" ? !i.amount : price === "on-sale" ? i.off > 0 : TOP[price] ? i.amount > 0 && underMax(i, TOP[price]) : true);
+
+/** Qué hacer con lo que es para adultos, y los juegos que se ven aunque el resto
+ *  no. `chosen`: ya lo ha decidido, no se le pregunta otra vez al filtrar. */
+const ADULT = "itch-adult";
+function savedAdult(): { mode: AdultMode; only: string[]; chosen: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(ADULT) ?? "{}");
+    return { mode: ["hide", "censor", "show"].includes(v.mode) ? v.mode : "censor", only: Array.isArray(v.only) ? v.only.filter((x: unknown) => typeof x === "string") : [], chosen: v.chosen === true };
+  } catch {
+    return { mode: "censor", only: [], chosen: false };
+  }
+}
 
 /** Dónde se está en la pestaña: lo que recorren atrás y adelante. */
 export interface Place {
@@ -231,6 +265,58 @@ class Itch {
   setup = $state.raw<{ page: Page | null } | null>(null);
   options = $state.raw<Game | null>(null);
   removing = $state.raw<Game | null>(null);
+
+  // ---------- Notas y juegos para adultos ----------
+  facts = $state.raw<Map<string, Facts>>(new Map());
+  adult = $state.raw(savedAdult());
+
+  #setAdult(v: Partial<ReturnType<typeof savedAdult>>) {
+    this.adult = { ...this.adult, ...v };
+    localStorage.setItem(ADULT, JSON.stringify(this.adult));
+  }
+  setAdult = (mode: AdultMode) => this.#setAdult({ mode, chosen: true });
+  /** Este se ve, aunque los demás no. */
+  allow = (url: string) => this.#setAdult({ only: [...new Set([...this.adult.only, url])] });
+  forget = () => this.#setAdult({ only: [] });
+
+  rating = (i: Pick<Item, "url" | "rating">) => this.facts.get(i.url)?.rating ?? i.rating;
+  /** Si hay que tapar su portada: porque es para adultos o porque aún no se sabe
+   *  (`hint` es lo que dice la lista; sin él, lo que no se sabe no se tapa). */
+  veil(url: string, hint?: boolean | null): "adult" | "wait" | null {
+    if (this.adult.mode === "show" || this.adult.only.includes(url)) return null;
+    const f = this.facts.get(url);
+    if (hint || f?.adult) return "adult";
+    return hint === null && !f?.at ? "wait" : null;
+  }
+  learn(v: Record<string, Facts>) {
+    const new_ = Object.entries(v);
+    if (new_.length) this.facts = new Map([...this.facts, ...new_]);
+  }
+  /** Lo que ya se sabe de esos juegos, sin salir a internet. */
+  async recall(urls: string[]) {
+    if (urls.length) this.learn(await itchApi.facts(urls, false, false).catch(() => ({})));
+  }
+  /** Mira ahora la nota de esos juegos. */
+  async rate(items: Item[]) {
+    const left = items.filter((i) => !this.rating(i) && !this.facts.get(i.url)?.at);
+    for (const tags of [false, true]) {
+      const urls = left.filter((i) => (i.adult === null) === tags).map((i) => i.url);
+      for (let n = 0; n < urls.length; n += 12) this.learn(await itchApi.facts(urls.slice(n, n + 12), true, tags).catch(() => ({})));
+    }
+  }
+  #queue: Item[] = [];
+  #rating = false;
+  /** Una tarjeta a la que le falta algo está a la vista: se junta con las demás. */
+  look(i: Item) {
+    if (this.#queue.some((x) => x.url === i.url)) return;
+    this.#queue.push(i);
+    if (this.#rating) return;
+    this.#rating = true;
+    setTimeout(async () => {
+      while (this.#queue.length) await this.rate(this.#queue.splice(0, 12));
+      this.#rating = false;
+    }, 120);
+  }
 
   get place(): Place {
     return { filter: this.filter, library: this.library, query: this.query, game: this.game };
@@ -317,6 +403,7 @@ class Itch {
   async loadGames() {
     try {
       this.games = await itchApi.installed();
+      this.recall(this.games.map((g) => g.url));
     } catch {
       /* Se queda lo que hubiera. */
     }

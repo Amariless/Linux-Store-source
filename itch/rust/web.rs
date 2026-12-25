@@ -8,6 +8,7 @@
 use super::config;
 use super::problema::{Kind, Problem};
 use crate::github::readme::{self, Block};
+use crate::keep::Hold;
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,6 +19,8 @@ use std::time::{Duration, SystemTime};
 
 const MAX: u64 = 8 * 1024 * 1024;
 const LIST_TTL: u64 = 3600;
+/// Hasta esta edad, una lista se enseña al momento y se pone al día por detrás.
+const LIST_OLD: u64 = 2 * 86400;
 
 pub fn agent() -> &'static ureq::Agent {
     static A: OnceLock<ureq::Agent> = OnceLock::new();
@@ -44,20 +47,42 @@ pub fn is_page(url: &str) -> bool {
 }
 
 fn get(url: &str) -> Result<String, Problem> {
+    let r = ask(url, None)?;
+    // Algunos géneros tienen otra dirección («genre-» en vez de «tag-») e itch.io
+    // redirige a ella sin el número de página: siempre saldría la primera.
+    let to = r.get_url().to_string();
+    let r = match url.split_once("?page=") {
+        Some((_, n)) if n != "1" && to != url && !to.contains("page=") && is_page(&to) => ask(&format!("{to}?page={n}"), None)?,
+        _ => r,
+    };
+    read_all(r, url)
+}
+
+fn read_all(r: ureq::Response, url: &str) -> Result<String, Problem> {
+    let mut b = Vec::new();
+    r.into_reader().take(MAX + 1).read_to_end(&mut b).map_err(Problem::net)?;
+    if b.len() as u64 > MAX {
+        return Err(Problem::format(format!("> {} MB: {url}", MAX >> 20)));
+    }
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// `key`: la de la sesión, solo para la API.
+fn ask(url: &str, key: Option<&str>) -> Result<ureq::Response, Problem> {
     if !is_page(url) {
         return Err(Problem::format(url));
     }
     // El límite es para todo, no por trozo: una respuesta que gotea no acabaría
     // nunca.
-    match agent().get(url).timeout(Duration::from_secs(45)).call() {
-        Ok(r) => {
-            let mut b = Vec::new();
-            r.into_reader().take(MAX + 1).read_to_end(&mut b).map_err(Problem::net)?;
-            if b.len() as u64 > MAX {
-                return Err(Problem::format(format!("> {} MB: {url}", MAX >> 20)));
-            }
-            Ok(String::from_utf8_lossy(&b).into_owned())
-        }
+    let mut q = agent().get(url).timeout(Duration::from_secs(45));
+    if let Some(k) = key {
+        // ureq no la manda si le redirigen a otro servidor.
+        q = q.set("Authorization", &format!("Bearer {k}"));
+    }
+    match q.call() {
+        Ok(r) => Ok(r),
+        // Con un HTML no es la API la que dice que no, sino lo que hay delante.
+        Err(ureq::Error::Status(401 | 403, r)) if key.is_some() && !r.content_type().contains("html") => Err(Problem::login()),
         Err(ureq::Error::Status(c @ (500..=599 | 429), _)) => Err(Problem::server(c)),
         Err(ureq::Error::Status(404 | 410, _)) => Err(Problem::new(Kind::Game, tr!("Este juego ya no está en itch.io.")).with("HTTP 404")),
         Err(ureq::Error::Status(c, _)) => Err(Problem::format(format!("HTTP {c} {url}"))),
@@ -124,6 +149,10 @@ pub struct Item {
     pub updated: Option<String>,
     /// linux, windows, mac, android, web.
     pub platforms: Vec<String>,
+    /// La nota (de 0 a 5) y cuántos votos, si ya se sabe: ver «Notas».
+    pub rating: Option<(f64, u64)>,
+    /// Es para adultos. None: no se sabe.
+    pub adult: Option<bool>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -306,9 +335,208 @@ pub fn list(f: &Filter, page: u32) -> Result<List, Problem> {
     let urls: Vec<_> = wanted(config::get(), f).into_iter().map(|p| (list_url(config::get(), f, p.map(|p| p.1.as_str()), page), p.map(|p| p.0.as_str()))).collect();
     let all: Vec<_> = std::thread::scope(|s| {
         let t: Vec<_> = urls.iter().map(|(u, p)| s.spawn(|| one_list(u, *p))).collect();
+        // De «Mejor valorados», sin más filtros, la página de siempre trae las
+        // notas y el RSS no: así no hay que mirarlas juego a juego.
+        if f.order == "top-rated" && f.price.is_empty() && f.tags.is_empty() {
+            for (u, _) in &urls {
+                let web = u.replacen(".xml?", "?", 1);
+                let seen = age(&cache(&web)).is_some_and(|a| a < LIST_OLD);
+                let work = move || {
+                    if let Ok((v, _)) = fetch(&web, LIST_TTL, parse_cells) {
+                        learn(v.into_iter().filter_map(|i| Some((i.url, Facts { rating: Some(i.rating?), at: now(), ..Default::default() }))));
+                    }
+                };
+                // Si ya se apuntaron hace poco, no se espera por ellas.
+                if seen {
+                    std::thread::spawn(work);
+                } else {
+                    s.spawn(work);
+                }
+            }
+        }
         t.into_iter().map(|t| t.join().unwrap_or_else(|_| Err(Problem::format("")))).collect()
     });
-    mix(all)
+    let mut l = mix(all)?;
+    // itch.io no mezcla lo que es para adultos con lo demás: solo sale al pedir una
+    // de sus etiquetas, y entonces lo es todo.
+    let adult = is_adult(&f.tags);
+    if adult {
+        learn(l.items.iter().map(|i| (i.url.clone(), Facts { adult: true, ..Default::default() })));
+    }
+    l.items.iter_mut().for_each(|i| i.adult = Some(adult));
+    known(&mut l.items);
+    Ok(l)
+}
+
+// ---------- Notas ----------
+//
+// Las listas de itch.io no traen la nota (salvo «Mejor valorados») ni dicen si un
+// juego es para adultos. Está al principio de la página de cada uno, así que se
+// leen solo esos primeros KB, de los juegos que se ven y como mucho cada dos
+// semanas. Si itch.io dice que ya vale, se deja de preguntar un rato.
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Facts {
+    /// None: aún no la ha valorado nadie (o no se ha mirado, si `at` es 0).
+    pub rating: Option<(f64, u64)>,
+    pub adult: bool,
+    /// Cuándo se miró, en segundos desde 1970.
+    pub at: u64,
+}
+
+const FACTS_TTL: u64 = 14 * 86400;
+const FACTS_MAX: usize = 6000;
+/// Los primeros KB de la página: la nota está en la cabecera, y el aviso de que es
+/// para adultos, justo detrás.
+const HEAD: u64 = 40 * 1024;
+
+type Known = std::collections::HashMap<String, Facts>;
+static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+/// Hasta cuándo no se pregunta.
+static PAUSE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn facts_file() -> PathBuf {
+    let d = crate::paths::cache_dir().join("itch");
+    let _ = std::fs::create_dir_all(&d);
+    d.join("notas.json")
+}
+
+fn with_known<T>(f: impl FnOnce(&mut Known) -> T) -> T {
+    let mut g = KNOWN.hold();
+    f(g.get_or_insert_with(|| std::fs::read_to_string(facts_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()))
+}
+
+/// Apunta lo que se ha sabido. Que algo sea para adultos no se olvida al mirar la
+/// nota en un sitio que no lo dice.
+fn learn(new: impl Iterator<Item = (String, Facts)>) {
+    let new: Vec<_> = new.collect();
+    if new.is_empty() {
+        return;
+    }
+    let text = with_known(|k| {
+        for (u, f) in new {
+            let old = k.entry(u).or_default();
+            old.adult |= f.adult;
+            if f.at > 0 {
+                (old.rating, old.at) = (f.rating, f.at);
+            }
+        }
+        if k.len() > FACTS_MAX {
+            let mut at: Vec<u64> = k.values().map(|f| f.at).collect();
+            at.sort_unstable();
+            let cut = at[at.len() - FACTS_MAX / 2];
+            k.retain(|_, f| f.at >= cut);
+        }
+        serde_json::to_string(k).unwrap_or_default()
+    });
+    let _ = crate::appimage::write_atomic(&facts_file(), text.as_bytes(), 0o600);
+}
+
+/// Completa las tarjetas con lo que ya se sabe, sin preguntar.
+pub fn known(items: &mut [Item]) {
+    with_known(|k| {
+        for i in items {
+            if let Some(f) = k.get(&i.url) {
+                i.rating = i.rating.or(f.rating);
+                if f.adult || (i.adult.is_none() && f.at > 0) {
+                    i.adult = Some(f.adult);
+                }
+            }
+        }
+    });
+}
+
+pub fn is_adult(tags: &[String]) -> bool {
+    tags.iter().any(|t| config::get().adult_tags.contains(t))
+}
+
+/// La nota que la página da a los buscadores.
+fn rating(html: &str) -> Option<(f64, u64)> {
+    html.split("application/ld+json\">").skip(1).find_map(|j| {
+        let v: Value = serde_json::from_str(j.split("</script>").next()?).ok()?;
+        let r = &v["aggregateRating"];
+        let n = |v: &Value| v.as_f64().or_else(|| v.as_str()?.parse().ok());
+        let (a, c) = (n(&r["ratingValue"])?, n(&r["ratingCount"])?);
+        ((0.0..=5.0).contains(&a) && c >= 1.0).then_some((a, c as u64))
+    })
+}
+
+fn look(url: &str, tags: bool) -> Result<Facts, Problem> {
+    let mut b = Vec::new();
+    ask(url, None)?.into_reader().take(HEAD).read_to_end(&mut b).map_err(Problem::net)?;
+    let html = String::from_utf8_lossy(&b);
+    if !html.contains("<html") {
+        return Err(Problem::format(url));
+    }
+    let mut f = Facts { rating: rating(&html), adult: html.contains(config::get().marks.adult.as_str()), at: now() };
+    // Sin el aviso, decide su autor con las etiquetas.
+    if tags && !f.adult {
+        f.adult = get(&format!("{url}/data.json")).ok().and_then(|t| parse_data(&t, url)).is_some_and(|p| is_adult(&p.tags));
+    }
+    Ok(f)
+}
+
+/// Lo que se sabe de esos juegos. Con `ask`, lo que falte se mira ahora, de tres en
+/// tres; los que no se han podido mirar no salen. `tags`: no se sabe si son para
+/// adultos (vienen de la búsqueda o de la cuenta), así que se miran del todo.
+pub fn facts(urls: &[String], ask: bool, tags: bool) -> Known {
+    let fresh = |f: &&Facts| f.at > 0 && now().saturating_sub(f.at) < FACTS_TTL;
+    let mut out: Known = with_known(|k| urls.iter().filter_map(|u| Some((u.clone(), k.get(u)?.clone()))).collect());
+    let paused = || PAUSE.hold().is_some_and(|t| t > std::time::Instant::now());
+    if !ask {
+        return out;
+    }
+    let todo: Vec<&String> = urls.iter().filter(|u| page_url(u).as_ref() == Some(*u) && !out.get(*u).as_ref().is_some_and(fresh)).take(40).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let new: Vec<(String, Facts)> = std::thread::scope(|s| {
+        let work = || {
+            let mut v = vec![];
+            while let Some(u) = todo.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).filter(|_| !paused()) {
+                match look(u, tags) {
+                    Ok(f) => v.push((u.to_string(), f)),
+                    // Que ya no esté es cosa de ese juego; lo demás, de itch.io.
+                    Err(e) if e.kind == Kind::Game => {}
+                    Err(_) => *PAUSE.hold() = Some(std::time::Instant::now() + Duration::from_secs(300)),
+                }
+            }
+            v
+        };
+        let t: Vec<_> = (0..3).map(|_| s.spawn(work)).collect();
+        t.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+    });
+    learn(new.iter().cloned());
+    for (u, f) in new {
+        let adult = f.adult || out.get(&u).is_some_and(|o| o.adult);
+        out.insert(u, Facts { adult, ..f });
+    }
+    out
+}
+
+// ---------- Búsqueda por nombre ----------
+
+/// Lo que itch.io encuentra con ese nombre: la misma consulta que hacía butler
+/// (`/search/games` en la biblioteca oficial, go-itchio). Hace falta la sesión.
+pub fn search(query: &str, page: u32, key: &str) -> Result<Value, Problem> {
+    let c = config::get();
+    let base = if config::local(&c.site) { &c.site } else { &c.api };
+    // La clave no sale de itch.io, diga lo que diga la configuración.
+    if !is_page(&format!("{base}/")) {
+        return Err(Problem::format(base));
+    }
+    let q: String = query.trim().chars().take(100).collect();
+    let url = format!("{base}/search/games?query={}&page={}", encode(&q), page.clamp(1, 50));
+    let v: Value = serde_json::from_str(&read_all(ask(&url, Some(key))?, base)?).map_err(|_| Problem::format(base))?;
+    v["games"].is_array().then_some(v).ok_or_else(|| Problem::format(base))
+}
+
+/// Para poner un texto en una dirección.
+pub fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// Junta las listas de cada plataforma: una de cada por turno, que es como
@@ -339,8 +567,44 @@ fn mix(all: Vec<Result<List, Problem>>) -> Result<List, Problem> {
     }
 }
 
+/// Lo guardado, si aún sirve para enseñarlo ya, mientras se pone al día para la
+/// próxima vez. Si al ponerlo al día falla, la siguiente se pregunta y se dice.
+fn meanwhile(url: &str) -> Option<Vec<Item>> {
+    use std::collections::HashMap;
+    /// Las que se están poniendo al día, y las que no han podido (`true`).
+    static BUSY: std::sync::Mutex<Option<HashMap<String, bool>>> = std::sync::Mutex::new(None);
+    let p = cache(url);
+    if !age(&p).is_some_and(|a| (LIST_TTL..LIST_OLD).contains(&a)) {
+        return None;
+    }
+    let v = std::fs::read_to_string(&p).ok().and_then(|t| parse_rss(&t))?;
+    let start = {
+        let mut g = BUSY.hold();
+        let m = g.get_or_insert_default();
+        if m.get(url) == Some(&true) {
+            m.remove(url);
+            return None;
+        }
+        m.insert(url.into(), false).is_none()
+    };
+    if start {
+        let url = url.to_string();
+        std::thread::spawn(move || {
+            let ok = matches!(fetch(&url, LIST_TTL, parse_rss), Ok((_, None)));
+            let mut g = BUSY.hold();
+            let m = g.get_or_insert_default();
+            if ok {
+                m.remove(&url);
+            } else {
+                m.insert(url, true);
+            }
+        });
+    }
+    Some(v)
+}
+
 fn one_list(url: &str, platform: Option<&str>) -> Result<List, Problem> {
-    let r = fetch(url, LIST_TTL, parse_rss);
+    let r = meanwhile(url).map_or_else(|| fetch(url, LIST_TTL, parse_rss), |v| Ok((v, None)));
     // Si el RSS cambia o lo quitan, lo mismo está en la página de siempre.
     let changed = match &r {
         Ok((_, stale)) => stale.as_ref().is_some_and(gone),
@@ -376,6 +640,15 @@ fn attr(html: &str, name: &str) -> Option<String> {
     Some(readme::unescape(v))
 }
 
+/// «4.88 average rating from 12,181 total ratings».
+fn cell_rating(cell: &str, mark: &str) -> Option<(f64, u64)> {
+    let t = attr(&cell[cell.find(mark)?..], "data-tooltip")?;
+    let mut w = t.split_whitespace();
+    let a = w.next()?.parse().ok().filter(|a| (0.0..=5.0).contains(a))?;
+    let n = w.find_map(|w| w.replace([',', '.'], "").parse().ok())?;
+    Some((a, n))
+}
+
 /// La lista, sacada de la página web en vez del RSS.
 fn parse_cells(html: &str) -> Option<Vec<Item>> {
     let m = &config::get().marks;
@@ -397,6 +670,7 @@ fn parse_cells(html: &str) -> Option<Vec<Item>> {
                 // La página no dice la moneda más que con su símbolo.
                 currency: if price.as_deref().is_none_or(|p| p.starts_with('$')) { "USD".into() } else { String::new() },
                 price,
+                rating: cell_rating(c, &m.rating),
                 updated: None,
                 platforms: [(m.linux.as_str(), "linux"), ("icon-windows", "windows"), ("icon-apple", "mac"), ("icon-android", "android"), ("web_flag", "web")].iter().filter(|p| c.contains(p.0)).map(|p| p.1.to_string()).collect(),
                 url,
@@ -558,6 +832,8 @@ pub struct Page {
     pub description: Vec<Block>,
     pub files: Vec<File>,
     pub rating: Option<(f64, u64)>,
+    /// Es para adultos: lo dicen sus etiquetas o su página avisa.
+    pub adult: bool,
     pub facts: Vec<(&'static str, String)>,
     /// La página no se ha podido leer: la ficha sale con lo básico.
     pub partial: bool,
@@ -693,14 +969,8 @@ fn parse_page(html: &str, p: &mut Page) {
             }
         }
     }
-    for j in html.split("application/ld+json\">").skip(1) {
-        let v: Value = j.split("</script>").next().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
-        let r = &v["aggregateRating"];
-        let n = |v: &Value| v.as_f64().or_else(|| v.as_str()?.parse().ok());
-        if let (Some(a), Some(c)) = (n(&r["ratingValue"]), n(&r["ratingCount"])) {
-            p.rating = (0.0..=5.0).contains(&a).then_some((a, c as u64));
-        }
-    }
+    p.rating = rating(html);
+    p.adult |= html.contains(m.adult.as_str());
     let info = html.find(m.info.as_str()).map_or("", |i| &html[i..]);
     for row in info.split("<tr>").skip(1).take(30) {
         let mut cells = row.split("</tr>").next().unwrap_or("").split("<td>").skip(1).map(plain);
@@ -743,8 +1013,12 @@ pub fn page(url: &str) -> Result<Page, Problem> {
     };
     let (mut p, stale) = other.map_or(data, Ok)?;
     p.stale = stale;
+    p.adult |= is_adult(&p.tags);
     match html {
-        Ok(Ok((t, _))) => parse_page(&t, &mut p),
+        Ok(Ok((t, _))) => {
+            parse_page(&t, &mut p);
+            learn(std::iter::once((p.url.clone(), Facts { rating: p.rating, adult: p.adult, at: now() })));
+        }
         _ => p.partial = true,
     }
     p.partial |= p.description.is_empty() && p.files.is_empty();
@@ -755,7 +1029,14 @@ pub fn page(url: &str) -> Result<Page, Problem> {
 pub fn brief(url: &str) -> Result<Option<String>, Problem> {
     let url = page_url(url).ok_or_else(|| Problem::format(url))?;
     match get(&format!("{url}/data.json")) {
-        Ok(t) => parse_data(&t, &url).map(|p| p.price).ok_or_else(|| Problem::format(url)),
+        Ok(t) => {
+            let p = parse_data(&t, &url).ok_or_else(|| Problem::format(&url))?;
+            // De paso, si es para adultos: su icono sale en la lista.
+            if is_adult(&p.tags) {
+                learn(std::iter::once((url, Facts { adult: true, ..Default::default() })));
+            }
+            Ok(p.price)
+        }
         // Sin data.json puede ser que lo hayan quitado de todos: decide la página.
         Err(e) if e.kind == Kind::Game => {
             let t = get(&url)?;
@@ -919,6 +1200,29 @@ mod tests {
         assert!(p.facts.iter().any(|f| f.0 == "Estado" && f.1 == "In development"), "{:?}", p.facts);
         assert!(p.shots[0].1.contains("/original/"), "{:?}", p.shots);
         assert!(p.cover_full.is_some());
+    }
+
+    /// La nota y el aviso están en los primeros KB; en «Mejor valorados», en cada
+    /// tarjeta.
+    #[test]
+    fn notas() {
+        assert_eq!(rating(PAGE), Some((4.9, 41)));
+        assert_eq!(rating("<script type=\"application/ld+json\">{\"aggregateRating\":{\"ratingValue\":\"9\",\"ratingCount\":3}}</script>"), None);
+        let cell = r#"has_cover"><div class="game_rating" tabindex="0" data-tooltip="4.88 average rating from 12,181 total ratings"><span></span></div>"#;
+        assert_eq!(cell_rating(cell, "class=\"game_rating\""), Some((4.88, 12181)));
+        for bad in crate::keep::broken(cell) {
+            assert!(cell_rating(&bad, "class=\"game_rating\"").is_none_or(|r| (0.0..=5.0).contains(&r.0)));
+        }
+        assert_eq!(cell_rating("class=\"game_rating\" data-tooltip=\"mucho\"", "class=\"game_rating\""), None);
+        assert!(is_adult(&["rpg".into(), "adult".into()]) && !is_adult(&["rpg".into()]) && !is_adult(&[]));
+    }
+
+    #[test]
+    fn la_clave_no_sale_de_itch() {
+        let c = config::get();
+        assert!(is_page(&format!("{}/", c.api)), "{}", c.api);
+        assert_eq!(encode("juego de ñ&x=1"), "juego%20de%20%C3%B1%26x%3D1");
+        assert!(ask("https://api.itch.io.evil.com/search/games", Some("x")).is_err());
     }
 
     #[test]

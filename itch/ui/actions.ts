@@ -13,3 +13,21 @@ export async function play(g: { id: number; title: string }) {
   }
   itch.loadGames();
 }
+
+/** Avisa una vez, cuando el elemento está a punto de verse. */
+const calls = new WeakMap<Element, () => void>();
+const eye = new IntersectionObserver(
+  (v) => {
+    for (const x of v)
+      if (x.isIntersecting) {
+        eye.unobserve(x.target);
+        calls.get(x.target)?.();
+      }
+  },
+  { rootMargin: "120px" },
+);
+export function seen(node: Element, fn: () => void) {
+  calls.set(node, fn);
+  eye.observe(node);
+  return { destroy: () => eye.unobserve(node) };
+}

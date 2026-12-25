@@ -31,7 +31,7 @@ shot, text, see, gone, click = s.shot, s.text, s.see, s.gone, s.click
 
 
 IMG = "https://img.itch.zone/prueba"
-keep_pictures(lab, {f"{IMG}/foto.png": (240, 240)} | {f"{IMG}/{g}.png": (315, 250) for g in ("juego-gratis", "juego-de-pago", "juego-en-oferta", "solo-windows", "caro-solo-windows", "precio-canadiense")})
+keep_pictures(lab, {f"{IMG}/foto.png": (240, 240)} | {f"{IMG}/{g}.png": (315, 250) for g in ("juego-gratis", "juego-de-pago", "juego-en-oferta", "solo-windows", "caro-solo-windows", "precio-canadiense", "juego-subido")})
 # Las etiquetas se miraron hace un mes: toca ponerlas al día.
 cache = home / ".cache/linux-store"
 cache.mkdir(parents=True, exist_ok=True)
@@ -139,15 +139,105 @@ def filtering():
     cards()
     time.sleep(2)
     s.close()
+    # Con las listas de hace unas horas: salen al momento y se piden por detrás.
+    old = time.time() - 5 * 3600
+    for f in (cache / "itch").iterdir():
+        os.utime(f, (old, old))
+    n = len(json.loads(control("peticiones")))
     s.open()
     click("itch.io", ".tabs")
     see("Acción")
     cards()
+    lab.wait(lambda: any(".xml" in x for x in json.loads(control("peticiones"))[n:]), "que ponga las listas al día")
     shot("guardados")
     assert "Juego Gratis" in cards() and "Juego en Oferta" not in cards(), cards()
     click("Quitar filtros", ITCH)
     assert "Juego en Oferta" in cards()
+    # Este género tiene otra dirección, y al redirigir se pierde la página.
+    genre("visual novel")
+    cards()
+    for _ in range(3):
+        bottom()
+    assert len(cards()) == 80 == len(set(cards())), len(cards())
+    click("Quitar filtros", ITCH)
     print("bien: géneros")
+
+
+def bottom():
+    s.js("const p = document.querySelector('.view.active .page') ?? document.querySelector('.view.active'); p.scrollTop = 1e6; await new Promise((r) => setTimeout(r, 500)); return 1;")
+
+
+def ratings():
+    """La nota sale en las tarjetas, y se puede filtrar por ella."""
+    cards()
+    s.js("await until(() => [...document.querySelectorAll('.view.active .grid .game')].some((c) => c.innerText.includes('Juego Gratis') && c.innerText.includes('4,8'))); return 1;")
+    assert "(1" in s.js("return [...document.querySelectorAll('.view.active .grid .game')].find((c) => c.innerText.includes('Juego Gratis')).querySelector('.votes').innerText;")
+    shot("notas")
+    filters("Nota")
+    shot("filtro-de-nota")
+    click("4 o más", ".popover")
+    s.key("Escape")
+    assert cards() == ["Juego Gratis", "Juego en Oferta"], cards()
+    filters("Nota")
+    click("4,5 o más", ".popover")
+    s.key("Escape")
+    assert cards() == ["Juego Gratis"], cards()
+    see("★ 4,5 o más")
+    shot("por-nota")
+    click("Quitar filtros", ITCH)
+    # Se mira una vez por juego, no cada vez que sale.
+    # La de «Juego Gratis» venía en la lista de mejor valorados.
+    asked = json.loads(control("peticiones"))
+    n = [asked.count(f"/autora/{x}") for x in ("juego-gratis", "juego-en-oferta")]
+    assert n == [0, 1], f"las notas se piden {n} veces"
+    print("bien: notas")
+
+
+VEIL = """const c = [...document.querySelectorAll(".view.active .game")].find((x) => x.innerText.includes(arguments[0])); return c ? !!c.querySelector(".cover.veil") : null;"""
+
+
+def adults():
+    """Para adultos: se pregunta antes, y se puede cambiar."""
+    assert "Juego Subido" not in cards()
+    genre("adult")
+    see("Ahora salen con la portada tapada.")
+    assert "Juego Subido" not in text()
+    shot("adultos-pregunta")
+    click("Con la portada tapada", ITCH)
+    assert cards() == ["Juego Subido"], cards()
+    assert s.js(VEIL, "Juego Subido"), "la portada se ve"
+    shot("adultos-tapado")
+    click("Juego Subido", ITCH)
+    see("«Juego Subido» es para adultos")
+    assert "Solo para mayores." not in s.js("return document.querySelector('.detail').innerText;")
+    shot("adultos-ficha")
+    click("Volver", ".detail .ask")
+    click("Juego Subido", ITCH)
+    click("Mostrar solo este juego", ".detail")
+    see("Solo para mayores.")
+    click("Volver", ".detail")
+    assert s.js(VEIL, "Juego Subido") is False, "sigue tapado"
+    click("Menú y ajustes")
+    see("Has permitido ver 1 juego.")
+    s.js("""[...document.querySelectorAll(".dialog button")].find((b) => b.innerText === "Volver a taparlos").scrollIntoView({ block: "center" }); return 1;""")
+    shot("adultos-ajustes")
+    click("Volver a taparlos", ".dialog")
+    assert s.js(VEIL, "Juego Subido"), "ya no se tapa"
+    click("Ocultar", ".dialog")
+    click("Listo", ".dialog")
+    see("Ahora están ocultos.")
+    click("Quitar filtros", ITCH)
+    genre("adult")
+    see("Ahora están ocultos.")
+    click("Mostrarlos todos", ITCH)
+    assert cards() == ["Juego Subido"] and s.js(VEIL, "Juego Subido") is False
+    click("Menú y ajustes")
+    click("Tapar la portada", ".dialog")
+    click("Listo", ".dialog")
+    # Ya lo ha decidido: no se vuelve a preguntar.
+    assert cards() == ["Juego Subido"] and s.js(VEIL, "Juego Subido")
+    click("Quitar filtros", ITCH)
+    print("bien: para adultos")
 
 
 def control(what):
@@ -161,10 +251,20 @@ try:
     see("Juego Gratis")
     see("cualquiera puede subir uno")
     shot("portada")
-    click("Todos", ITCH)
+    bottom()
+    shot("ver-todos")
+    click("Ver todos los juegos", ITCH)
     see("Todos los juegos")
     shot("lista")
     filtering()
+    ratings()
+    adults()
+    # Sin cuenta solo se busca por género, y se dice.
+    s.fill("header input", "Puzles")
+    s.key("Enter")
+    see("Sin entrar en itch.io solo se puede buscar por género.")
+    s.js("""document.querySelector("header input").blur(); return 1;""")
+    click("Todos", ITCH)
 
     # De pago: se compra en el navegador. Sin sesión no se sabe si ya es suyo.
     click("Juego de Pago", ITCH)
@@ -255,17 +355,31 @@ try:
     click("Cerrar sesión", ITCH)
     see("¿Cerrar la sesión de Jugadora de Prueba?")
     click("Cancelar", ITCH)
-    # Se busca por género, también con su nombre traducido, y entre lo tuyo; lo
-    # demás, en la búsqueda de su web. Los filtros siguen valiendo.
+    # Con la cuenta se busca por nombre y, si lo buscado es un género (también
+    # con su nombre traducido), detrás va lo suyo. Los filtros siguen valiendo.
     s.fill("header input", "Puzles")
     s.key("Enter")
     see("Resultados en itch.io")
     assert cards() == ["Juego en Oferta"], cards()
     s.fill("header input", "juego de")
     s.key("Enter")
-    see("lo tuyo que se llama así")
+    see("Lo que itch.io encuentra con ese nombre.")
     assert cards() == ["Juego de Pago"], cards()
     shot("busqueda")
+    # De los que no se sabía nada también se mira si son para adultos.
+    s.fill("header input", "subido")
+    s.key("Enter")
+    assert cards() == ["Juego Subido"], cards()
+    s.js("await until(() => document.querySelector('.view.active .cover.veil .mark')); return 1;")
+    s.fill("header input", "relleno")
+    s.key("Enter")
+    cards()
+    for _ in range(4):
+        bottom()
+    assert len(cards()) == 80 == len(set(cards())), len(cards())
+    s.fill("header input", "juego de")
+    s.key("Enter")
+    assert cards() == ["Juego de Pago"], cards()
     n = len(json.loads(control("peticiones")))
     click("Buscar «juego de» en itch.io", ITCH)
     lab.wait(lambda: "/search?q=juego%20de" in json.loads(control("peticiones"))[n:], "que abra la búsqueda de itch.io")

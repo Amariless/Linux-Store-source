@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
-  import { i18n, t, tn } from "../../src/lib/i18n.svelte";
+  import { num, t, tn } from "../../src/lib/i18n.svelte";
   import { coverShot, mediaUrl, type GhLink } from "../../src/lib/api";
   import { bytes } from "../../src/lib/format";
   import { dragScroll, glideTo } from "../../src/lib/scroll";
@@ -12,6 +12,7 @@
   import Lightbox from "../../src/components/Lightbox.svelte";
   import Readme from "../../src/components/Readme.svelte";
   import TrustCard from "../../src/components/TrustCard.svelte";
+  import Adult from "./Adult.svelte";
   import { play } from "./actions";
   import Notice from "./Notice.svelte";
   import { itch, itchApi, problem, tagName, type Page, type Problem } from "./itch.svelte";
@@ -26,6 +27,7 @@
     error = null;
     try {
       p = await itchApi.page(url);
+      if (!p.partial) itch.learn({ [p.url]: { rating: p.rating, adult: p.adult, at: 1 } });
     } catch (e) {
       error = problem(e);
     }
@@ -128,6 +130,8 @@
         </div>
       </div>
       <div class="skeleton" style="height:220px;margin-top:24px"></div>
+    {:else if p.adult && itch.veil(p.url, true)}
+      <Adult game={{ url: p.url, title: p.title }} onback={close} />
     {:else}
       <div class="header">
         {#if mediaUrl(p.cover) && !noCover}<Enlarge label={t("Ampliar la portada")} radius="16px" onclick={() => (shot = 0)}><img class="cover" src={mediaUrl(p.cover)} alt="" draggable="false" onerror={() => (noCover = true)} /></Enlarge>{/if}
@@ -135,7 +139,7 @@
           <h1 class="selectable">{p.title}</h1>
           <p class="muted">{t("de {owner}", { owner: p.author })}</p>
           <div class="stats selectable">
-            {#if p.rating}<span class="stat" title={tn(p.rating[1], "{n} valoración en itch.io", "{n} valoraciones en itch.io")}><Icon name="star" size={16} />{p.rating[0].toLocaleString(i18n.locale, { maximumFractionDigits: 1 })}</span>{/if}
+            {#if p.rating}<span class="stat" title={tn(p.rating[1], "{n} valoración en itch.io", "{n} valoraciones en itch.io")}><Icon name="star" size={16} />{num(p.rating[0], { maximumFractionDigits: 1 })}</span>{/if}
             <span class="stat">{p.price ?? t("Gratis")}{#if p.off}<s class="was">{p.full}</s><span class="badge ok">−{p.off} %</span>{/if}</span>
             {#if own?.owned}<span class="stat plain"><Icon name="check" size={16} />{t("Ya es tuyo")}</span>{/if}
             {#if game}<span class="stat plain">{t("Instalado")}: {game.version || game.file} · {bytes(game.size)}</span>{/if}

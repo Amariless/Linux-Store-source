@@ -24,8 +24,12 @@ pub struct Config {
     /// Por dónde se reconoce cada cosa en las páginas de itch.io.
     pub marks: Marks,
     pub site: String,
+    /// Donde se busca por nombre (con la sesión del usuario).
+    pub api: String,
     pub butler: Butler,
     pub oauth: OAuth,
+    /// Las etiquetas de lo que es para adultos.
+    pub adult_tags: Vec<String>,
     /// Lo que se añade a la página de un juego para comprarlo.
     pub purchase: String,
     /// Lo que se ha comprado con la cuenta, en la web.
@@ -54,6 +58,10 @@ pub struct Marks {
     /// Se juega en la propia página.
     pub web: String,
     pub info: String,
+    /// La nota, en las listas que la traen.
+    pub rating: String,
+    /// La página avisa de que es para adultos antes de enseñarse.
+    pub adult: String,
     pub shot: String,
     /// La lista de todas las etiquetas y, por orden de uso, cada una.
     pub tags: String,

@@ -368,6 +368,7 @@ pub fn run() {
             itch::itch_list,
             itch::itch_tags,
             itch::itch_search,
+            itch::itch_facts,
             itch::itch_library,
             itch::itch_page,
             itch::itch_offer,

@@ -61,7 +61,10 @@ GAMES = {
     105: {"title": "Juego en la Web", "text": "Se juega en el navegador.", "platforms": ["web"], "tags": ["puzzle"]},
     106: {"title": "Precio Canadiense", "min_price": 3000, "currency": "CAD", "text": "En otra moneda.", "tags": ["action"]},
     107: {"title": "Caro Solo Windows", "min_price": 2500, "text": "De pago y sin Linux.", "platforms": ["windows"], "tags": ["horror"]},
-} | {200 + i: {"title": f"Relleno {i}", "min_price": 1900 if i % 8 == 0 else 0, "text": "Para que haya varias páginas.", "tags": ["2d"]} for i in range(1, 81)}
+    # Como en itch.io: uno para adultos solo sale si se pide su etiqueta.
+    108: {"title": "Juego Subido", "text": "Solo para mayores.", "tags": ["adult", "puzzle"], "rating": (4.6, 31)},
+} | {200 + i: {"title": f"Relleno {i}", "min_price": 1900 if i % 8 == 0 else 0, "text": "Para que haya varias páginas.", "tags": ["2d", "visual-novel"]} for i in range(1, 81)}
+GAMES[101]["rating"], GAMES[102]["rating"], GAMES[104]["rating"] = (4.82, 1250), (3.1, 9), (4.0, 1)
 for g in GAMES.values():
     g.setdefault("min_price", 0)
     g.setdefault("sale", 0)
@@ -72,7 +75,7 @@ for g in GAMES.values():
 PLATFORMS = {"linux": ("linux", "icon-tux"), "windows": ("windows", "icon-windows8"), "osx": ("osx", "icon-apple"), "web": ("html", "web_flag"), "android": ("android", "icon-android")}
 PRICES = {"free": lambda g: g["now"] == 0, "on-sale": lambda g: g["sale"], "5-dollars-or-less": lambda g: 0 < g["now"] <= 500, "15-dollars-or-less": lambda g: 0 < g["now"] <= 1500}
 # (nombre, slug, cuántos): las de los juegos y muchas más, como las de verdad.
-TAGS = [("2D", "2d", 9000), ("Horror", "horror", 8000), ("Action", "action", 7000), ("Puzzle", "puzzle", 6000)] + [(f"Etiqueta {i:03}", f"etiqueta-{i:03}", 5000 - i) for i in range(1, 701)]
+TAGS = [("2D", "2d", 9000), ("Horror", "horror", 8000), ("Action", "action", 7000), ("Puzzle", "puzzle", 6000), ("Visual Novel", "visual-novel", 5500), ("Adult", "adult", 5200)] + [(f"Etiqueta {i:03}", f"etiqueta-{i:03}", 5000 - i) for i in range(1, 701)]
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -158,6 +161,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return None
+            # Y este género tiene otra dirección: pasa lo mismo.
+            if "tag-visual-novel" in tags:
+                self.send_response(301)
+                self.send_header("Location", self.base + path.replace("tag-visual-novel", "genre-visual-novel"))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
         if path.startswith("/games") and path.endswith(".xml") or path.startswith("/tools"):
             if STATE["web_only"]:
                 return self.send(404, "<html>no está</html>", "text/html")
@@ -178,8 +188,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     "id": i, "title": g["title"], "price": f"${g['now'] / 100:.2f}", "tags": g["tags"], **({"original_price": f"${g['min_price'] / 100:.2f}", "sale": {"rate": g["sale"]}} if g["sale"] else {}), "screenshots": [f"https://img.itch.zone/prueba/captura-{n}.png" for n in (1, 2)], "cover_image": f"https://img.itch.zone/prueba/{g['slug']}.png",
                     "authors": [{"name": "Autora", "url": self.base}], "links": {"self": f"{self.base}/autora/{g['slug']}"},
                 })
-            return self.send(200, f'''<html><head><meta charset="utf-8"><meta content="games/{i}" name="itch:path"/><meta property="og:image" content="https://img.itch.zone/prueba/original/{g['slug']}.png"/><title>{g["title"]} by Autora</title></head><body>
-<h1>{g["title"]}</h1><div class="formatted_description user_formatted"><p>{g["text"]}</p></div><div class="x"></div>{self.files(i, g)}
+            return self.send(200, f'''<html><head><meta charset="utf-8"><meta content="games/{i}" name="itch:path"/><meta property="og:image" content="https://img.itch.zone/prueba/original/{g['slug']}.png"/><title>{g["title"]} by Autora</title>{self.score(g)}</head><body>
+{'<div class="content_warning_widget">Solo para mayores</div>' if "adult" in g["tags"] else ""}<h1>{g["title"]}</h1><div class="formatted_description user_formatted"><p>{g["text"]}</p></div><div class="x"></div>{self.files(i, g)}
 <a id="bajar" style="display:block;font-size:40px" href="/@cdn/{STATE["version"]}">Download</a></body></html>''', "text/html; charset=utf-8")
         # Lo demás es la API: con clave.
         query = urllib.parse.parse_qs(self.path.partition("?")[2])
@@ -191,7 +201,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if path == "/profile/owned-keys":
             return self.send(200, {"page": 1, "per_page": 50, "owned_keys": [{"id": 55, "game_id": 102, "game": self.game(102), "created_at": STATE["date"], "updated_at": STATE["date"], "downloads": 0, "owner_id": 7}] if STATE["owned"] and query.get("page", ["1"])[0] == "1" else []})
         if path == "/search/games":
-            return self.send(200, {"page": 1, "per_page": 50, "games": [self.game(i) for i in GAMES if i < 200]})
+            n, q = int(query.get("page", ["1"])[0]), query.get("query", [""])[0].lower()
+            return self.send(200, {"page": n, "per_page": 30, "games": [self.game(i) | {"traits": [f"p_{p}" for p in g["platforms"]]} for i, g in GAMES.items() if q in g["title"].lower()][(n - 1) * 30 : n * 30]})
         if m := re.match(r"/games/(\d+)(/uploads|/download-sessions)?$", path):
             i = int(m[1])
             if i not in GAMES:
@@ -224,17 +235,25 @@ class H(http.server.BaseHTTPRequestHandler):
         """Los juegos que pide la dirección, de 36 en 36."""
         path, _, q = self.path.partition("?")
         want = path.removesuffix(".xml").split("/")[2:]
-        out = [(i, g) for i, g in GAMES.items() if all(
-            x[9:] in g["platforms"] if x.startswith("platform-") else x[4:] in g["tags"] if x.startswith("tag-") else PRICES.get(x, lambda g: True)(g) for x in want)]
+        adult = any(x.endswith("-adult") for x in want)
+        out = [(i, g) for i, g in GAMES.items() if ("adult" not in g["tags"] or adult) and all(
+            x[9:] in g["platforms"] if x.startswith("platform-") else x.partition("-")[2] in g["tags"] if x.startswith(("tag-", "genre-")) else PRICES.get(x, lambda g: True)(g) for x in want)]
         n = int(urllib.parse.parse_qs(q).get("page", ["1"])[0])
         return [g for _, g in out[(n - 1) * 36 : n * 36]]
 
     def cells(self):
         return "<html><body>" + "".join(
             f'''<div class="game_cell has_cover"><a href="{self.base}/autora/{g['slug']}" class="thumb_link game_link"></a><a href="{self.base}/autora/{g['slug']}" class="title game_link">{g['title']}</a>
-{f'<div class="price_value">${g["now"] / 100:.2f}</div>' if g["now"] else ''}<div class="game_text">{g['text']}</div>{"".join(f'<span class="{PLATFORMS[p][1]}"></span>' for p in g["platforms"])}</div>'''
+{f'<div class="price_value">${g["now"] / 100:.2f}</div>' if g["now"] else ''}<div class="game_text">{g['text']}</div>{f'<div class="game_rating" data-tooltip="{g["rating"][0]} average rating from {g["rating"][1]:,} total ratings"></div>' if g is GAMES[101] else ''}{"".join(f'<span class="{PLATFORMS[p][1]}"></span>' for p in g["platforms"])}</div>'''
             for g in self.chosen()
         ) + "</body></html>"
+
+    def score(self, g):
+        """La nota, como se la da a los buscadores."""
+        if "rating" not in g:
+            return ""
+        a, n = g["rating"]
+        return '<script type="application/ld+json">' + json.dumps({"@type": "Product", "name": g["title"], "aggregateRating": {"@type": "AggregateRating", "ratingValue": str(a), "ratingCount": n}}) + "</script>"
 
     def rss(self):
         items = "".join(

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { coverShot, mediaUrl } from "../../src/lib/api";
-  import { t, tn } from "../../src/lib/i18n.svelte";
+  import { num, t, tn } from "../../src/lib/i18n.svelte";
   import { store } from "../../src/lib/store.svelte";
   import AppIcon from "../../src/components/AppIcon.svelte";
   import Enlarge from "../../src/components/Enlarge.svelte";
@@ -9,11 +9,12 @@
   import Lightbox from "../../src/components/Lightbox.svelte";
   import Shelf from "../../src/components/Shelf.svelte";
   import SkeletonGrid from "../../src/components/SkeletonGrid.svelte";
+  import Adult from "./Adult.svelte";
   import Card from "./Card.svelte";
   import Filters from "./Filters.svelte";
   import GamePage from "./GamePage.svelte";
   import Notice from "./Notice.svelte";
-  import { atPrice, itch, itchApi, LINUX, NONE, onPlatform, plain, platformName, priceName, problem, tagName, underMax, type Filter, type Item, type Problem } from "./itch.svelte";
+  import { atPrice, itch, itchApi, LINUX, NONE, onPlatform, overMin, plain, platformName, priceName, problem, tagName, underMax, type Filter, type Item, type List, type Problem } from "./itch.svelte";
 
   let page: HTMLDivElement;
   const s = $derived(itch.status);
@@ -32,15 +33,30 @@
       { id: "sale", title: t("En oferta"), filter: { price: "on-sale" } },
       { id: "tools", title: t("Herramientas para crear juegos"), filter: { tools: true } },
     ];
-    // Cada una por su lado: si falla una, salen las demás.
-    const r = await Promise.allSettled(want.map((w) => itchApi.list({ ...NONE, ...w.filter }, itch.platforms, 1)));
+    // Cada una por su lado: si falla una, salen las demás. Se enseñan por orden
+    // según llegan, sin esperar a la más lenta.
+    const got: Item[][] = [];
+    const show = () => {
+      const n = got.findIndex((x) => !x);
+      return want.slice(0, n < 0 ? got.length : n).flatMap((w, i) => (got[i].length ? [{ ...w, items: got[i] }] : []));
+    };
+    const r = await Promise.allSettled(
+      want.map(async (w, i) => {
+        try {
+          const l = await itchApi.list({ ...NONE, ...w.filter }, itch.platforms, 1);
+          got[i] = l.items.slice(0, 18);
+          return l;
+        } catch (e) {
+          got[i] = [];
+          throw e;
+        } finally {
+          if (my === seq) shelves = show();
+        }
+      }),
+    );
     if (my !== seq) return;
     const failed = r.find((x) => x.status === "rejected");
-    const ok = want.flatMap((w, i) => {
-      const x = r[i];
-      return x.status === "fulfilled" && x.value.items.length ? [{ ...w, items: x.value.items.slice(0, 18) }] : [];
-    });
-    shelves = ok;
+    const ok = show();
     stale = r.map((x) => (x.status === "fulfilled" ? x.value.stale : null)).find((p) => p) ?? (failed && ok.length ? problem(failed.reason) : null);
     if (!ok.length) throw failed?.reason ?? t("itch.io no ha devuelto ningún juego.");
   }
@@ -58,12 +74,20 @@
     return itch.tags.find((x) => plain(tagName(x.slug)).replace(/^de /, "") === q || plain(x.name) === q)?.slug ?? q.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   });
   const listing = $derived(itch.library || !!itch.query || !!itch.filter);
+  /** La búsqueda por nombre (con cuenta) va por sus propias páginas, delante de lo
+   *  del género. null: no se busca por nombre o no se ha podido. */
+  let names = $state.raw<{ page: number; more: boolean } | null>(null);
+  /** Hay un género que se llama como lo buscado. */
+  const genre = $derived(!!asTag && itch.tags.some((x) => x.slug === asTag));
+  /** Se están mirando las notas para filtrar por ellas. */
+  let rating = $state(false);
 
   async function load() {
     const my = ++seq;
     items = null;
     error = stale = null;
     more = false;
+    names = null;
     pageNo = 1;
     try {
       if (itch.library) {
@@ -71,13 +95,19 @@
         if (my === seq) items = v;
       } else if (listing) {
         if (itch.query) await itch.loadTags();
-        // Con cuenta, delante, lo que ya se conoce con ese nombre.
-        const [l, near] = await Promise.all([itchApi.list(ask, itch.platforms, 1), itch.query && user ? itchApi.search(itch.query).catch(() => []) : []]);
+        // Con cuenta se busca por nombre; lo del género, detrás y solo si existe.
+        const none: List = { items: [], more: false, stale: null };
+        const byName = itch.query && user ? itchApi.search(itch.query, 1).catch((e): List => ({ ...none, stale: problem(e) })) : null;
+        const [l, near] = await Promise.all([byName && !genre ? none : itchApi.list(ask, itch.platforms, 1), byName ?? none]);
         if (my !== seq) return;
-        const have = new Set(near.map((i) => i.url));
-        items = [...near, ...l.items.filter((i) => !have.has(i.url))];
-        more = l.more;
-        stale = l.stale;
+        if (byName && !near.stale) names = { page: 1, more: near.more };
+        const have = new Set(near.items.map((i) => i.url));
+        const all = [...near.items, ...l.items.filter((i) => !have.has(i.url))];
+        await rate(all);
+        if (my !== seq) return;
+        items = all;
+        more = near.more || l.more;
+        stale = near.stale ?? l.stale;
         await fill();
       } else await loadHome(my);
     } catch (e) {
@@ -90,21 +120,35 @@
   /** itch.io ya filtra sus listas, menos por precio máximo; lo que viene de tu
    *  cuenta, no. En la biblioteca el precio da igual. */
   const own = $derived(!!itch.query && !!user);
-  const shown = $derived((items ?? []).filter((i) => (itch.library ? onPlatform(i, itch.platforms) : (!own || (onPlatform(i, itch.platforms) && atPrice(i, f.price))) && underMax(i, f.max))));
-  const hidden = $derived((items?.length ?? 0) - shown.length);
+  const shown = $derived((items ?? []).filter((i) => (itch.library ? onPlatform(i, itch.platforms) : (!own || (onPlatform(i, itch.platforms) && atPrice(i, f.price))) && underMax(i, f.max) && overMin(i, f.min))).filter((i) => itch.adult.mode !== "hide" || itch.veil(i.url, i.adult) !== "adult"));
+  /** Los que no salen por ser para adultos, que se dicen aparte. */
+  const adults = $derived(itch.adult.mode === "hide" ? (items ?? []).filter((i) => itch.veil(i.url, i.adult) === "adult").length : 0);
+  const hidden = $derived((items?.length ?? 0) - shown.length - adults);
+  /** Se ha pedido justo eso: antes de enseñar nada, se pregunta. */
+  const asking = $derived(!itch.library && ask.tags.some((x) => s?.adult_tags.includes(x)) && (itch.adult.mode === "hide" || (itch.adult.mode === "censor" && !itch.adult.chosen)));
   /** Los filtros puestos, para decirlos cuando esconden algo. */
   const filters = $derived([
     itch.platforms.length ? itch.platforms.map(platformName).join(", ") : "",
-    ...(itch.library ? [] : [f.price && priceName(f.price), f.max !== null ? t("Hasta {price} $", { price: f.max }) : "", ...f.tags.map(tagName)]),
+    ...(itch.library ? [] : [f.price && priceName(f.price), f.max !== null ? t("Hasta {price} $", { price: f.max }) : "", f.min !== null ? `★ ${t("{n} o más", { n: num(f.min) })}` : "", ...f.tags.map(tagName)]),
   ].filter(Boolean).join(" · "));
-  /** Con un precio máximo puede quedar poco de cada página: se miran unas
-   *  cuantas más antes de pararse. */
+  /** Para filtrar por nota hay que saberla. */
+  async function rate(v: Item[]) {
+    if (f.min === null || itch.library) return;
+    rating = true;
+    await itch.rate(v);
+    rating = false;
+  }
+  /** Con un precio máximo o una nota mínima puede quedar poco de cada página: se
+   *  miran unas cuantas más antes de pararse (menos con la nota, que va juego a
+   *  juego). */
   async function fill() {
     const my = seq;
-    for (let n = 0; n < 5 && my === seq && more && f.max !== null && shown.length < 12; n++) await loadMore();
+    if (items) await rate(items);
+    for (let n = 0; n < (f.min === null ? 5 : 3) && my === seq && more && (f.max !== null || f.min !== null) && shown.length < 12; n++) await loadMore();
   }
   $effect(() => {
     f.max;
+    f.min;
     untrack(fill);
   });
   async function loadMore() {
@@ -112,13 +156,19 @@
     const my = seq;
     moreBusy = true;
     try {
-      const l = await itchApi.list(ask, itch.platforms, pageNo + 1);
+      // Primero todo lo que se llama así; después, lo del género.
+      const named = names?.more ? names : null;
+      const l = named ? await itchApi.search(itch.query, named.page + 1) : await itchApi.list(ask, itch.platforms, pageNo + 1);
+      const have = new Set(items.map((i) => i.url));
+      const fresh = l.items.filter((i) => !have.has(i.url));
+      if (my === seq) await rate(fresh);
       if (my === seq) {
-        pageNo++;
-        const have = new Set(items.map((i) => i.url));
-        const fresh = l.items.filter((i) => !have.has(i.url));
         items = [...items, ...fresh];
         more = l.more && fresh.length > 0;
+        if (named) {
+          names = { page: named.page + 1, more };
+          more ||= genre;
+        } else pageNo++;
       }
     } catch (e) {
       if (my === seq) {
@@ -141,7 +191,7 @@
       return;
     }
     // Lo que se filtra aquí no obliga a pedirlo otra vez.
-    const k = JSON.stringify(itch.library ? ["library", user?.id] : listing ? [{ ...ask, max: null, tags: f.tags }, itch.platforms, itch.query, itch.query && user?.id] : ["home", itch.platforms]);
+    const k = JSON.stringify(itch.library ? ["library", user?.id] : listing ? [{ ...ask, max: null, min: null, tags: f.tags }, itch.platforms, itch.query, itch.query && user?.id] : ["home", itch.platforms]);
     if (k === key) return;
     key = k;
     if (page) page.scrollTop = 0;
@@ -218,7 +268,7 @@
     <div class="cats">
       <div class="chips">
       {#if !f.tools}<button class="chip" class:on={!listing} aria-pressed={!listing} onclick={() => itch.open(null)}><Icon name="compass" size={16} />{t("Destacados")}</button>{/if}
-      <button class="chip" class:on={listing} aria-pressed={listing} onclick={() => !listing && itch.set({})}><Icon name="grid" size={16} />{t("Todos")}</button>
+      <button class="chip" class:on={listing} aria-pressed={listing} onclick={() => (itch.query || itch.library ? itch.open({ ...f }) : !listing && itch.set({}))}><Icon name="grid" size={16} />{t("Todos")}</button>
       </div>
       <Filters />
     </div>
@@ -250,8 +300,8 @@
       <div>
         <h1 class="page-title">{title}</h1>
         <p class="muted">
-          {#if itch.query}{user ? t("Lo del género «{query}» y lo tuyo que se llama así.", { query: itch.query }) : t("Lo del género «{query}».", { query: itch.query })}
-          {:else if items && !more}{tn(shown.length, "{n} resultado", "{n} resultados")}
+          {#if itch.query}{!names ? t("Lo del género «{query}».", { query: itch.query }) : genre ? t("Lo que se llama así y, detrás, lo del género «{query}».", { query: itch.query }) : t("Lo que itch.io encuentra con ese nombre.")}
+          {:else if items && !more && !asking}{tn(shown.length, "{n} resultado", "{n} resultados")}
           {:else if itch.platforms.join() === LINUX.join()}{t("Solo lo que tiene versión para Linux")}
           {:else if itch.platforms.length}{t("Lo que hay para {list}", { list: itch.platforms.map(platformName).join(", ") })}
           {:else}{t("De todas las plataformas")}{/if}
@@ -261,11 +311,14 @@
     </div>
   {/if}
 
-  {#if itch.query}
-    <p class="note"><Icon name="info" size={18} /><span>{t("Aquí solo se puede buscar por género. Por nombre, en la web de itch.io.")}</span><button class="btn small tonal" onclick={() => itchApi.webSearch(itch.query).catch((e) => store.showToast(problem(e).text, "error"))}><Icon name="search" size={16} />{t("Buscar «{query}» en itch.io", { query: itch.query })}</button></p>
+  {#snippet web()}<button class="btn small tonal" onclick={() => itchApi.webSearch(itch.query).catch((e) => store.showToast(problem(e).text, "error"))}><Icon name="search" size={16} />{t("Buscar «{query}» en itch.io", { query: itch.query })}</button>{/snippet}
+  {#if itch.query && items && !names}
+    <p class="note"><Icon name="info" size={18} /><span>{user ? t("No se ha podido buscar por nombre. Prueba en la web de itch.io.") : t("Sin entrar en itch.io solo se puede buscar por género.")}</span>{#if !user && s?.supported}<button class="btn small text" onclick={() => (itch.setup = { page: null })}>{t("Entrar en itch.io")}</button>{/if}{@render web()}</p>
   {/if}
 
-  {#if error}
+  {#if asking}
+    <Adult />
+  {:else if error}
     <Notice p={error} {retry} />
   {:else}
     {#if stale}<Notice p={stale} {retry} soft />{/if}
@@ -275,12 +328,16 @@
           {#snippet card(i: Item)}<Card item={i} />{/snippet}
         </Shelf>
       {:else}<div style="height:24px"></div><SkeletonGrid />{/each}
-    {:else if !items}
+      {#if shelves.length}<div class="end"><button class="btn tonal" onclick={() => itch.set({})}><Icon name="grid" />{t("Ver todos los juegos")}</button></div>{/if}
+    {:else if !items || (rating && !shown.length)}
+      {#if rating}<p class="muted" role="status">{t("Mirando las notas…")}</p>{/if}
       <SkeletonGrid />
     {:else if !shown.length}
       <div class="empty">
         <Icon name="game" />
-        {#if hidden || (!itch.library && !itch.query && filters)}
+        {#if adults && !hidden}
+          <p>{tn(adults, "{n} juego para adultos, oculto.", "{n} juegos para adultos, ocultos.")}</p>
+        {:else if hidden || (!itch.library && !itch.query && filters)}
           <p>{t("Nada que mostrar con estos filtros.")}<br /><strong>{filters}</strong></p>
           <div class="row">
             <button class="btn tonal" onclick={() => itch.clear()}>{t("Quitar filtros")}</button>
@@ -293,8 +350,10 @@
     {:else}
       <div class="grid">{#each shown as i (i.url)}<Card item={i} />{/each}</div>
       {#if hidden}<p class="hidden muted"><Icon name="info" size={16} />{tn(hidden, "Hay {n} más que no cumple los filtros ({list}).", "Hay {n} más que no cumplen los filtros ({list}).", { list: filters })} <button class="btn small text" onclick={() => itch.clear()}>{t("Quitar filtros")}</button></p>{/if}
+      {#if adults}<p class="hidden muted"><Icon name="hidden" size={16} />{tn(adults, "{n} juego para adultos, oculto.", "{n} juegos para adultos, ocultos.")} <button class="btn small text" onclick={() => (store.settingsOpen = true)}>{t("Cambiarlo en Ajustes")}</button></p>{/if}
       {#if more}<div class="end"><button class="btn tonal" disabled={moreBusy} onclick={loadMore}>{moreBusy ? t("Cargando…") : t("Cargar más")}</button></div>{/if}
     {/if}
+    {#if itch.query && names && items && !more}<div class="end">{@render web()}</div>{/if}
   {/if}
 </div>
 

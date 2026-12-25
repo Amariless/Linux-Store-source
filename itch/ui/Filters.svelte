@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "../../src/lib/i18n.svelte";
+  import { num, t } from "../../src/lib/i18n.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Popover from "../../src/components/Popover.svelte";
   import Tags from "./Tags.svelte";
@@ -25,10 +25,13 @@
     const v = parseFloat((e.currentTarget as HTMLInputElement).value.replace(",", "."));
     itch.set({ max: Number.isFinite(v) && v >= 0 ? v : null });
   }
+  const MIN = [3, 3.5, 4, 4.5];
+  const minName = (n: number) => t("{n} o más", { n: num(n) });
   const chips = $derived([
     ...(usual ? [] : [{ name: some.length ? some.map(platformName).join(", ") : t("Todas las plataformas"), off: () => itch.setPlatforms(LINUX) }]),
     ...(price && f.price ? [{ name: priceName(f.price), off: () => itch.set({ price: "" }) }] : []),
     ...(price && f.max !== null ? [{ name: t("Hasta {price} $", { price: f.max }), off: () => itch.set({ max: null }) }] : []),
+    ...(price && f.min !== null ? [{ name: `★ ${minName(f.min)}`, off: () => itch.set({ min: null }) }] : []),
     ...(tags ? f.tags.map((x) => ({ name: tagName(x), off: () => itch.set({ tags: f.tags.filter((y) => y !== x) }) })) : []),
   ]);
 </script>
@@ -53,6 +56,17 @@
             <label class="max">{t("Precio máximo")}<span><input type="text" inputmode="decimal" value={f.max ?? ""} placeholder="—" onchange={limit} />$</span></label>
           </form>
           <p class="muted">{t("En dólares, que es lo que usa itch.io. Lo que esté en otra moneda sale igual, con su precio.")}</p>
+        {/snippet}
+      </Popover>
+    {/if}
+    {#if price}
+      <Popover label={t("Nota")} value={f.min !== null ? minName(f.min) : ""} on={f.min !== null} width={270}>
+        {#snippet children()}
+          <div role="radiogroup" aria-label={t("Nota")}>
+            <label class="opt"><input type="radio" name="itch-min" checked={f.min === null} onchange={() => itch.set({ min: null })} />{t("Cualquiera")}</label>
+            {#each MIN as n}<label class="opt"><input type="radio" name="itch-min" checked={f.min === n} onchange={() => itch.set({ min: n })} /><Icon name="star" size={15} />{minName(n)}</label>{/each}
+          </div>
+          <p class="muted">{t("itch.io no filtra por nota: se mira juego a juego y tarda un poco. Los que nadie ha valorado no salen.")}</p>
         {/snippet}
       </Popover>
     {/if}

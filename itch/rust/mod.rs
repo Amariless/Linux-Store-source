@@ -55,6 +55,7 @@ pub struct Status {
     orders: Vec<String>,
     prices: Vec<String>,
     platforms: Vec<String>,
+    adult_tags: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -134,6 +135,7 @@ pub async fn itch_status(state: St<'_>) -> R<Status> {
             orders: c.orders.clone(),
             prices: c.prices.clone(),
             platforms: c.platforms.iter().map(|p| p.0.clone()).collect(),
+            adult_tags: c.adult_tags.clone(),
         })
     })
     .await
@@ -196,7 +198,7 @@ pub async fn itch_heal(app: AppHandle, butler: bool) -> R<bool> {
 /// con programas: aquí la ve una persona, como en cualquier navegador.
 #[tauri::command]
 pub async fn itch_web_search(app: AppHandle, query: String) -> R<()> {
-    let q: String = query.trim().chars().take(100).collect::<String>().bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let q = web::encode(&query.trim().chars().take(100).collect::<String>());
     ventana::open(&app, &format!("{}/search?q={q}", config::get().site))
 }
 
@@ -301,18 +303,31 @@ pub async fn itch_tags(app: AppHandle) -> R<Vec<web::Tag>> {
     .await
 }
 
-/// Un juego como lo da la API → la misma tarjeta que en las listas.
+/// La nota de esos juegos y si son para adultos. Sin `ask` no sale a internet.
+#[tauri::command]
+pub async fn itch_facts(urls: Vec<String>, ask: bool, tags: bool) -> R<HashMap<String, web::Facts>> {
+    run(move || Ok(web::facts(&urls, ask, tags))).await
+}
+
+/// Un juego como lo da la API → la misma tarjeta que en las listas. butler
+/// escribe los nombres de otra manera (shortText por short_text) y pasa las
+/// plataformas de «traits» («p_linux») a su propio apartado.
 fn item_from(g: &Value) -> Option<web::Item> {
-    let s = |k: &str| g[k].as_str().filter(|s| !s.is_empty()).map(String::from);
+    let raw = |k: &str| {
+        let low: String = k.chars().flat_map(|c| if c.is_ascii_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] }).collect();
+        g.get(k).or_else(|| g.get(&low)).filter(|v| !v.is_null()).unwrap_or(&Value::Null)
+    };
+    let s = |k: &str| raw(k).as_str().filter(|s| !s.is_empty()).map(String::from);
     let url = s("url").filter(|u| web::is_page(u))?;
     let author = crate::http::https_host(&url).and_then(|h| h.split('.').next().map(String::from)).unwrap_or_default();
-    let was = g["minPrice"].as_i64().unwrap_or(0).max(0);
+    let was = raw("minPrice").as_i64().unwrap_or(0).max(0);
     let rate = g["sale"]["rate"].as_f64().filter(|r| (0.0..=100.0).contains(r)).unwrap_or(0.0);
     let cents = (was as f64 * (1.0 - rate / 100.0)).round() as i64;
     let money = |c: i64| (c > 0).then(|| format!("${}.{:02}", c / 100, c % 100));
     // Los que se juegan en su página van por su tipo, no como plataforma.
     let web = matches!(g["type"].as_str(), Some("html" | "flash" | "unity" | "java"));
-    let on = |k: &str| g["platforms"][k].as_str().is_some_and(|v| !v.is_empty());
+    let traits = |k: &str| g["traits"].as_array().is_some_and(|t| t.iter().any(|x| x.as_str().is_some_and(|x| x.strip_prefix("p_") == Some(k))));
+    let on = |k: &str| g["platforms"][k].as_str().is_some_and(|v| !v.is_empty()) || g["platforms"][k] == true || traits(k);
     Some(web::Item {
         title: s("title")?,
         text: s("shortText").unwrap_or_default(),
@@ -327,21 +342,39 @@ fn item_from(g: &Value) -> Option<web::Item> {
         platforms: [("linux", "linux"), ("windows", "windows"), ("osx", "mac")].iter().filter(|p| on(p.0)).map(|p| p.1.to_string()).chain(web.then(|| "web".to_string())).collect(),
         author,
         url,
+        ..Default::default()
     })
 }
 
-/// Lo que butler ya conoce por ese nombre: lo de la cuenta y lo que se ha
-/// abierto. No pregunta a itch.io (dejó de hacerlo), así que solo completa la
-/// lista por etiqueta; para buscar en todo itch.io está su página.
+/// Busca por nombre en itch.io, con la sesión del usuario: su página de búsqueda
+/// está vetada a los programas y butler solo mira lo que ya conoce (lo de la
+/// cuenta y lo que se ha abierto), que es a lo que se recurre si itch.io falla.
 #[tauri::command]
-pub async fn itch_search(state: St<'_>, query: String) -> R<Vec<web::Item>> {
+pub async fn itch_search(state: St<'_>, query: String, page: u32) -> R<web::List> {
     let st = state.inner().clone();
     run(move || {
-        let v = butler::call("Search.Games", json!({ "profileId": profile()?, "query": query.trim() }))?;
-        let games = v["games"].as_array().ok_or_else(|| Problem::butler("Search.Games"))?;
-        let items: Vec<_> = games.iter().filter_map(item_from).collect();
-        allow(&st, items.iter().filter_map(|i| i.cover.clone()));
-        Ok(items)
+        let id = profile()?;
+        let found = butler::session_key(id).ok_or_else(Problem::login).and_then(|k| web::search(&query, page, &k));
+        let read = |v: &Value| v["games"].as_array().into_iter().flatten().filter_map(item_from).collect::<Vec<_>>();
+        let mut l = match found {
+            Ok(v) => {
+                let n = v["games"].as_array().map_or(0, Vec::len);
+                let items = read(&v);
+                if items.is_empty() && n > 0 {
+                    return Err(Problem::format("search/games"));
+                }
+                let full = v["per_page"].as_u64().map_or(n >= 10, |p| n as u64 >= p);
+                web::List { more: full, items, stale: None }
+            }
+            Err(e) if page > 1 => return Err(e),
+            Err(e) => {
+                let v = butler::call("Search.Games", json!({ "profileId": id, "query": query.trim() }))?;
+                web::List { items: read(&v), more: false, stale: Some(e) }
+            }
+        };
+        web::known(&mut l.items);
+        allow(&st, l.items.iter().filter_map(|i| i.cover.clone()));
+        Ok(l)
     })
     .await
 }
@@ -391,7 +424,8 @@ pub async fn itch_own(game: i64) -> R<Own> {
 pub async fn itch_library(state: St<'_>) -> R<Vec<web::Item>> {
     let st = state.inner().clone();
     run(move || {
-        let out: Vec<web::Item> = keys()?.iter().filter_map(item_from).collect();
+        let mut out: Vec<web::Item> = keys()?.iter().filter_map(item_from).collect();
+        web::known(&mut out);
         allow(&st, out.iter().filter_map(|i| i.cover.clone()));
         Ok(out)
     })

@@ -307,6 +307,17 @@ pub fn db() -> PathBuf {
     base().join("butler.db")
 }
 
+/// La clave de la sesión, que butler guarda en su base de datos. Solo se usa para
+/// buscar por nombre en itch.io (`web::search`): butler ya no lo hace y no la da
+/// por ningún método. No se copia, no se escribe en ningún registro y no llega a
+/// la interfaz.
+pub fn session_key(profile: i64) -> Option<String> {
+    use rusqlite::{Connection, OpenFlags};
+    let c = Connection::open_with_flags(db(), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    c.busy_timeout(Duration::from_secs(2)).ok()?;
+    c.query_row("SELECT api_key FROM profiles WHERE id = ?1", [profile], |r| r.get::<_, String>(0)).ok().filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_graphic()))
+}
+
 fn connect() -> Result<(String, String), Problem> {
     let mut g = DAEMON.hold();
     if let Some(d) = g.as_mut() {
