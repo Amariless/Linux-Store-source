@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - Wishlist: press the heart on any card or app page to keep it, from every store. The list is grouped by store, works offline and is saved only on your computer.
 - itch.io: paid games you don't own now say Buy, with the price, and open their page in your browser. If there is a demo, you can install it. Games that run in the browser say so.
