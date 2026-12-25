@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { i18n, t, tn } from "../../src/lib/i18n.svelte";
+  import { num, t, tn } from "../../src/lib/i18n.svelte";
   import { mediaUrl } from "../../src/lib/api";
   import { date } from "../../src/lib/format";
   import { store } from "../../src/lib/store.svelte";
@@ -89,7 +89,7 @@
     untrack(load).then(() => (key = JSON.stringify([cf.game, cf.cls, cf.query, cf.sort])));
   });
   const have = $derived(new Set(cf.installed.map((i) => i.project)));
-  const count = (n: number) => new Intl.NumberFormat(i18n.locale, { notation: "compact" }).format(n);
+  const count = (n: number) => num(n, { notation: "compact" });
 </script>
 
 <div class="page" bind:this={page} onscroll={onScroll}>

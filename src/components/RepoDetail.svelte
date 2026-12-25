@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { i18n, t, tn, tk } from "../lib/i18n.svelte";
+  import { num, t, tk, tn } from "../lib/i18n.svelte";
   import { fade, fly } from "svelte/transition";
   import { api, coverShot, mediaUrl, type GhAsset, type GhKind, type GhLink, type GhProject, type GhSignal, type Trust } from "../lib/api";
   import { bytes, date } from "../lib/format";
@@ -58,7 +58,7 @@
   const distro = $derived(store.env?.distro.name ?? "Linux");
 
   const KIND: Partial<Record<GhKind, string>> = { appimage: "AppImage", deb: ".deb", rpm: ".rpm", pacman: "pacman", bundle: "Flatpak", windows: "Windows", mac: "macOS", android: "Android", archive: tk("Comprimido"), other: tk("Otro") };
-  const full = (n: number) => n.toLocaleString(i18n.locale);
+  const full = (n: number) => num(n);
   const label = (k: GhKind) => t(KIND[k] ?? k);
   const brings = $derived([...new Set(rest.map((a) => label(a.kind)))].join(", "));
 
@@ -210,7 +210,7 @@
                   {#each p.repo.languages as [l, n]}<i style="flex:{n};background:{langColor(l)}"></i>{/each}
                 </div>
                 <ul class="langs">
-                  {#each p.repo.languages as [l, n]}<li><i style="background:{langColor(l)}"></i>{l}<span class="muted">{n.toLocaleString(i18n.locale)} %</span></li>{/each}
+                  {#each p.repo.languages as [l, n]}<li><i style="background:{langColor(l)}"></i>{l}<span class="muted">{num(n)} %</span></li>{/each}
                 </ul>
               {/if}
               {#if p.repo.topics.length}

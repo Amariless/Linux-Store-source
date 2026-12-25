@@ -1,6 +1,6 @@
 // Lo que comparten la portada, las tarjetas y la ficha de GitHub.
 import { api, type GhKind } from "./api";
-import { i18n, tk } from "./i18n.svelte";
+import { num, tk } from "./i18n.svelte";
 
 const colors = $state<{ map: Record<string, string> }>({ map: {} });
 let asked = false;
@@ -13,8 +13,7 @@ export function loadColors() {
 /** Solo un color de verdad: va dentro de un estilo. */
 export const langColor = (l: string) => (/^#[0-9a-f]{6}$/i.test(colors.map[l] ?? "") ? colors.map[l] : "var(--outline)");
 
-const short = $derived(new Intl.NumberFormat(i18n.locale, { notation: "compact", maximumFractionDigits: 1 }));
-export const compact = (n: number) => short.format(n);
+export const compact = (n: number) => num(n, { notation: "compact", maximumFractionDigits: 1 });
 
 export const KIND_SHORT: Partial<Record<GhKind, string>> = { appimage: "AppImage", deb: ".deb", rpm: ".rpm", pacman: "pacman", bundle: "Flatpak" };
 

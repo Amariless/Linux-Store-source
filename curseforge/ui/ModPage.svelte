@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fade, fly } from "svelte/transition";
-  import { i18n, t, tk, tn } from "../../src/lib/i18n.svelte";
+  import { num, t, tk, tn } from "../../src/lib/i18n.svelte";
   import { coverShot, mediaUrl } from "../../src/lib/api";
   import { bytes, date } from "../../src/lib/format";
   import { dragScroll } from "../../src/lib/scroll";
@@ -80,7 +80,7 @@
         <Enlarge label={t("Ampliar el icono")} off={!mediaUrl(p.logo)} onclick={() => (shot = 0)}><AppIcon src={p.logo} name={p.name} size={84} /></Enlarge>
         <div class="titles">
           <h1 class="selectable">{p.name}</h1>
-          <p class="muted selectable">{t("de {owner}", { owner: p.author })} · {tn(p.downloads, "{n} descarga", "{n} descargas", { n: p.downloads.toLocaleString(i18n.locale) })}{p.updated ? ` · ${date(p.updated)}` : ""}</p>
+          <p class="muted selectable">{t("de {owner}", { owner: p.author })} · {tn(p.downloads, "{n} descarga", "{n} descargas", { n: num(p.downloads) })}{p.updated ? ` · ${date(p.updated)}` : ""}</p>
           <p class="selectable">{p.text}</p>
         </div>
         <div class="acts">

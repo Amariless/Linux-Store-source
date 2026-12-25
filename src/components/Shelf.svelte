@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import { t } from "../lib/i18n.svelte";
   import type { AppEntry } from "../lib/api";
+  import { later } from "../lib/later";
   import { dragScroll, glideTo } from "../lib/scroll";
   import AppCard from "./AppCard.svelte";
   import Icon from "./Icon.svelte";
@@ -11,6 +12,13 @@
   let { title, items, rows = 1, min = 260, onmore, card }: { title: string; items: T[]; rows?: number; min?: number; onmore?: () => void; card?: Snippet<[T]> } = $props();
 
   const GAP = 14;
+  /** Primero lo que cabe; lo demás de la fila, un momento después y estantería
+   *  a estantería. Una página con ocho llegaba a parar la tienda 150 ms. */
+  const first = $derived(Math.ceil(innerWidth / min) * rows);
+  let full = $state(false);
+  $effect(() => later(() => (full = true)));
+  const shown = $derived(full ? items : items.slice(0, first));
+
   /** Sin elementos no hay fila. */
   let row = $state<HTMLDivElement>();
   let width = $state(0);
@@ -21,7 +29,7 @@
   }
   $effect(() => {
     width;
-    items;
+    shown;
     measure();
   });
   const page = (d: number) => row && glideTo(row, "scrollLeft", row.scrollLeft + d * (row.clientWidth - 2 + GAP), 90);
@@ -40,8 +48,8 @@
       {/if}
     </div>
     <div class="row" use:dragScroll bind:this={row} bind:clientWidth={width} onscroll={measure} style="--rows:{rows};--cols:{cols}">
-      {#if card}{#each items as it}{@render card(it)}{/each}
-      {:else}{#each items as unknown as AppEntry[] as app (app.source + app.id)}<AppCard {app} animate={false} />{/each}{/if}
+      {#if card}{#each shown as it}{@render card(it)}{/each}
+      {:else}{#each shown as unknown as AppEntry[] as app (app.source + app.id)}<AppCard {app} animate={false} />{/each}{/if}
     </div>
   </section>
 {/if}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { i18n, t } from "../lib/i18n.svelte";
+  import { num, t } from "../lib/i18n.svelte";
   import type { GhRepo } from "../lib/api";
   import { compact, KIND_SHORT, langColor } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
@@ -9,7 +9,7 @@
 
   let { repo: r, index = 0, animate = true }: { repo: GhRepo; index?: number; animate?: boolean } = $props();
   const lang = $derived(r.languages[0]?.[0] ?? r.language);
-  const full = (n: number) => n.toLocaleString(i18n.locale);
+  const full = (n: number) => num(n);
 </script>
 
 <Wished what={{ store: "github", id: r.full_name, name: r.name, by: r.owner, icon: r.icon ?? r.avatar, price: null }}>

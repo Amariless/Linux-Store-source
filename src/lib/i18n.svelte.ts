@@ -35,6 +35,17 @@ function pick(e: Entry | undefined, cat: Intl.LDMLPluralRule = "other"): string 
   return typeof e === "string" ? e : (e[cat] ?? e.other);
 }
 
+// Crear un formateador cuesta mucho más que usarlo, y en una lista hacen falta
+// varios por tarjeta: se guardan, uno por idioma y formato.
+const kept = new Map<string, Intl.NumberFormat | Intl.PluralRules>();
+function keep<T extends Intl.NumberFormat | Intl.PluralRules>(key: string, make: () => T): T {
+  let f = kept.get(key) as T | undefined;
+  if (!f) kept.set(key, (f = make()));
+  return f;
+}
+/** Un número como se escribe en el idioma de la app. */
+export const num = (n: number, o?: Intl.NumberFormatOptions) => keep(i18n.locale + (o ? JSON.stringify(o) : ""), () => new Intl.NumberFormat(i18n.locale, o)).format(n);
+
 /** Marca un texto para traducir sin traducirlo aún (listas de datos que se
  *  traducen al mostrarlas con t()). */
 export const tk = (s: string) => s;
@@ -51,7 +62,7 @@ export function tn(n: number, one: string, other: string, p?: Record<string, unk
   const params = { n, ...p };
   const e = i18n.dict[other];
   if (e !== undefined && typeof e === "object") {
-    const cat = new Intl.PluralRules(i18n.locale).select(n);
+    const cat = keep(`${i18n.locale}#`, () => new Intl.PluralRules(i18n.locale)).select(n);
     return fill(pick(e, cat) ?? other, params);
   }
   if (n === 1) return fill(pick(i18n.dict[one]) ?? one, params);

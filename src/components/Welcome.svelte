@@ -4,7 +4,7 @@
   import logo from "../assets/logo.svg";
   import { api, type AppEntry } from "../lib/api";
   import { SOURCE_SHORT } from "../lib/format";
-  import { i18n, t, tk, tn } from "../lib/i18n.svelte";
+  import { num, t, tk, tn } from "../lib/i18n.svelte";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -103,7 +103,7 @@
                       {#if off}{t("Miles de apps más. No está activado en este equipo.")}
                       {:else if s.kind === "flatpak" && env?.flathub === "blocked"}{t("No comprueba las firmas en este equipo, así que no se usa. Los detalles están en Ajustes.")}
                       {:else if s.status.error}{s.status.error}
-                      {:else if s.status.count}{tn(s.status.count, "{n} paquete", "{n} paquetes", { n: s.status.count.toLocaleString(i18n.locale) })}
+                      {:else if s.status.count}{tn(s.status.count, "{n} paquete", "{n} paquetes", { n: num(s.status.count) })}
                       {:else}{t("Cargando el catálogo…")}{/if}
                     </span>
                   </span>

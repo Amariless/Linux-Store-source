@@ -85,8 +85,15 @@
   $effect(() => {
     // En modo ligero, cuando se abran: cada una ocupa memoria.
     if (!store.booted || store.env?.light) return;
-    const t = setTimeout(() => order.forEach((o) => o !== "curseforge" && store.hasTab(o) && (visited[o] = true)), 900);
-    return () => clearTimeout(t);
+    // De una en una: juntas se notaba un parón.
+    const left = order.filter((o) => o !== "curseforge" && store.hasTab(o));
+    let timer = setTimeout(function next() {
+      const o = left.find((x) => !untrack(() => visited[x]));
+      if (!o) return;
+      visited[o] = true;
+      timer = setTimeout(next, 120);
+    }, 900);
+    return () => clearTimeout(timer);
   });
 
   // Pantalla de carga (index.html): se desvanece cuando la portada tiene

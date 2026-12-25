@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { i18n, t, tn } from "../lib/i18n.svelte";
+  import { i18n, num, t, tn } from "../lib/i18n.svelte";
   import { keepInPlace } from "../lib/anchor";
   import { api, type ReviewsReport, type SourceKind } from "../lib/api";
   import { SOURCE_ORDER, SOURCE_SHORT } from "../lib/format";
@@ -108,7 +108,7 @@
               {#if p.rating}
                 <Stars value={p.rating.average} />
                 <strong>{p.rating.average.toFixed(1)}</strong>
-                <span class="muted">{tn(p.rating.total, "{n} voto", "{n} votos", { n: p.rating.total.toLocaleString(i18n.locale) })}</span>
+                <span class="muted">{tn(p.rating.total, "{n} voto", "{n} votos", { n: num(p.rating.total) })}</span>
               {:else}
                 <span class="muted">{t("sin votos")}</span>
               {/if}
@@ -126,7 +126,7 @@
           <div class="big">
             <strong>{current.average.toFixed(1)}</strong>
             <Stars value={current.average} size={16} />
-            <span class="muted small">{tn(current.total, "{n} voto en este paquete", "{n} votos en este paquete", { n: current.total.toLocaleString(i18n.locale) })}</span>
+            <span class="muted small">{tn(current.total, "{n} voto en este paquete", "{n} votos en este paquete", { n: num(current.total) })}</span>
           </div>
           <div class="bars">
             {#each [5, 4, 3, 2, 1] as n}

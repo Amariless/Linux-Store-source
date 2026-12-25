@@ -543,11 +543,14 @@ impl Index {
         let order_by = match order {
             "rating" => "((COALESCE(a.rating, 0) * a.rating_n + 15.0) / (a.rating_n + 5)) DESC, a.pop DESC",
             "name" => "a.name COLLATE NOCASE",
-            _ => "a.pop DESC, a.icon IS NULL, a.name COLLATE NOCASE",
+            _ => "a.pop DESC, a.bare, a.name COLLATE NOCASE",
         };
+        // Primero se ordena solo con lo que hace falta para ordenar y al final se
+        // leen enteras las filas pedidas: con todas enteras tardaba el doble, y es
+        // lo primero que espera la portada.
         let sql = format!(
             "WITH r AS (
-               SELECT a.*, (i.uid IS NOT NULL) AS inst,
+               SELECT a.rowid AS n, a.name, a.icon IS NULL AS bare, a.rating, a.rating_n,
                  ROW_NUMBER() OVER w AS rn,
                  group_concat(a.source, ',') OVER (PARTITION BY COALESCE(a.grp, a.uid)) AS srcs,
                  max(i.uid IS NOT NULL) OVER (PARTITION BY COALESCE(a.grp, a.uid)) AS any_inst,
@@ -558,11 +561,14 @@ impl Index {
                -- instalado; si no, el mejor valorado; si empatan, el nativo.
                WINDOW w AS (PARTITION BY COALESCE(a.grp, a.uid)
                             ORDER BY (i.uid IS NULL), {SCORE} DESC, (CASE a.source WHEN 'flatpak' THEN 1 WHEN 'elementary' THEN 2 WHEN 'snap' THEN 3 ELSE 0 END), a.uid)
+             ),
+             p AS (
+               SELECT a.*, ROW_NUMBER() OVER () AS place
+               FROM (SELECT * FROM r a WHERE a.rn=1 ORDER BY {order_by} LIMIT ?2 OFFSET ?3) a
              )
-             SELECT a.source, a.id, a.name, a.summary, a.version, a.category, a.icon, a.repo, a.desktop, a.pop, a.keywords, a.appstream_id, a.any_inst, a.grp, a.rating, a.rating_n, a.srcs
-             FROM r a WHERE a.rn=1
-             ORDER BY {order_by}
-             LIMIT ?2 OFFSET ?3"
+             SELECT a.source, a.id, a.name, a.summary, a.version, a.category, a.icon, a.repo, a.desktop, p.pop, a.keywords, a.appstream_id, p.any_inst, a.grp, a.rating, a.rating_n, p.srcs
+             FROM p JOIN apps a ON a.rowid=p.n
+             ORDER BY p.place"
         );
         self.conn.prepare_cached(&sql)?.query_map(params![category, limit as i64, offset as i64], |r| {
             let mut e = row_to_entry(r)?;
