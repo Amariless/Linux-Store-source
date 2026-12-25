@@ -39,6 +39,9 @@ pub struct Wish {
     /// Ya no está en su tienda.
     #[serde(default)]
     pub gone: bool,
+    /// La carpeta en la que lo ha puesto; vacía, en ninguna.
+    #[serde(default)]
+    pub folder: String,
 }
 
 /// Cada cuánto se vuelve a mirar en su tienda.
@@ -69,6 +72,86 @@ fn change(f: impl FnOnce(&mut Vec<Wish>)) -> Result<Vec<Wish>, String> {
     f(&mut v);
     keep::save_list(&file(), &v)?;
     Ok(v)
+}
+
+// ---------- Carpetas ----------
+//
+// Las que hace el usuario, con cosas de cualquier tienda. Cada cosa sabe en cuál
+// está; la lista aparte guarda su orden y las que están vacías.
+
+fn folders_file() -> PathBuf {
+    dir().join("deseados-carpetas.json")
+}
+
+const MAX_FOLDERS: usize = 200;
+
+fn folders(v: &[Wish]) -> Vec<String> {
+    let mut f: Vec<String> = keep::load_list(&folders_file());
+    // Por si ese archivo se pierde.
+    for w in v {
+        if !w.folder.is_empty() && !f.contains(&w.folder) {
+            f.push(w.folder.clone());
+        }
+    }
+    f
+}
+
+/// Crea (`from` vacío), cambia el nombre o borra (`to` vacío) una carpeta. Lo que
+/// había en una borrada se queda en la lista, sin carpeta.
+fn edit(f: &mut Vec<String>, v: &mut [Wish], from: &str, to: &str) -> Result<(), String> {
+    let to = short(to, 60);
+    if to != from && f.iter().any(|x| x.to_lowercase() == to.to_lowercase() && x != from) {
+        return Err(tr!("Ya hay una carpeta que se llama así."));
+    }
+    match (from.is_empty(), to.is_empty()) {
+        (true, true) => return Err(tr!("Ponle un nombre a la carpeta.")),
+        (true, false) if f.len() >= MAX_FOLDERS => return Err(tr!("No caben más carpetas.")),
+        (true, false) => f.push(to),
+        (false, gone) => {
+            v.iter_mut().filter(|w| w.folder == from).for_each(|w| w.folder = to.clone());
+            if gone {
+                f.retain(|x| x != from);
+            } else {
+                f.iter_mut().filter(|x| *x == from).for_each(|x| *x = to.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn wish_folders() -> Result<Vec<String>, String> {
+    blocking(|| Ok(folders(&keep::load_list(&file())))).await
+}
+
+#[tauri::command]
+pub async fn wish_folder(from: String, to: String) -> Result<Vec<String>, String> {
+    blocking(move || {
+        let mut r = Ok(vec![]);
+        change(|v| {
+            let mut f = folders(v);
+            r = edit(&mut f, v, &from, &to).and_then(|_| keep::save_list(&folders_file(), &f)).map(|_| f);
+        })?;
+        r
+    })
+    .await
+}
+
+/// Pone algo de la lista en una carpeta (vacía: en ninguna).
+#[tauri::command]
+pub async fn wish_move(state: St<'_>, store: String, id: String, folder: String) -> Result<Vec<Wish>, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let v = change(|v| {
+            if folder.is_empty() || folders(v).contains(&folder) {
+                if let Some(w) = v.iter_mut().find(|w| w.store == store && w.id == id) {
+                    w.folder = folder;
+                }
+            }
+        })?;
+        Ok(shown(&st, v))
+    })
+    .await
 }
 
 /// ¿Es algo que esa tienda pueda tener?
@@ -157,6 +240,7 @@ pub async fn wish_add(app: AppHandle, state: St<'_>, mut wish: Wish) -> Result<V
             added: now(),
             checked: now(),
             gone: false,
+            folder: String::new(),
             store: wish.store,
             id: wish.id,
         };
@@ -258,6 +342,20 @@ mod tests {
         for (s, i) in [("flatpak", ""), ("github", "a"), ("github", "../b"), ("github", "a/b/c"), ("itch", "https://evil.com/x"), ("itch", "file:///etc/passwd"), ("curseforge", "x"), ("otra", "x"), ("pacman", "a b")] {
             assert!(!valid(s, i), "{s} {i}");
         }
+    }
+
+    #[test]
+    fn carpetas() {
+        let w = |id: &str, folder: &str| Wish { store: "github".into(), id: id.into(), folder: folder.into(), ..Default::default() };
+        let (mut f, mut v) = (vec!["Rol".to_string()], vec![w("a/b", "Rol"), w("c/d", "")]);
+        edit(&mut f, &mut v, "", "  Para el sofá ").unwrap();
+        assert_eq!(f, ["Rol", "Para el sofá"]);
+        assert!(edit(&mut f, &mut v, "", "rol").is_err() && edit(&mut f, &mut v, "", " ").is_err() && edit(&mut f, &mut v, "Rol", "para el SOFÁ").is_err());
+        edit(&mut f, &mut v, "Rol", "rol").unwrap();
+        edit(&mut f, &mut v, "rol", "RPG").unwrap();
+        assert!(f == ["RPG", "Para el sofá"] && v[0].folder == "RPG" && v[1].folder.is_empty());
+        edit(&mut f, &mut v, "RPG", "").unwrap();
+        assert!(f == ["Para el sofá"] && v.len() == 2 && v[0].folder.is_empty(), "lo de dentro se queda");
     }
 
     #[test]

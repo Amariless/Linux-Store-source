@@ -5,6 +5,7 @@ export type Wanted = Pick<Wish, "store" | "id" | "name" | "by" | "icon" | "price
 
 class Wishlist {
   list = $state.raw<Wish[]>([]);
+  folders = $state.raw<string[]>([]);
   #have = $derived(new Set(this.list.map((w) => `${w.store}:${w.id}`)));
   has = (store: WishStore, id: string) => this.#have.has(`${store}:${id}`);
 
@@ -17,9 +18,16 @@ class Wishlist {
   async remove(w: Pick<Wish, "store" | "id">) {
     this.list = await api.wishRemove(w.store, w.id);
   }
+  async folder(from: string, to: string) {
+    this.folders = await api.wishFolder(from, to);
+    this.list = await api.wishes();
+  }
+  async move(w: Pick<Wish, "store" | "id">, folder: string) {
+    this.list = await api.wishMove(w.store, w.id, folder);
+  }
   async load() {
     try {
-      this.list = await api.wishes();
+      [this.list, this.folders] = await Promise.all([api.wishes(), api.wishFolders()]);
     } catch {
       /* Se queda la que hubiera. */
     }
