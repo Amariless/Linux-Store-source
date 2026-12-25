@@ -6,6 +6,7 @@
   import { dragScroll } from "../../src/lib/scroll";
   import { store } from "../../src/lib/store.svelte";
   import AppIcon from "../../src/components/AppIcon.svelte";
+  import By from "../../src/components/By.svelte";
   import Enlarge from "../../src/components/Enlarge.svelte";
   import Heart from "../../src/components/Heart.svelte";
   import Icon from "../../src/components/Icon.svelte";
@@ -80,7 +81,7 @@
         <Enlarge label={t("Ampliar el icono")} off={!mediaUrl(p.logo)} onclick={() => (shot = 0)}><AppIcon src={p.logo} name={p.name} size={84} /></Enlarge>
         <div class="titles">
           <h1 class="selectable">{p.name}</h1>
-          <p class="muted selectable">{t("de {owner}", { owner: p.author })} · {tn(p.downloads, "{n} descarga", "{n} descargas", { n: num(p.downloads) })}{p.updated ? ` · ${date(p.updated)}` : ""}</p>
+          <p class="muted selectable">{#each p.authors as a, i (a.id)}{i ? ", " : ""}<By name={a.name} plain={i > 0} onclick={() => cf.by(a)} />{/each} · {tn(p.downloads, "{n} descarga", "{n} descargas", { n: num(p.downloads) })}{p.updated ? ` · ${date(p.updated)}` : ""}</p>
           <p class="selectable">{p.text}</p>
         </div>
         <div class="acts">

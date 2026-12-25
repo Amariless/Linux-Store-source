@@ -19,12 +19,17 @@ la pestaña avisa con uno de estos títulos:
 | Lo que dice la app | Qué significa | Dónde se arregla |
 |---|---|---|
 | Sin conexión con itch.io | No hay internet, o han cambiado el dominio | `itch.json` → `site` |
-| itch.io no funciona ahora | itch.io devuelve errores 5xx o 429 | Nada: se pasa solo |
+| itch.io no funciona ahora | itch.io devuelve errores 5xx o 429 | Nada: se pasa solo. Antes de decirlo ya lo ha intentado tres veces en unos 4 s |
 | itch.io ha cambiado | Contesta, pero con otro formato | `rust/web.rs` (listas y fichas) |
 | El instalador de itch.io falla | butler no arranca o ya no entiende algo | `itch.json` → `butler`, y `rust/mod.rs` |
 | Hace falta tu cuenta de itch.io | Sesión caducada o clave anulada | Nada, salvo que falle siempre: `rust/entrar.rs` |
 
 Lo que decía itch.io o butler, tal cual, está en «Detalles» dentro del aviso.
+
+Lo que contestó exactamente queda en `~/.local/state/linux-store/registro.log`
+(el botón «Abrir el registro» del propio aviso abre esa carpeta): la dirección,
+el código HTTP y la hora. Si sale «HTTP 429», itch.io está limitando a este
+equipo por pedir mucho; con «HTTP 5xx», el fallo es suyo.
 
 ## Lo que ya se arregla solo
 
@@ -150,6 +155,10 @@ pruebas/
   app. Lo que es para adultos solo sale en sus listas si se pide una de las
   etiquetas de `adult_tags`; en la búsqueda y en la biblioteca se mira juego a
   juego y, mientras no se sabe, la portada sale tapada.
+- **Lo de un autor** sale de su página pública (`https://AUTOR.itch.io/`), que
+  trae los juegos en las mismas celdas que las listas (`of_author` en `web.rs`).
+  Es una sola página, sin «Cargar más», y no dice cuáles son para adultos: se
+  mira juego a juego.
 - **Las listas guardadas salen al momento.** Con más de una hora y menos de dos
   días se enseñan y se ponen al día por detrás para la próxima vez (`meanwhile`).
 - **Algunos géneros tienen otra dirección** (`genre-` en vez de `tag-`) e itch.io

@@ -8,6 +8,9 @@ import { wishlist } from "./wishlist.svelte";
 
 export type Tab = "explore" | "github" | "itch" | "curseforge" | "installed" | "updates" | "wishlist";
 
+/** «by:Nombre» en el buscador: lo de esa persona (BY, en index.rs). */
+export const BY = "by:";
+
 export interface JobView extends JobEvent {
   startedAt: number;
 }
@@ -52,6 +55,20 @@ class Store {
   ghFile = $state<string | null>(null);
 
   /** Busca en GitHub. Una dirección o «dueño/nombre» abre ese proyecto. */
+  /** Lo que ha hecho alguien, en todas las tiendas del catálogo. */
+  searchBy(who: string) {
+    this.tab = "explore";
+    this.detail = null;
+    this.query = BY + who;
+  }
+  async openJournal() {
+    try {
+      await api.openJournal();
+    } catch (e) {
+      this.showToast(String(e), "error");
+    }
+  }
+
   searchGithub(q: string) {
     q = q.trim();
     this.tab = "github";
@@ -299,6 +316,7 @@ class Store {
   }
 
   showToast(text: string, kind: "ok" | "error" = "ok") {
+    if (kind === "error") api.noteUi(text).catch(() => {});
     this.toast = { text, kind };
     clearTimeout(this.#toastTimer);
     this.#toastTimer = setTimeout(() => (this.toast = null), kind === "error" ? 7000 : 3500);

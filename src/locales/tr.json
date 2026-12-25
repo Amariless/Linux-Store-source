@@ -1275,5 +1275,11 @@
  "Crear": "Oluştur",
  "Ya hay una carpeta que se llama así.": "Bu adda bir klasör zaten var.",
  "Ponle un nombre a la carpeta.": "Klasöre bir ad verin.",
- "No caben más carpetas.": "Daha fazla klasör eklenemez."
+ "No caben más carpetas.": "Daha fazla klasör eklenemez.",
+ "Ver lo demás de {name}": "{name} adlı yapımcının diğerlerini gör",
+ "Todo lo de {name}": "{name}: tümü",
+ "Abrir el registro": "Günlüğü aç",
+ "Registro de fallos": "Hata günlüğü",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Bir şey başarısız olursa ne olduğu ve ne zaman olduğu buraya yazılır. Bu bilgisayardan çıkmaz ve anahtar saklamaz.",
+ "Abrir la carpeta del registro": "Günlük klasörünü aç"
 }

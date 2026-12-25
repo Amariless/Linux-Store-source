@@ -1275,5 +1275,11 @@
  "Crear": "Create",
  "Ya hay una carpeta que se llama así.": "There is already a folder with that name.",
  "Ponle un nombre a la carpeta.": "Give the folder a name.",
- "No caben más carpetas.": "No more folders can be added."
+ "No caben más carpetas.": "No more folders can be added.",
+ "Ver lo demás de {name}": "See more by {name}",
+ "Todo lo de {name}": "Everything by {name}",
+ "Abrir el registro": "Open the log",
+ "Registro de fallos": "Error log",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "If something fails, what happened and when is noted here. It never leaves this computer and never stores keys.",
+ "Abrir la carpeta del registro": "Open the log folder"
 }

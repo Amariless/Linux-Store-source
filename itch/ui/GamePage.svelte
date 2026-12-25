@@ -6,6 +6,7 @@
   import { bytes } from "../../src/lib/format";
   import { dragScroll, glideTo } from "../../src/lib/scroll";
   import { store } from "../../src/lib/store.svelte";
+  import By from "../../src/components/By.svelte";
   import Enlarge from "../../src/components/Enlarge.svelte";
   import Heart from "../../src/components/Heart.svelte";
   import Icon from "../../src/components/Icon.svelte";
@@ -137,7 +138,7 @@
         {#if mediaUrl(p.cover) && !noCover}<Enlarge label={t("Ampliar la portada")} radius="16px" onclick={() => (shot = 0)}><img class="cover" src={mediaUrl(p.cover)} alt="" draggable="false" onerror={() => (noCover = true)} /></Enlarge>{/if}
         <div class="titles">
           <h1 class="selectable">{p.title}</h1>
-          <p class="muted">{t("de {owner}", { owner: p.author })}</p>
+          <p><By name={p.author} onclick={() => p && itch.by(p.url)} /></p>
           <div class="stats selectable">
             {#if p.rating}<span class="stat" title={tn(p.rating[1], "{n} valoración en itch.io", "{n} valoraciones en itch.io")}><Icon name="star" size={16} />{num(p.rating[0], { maximumFractionDigits: 1 })}</span>{/if}
             <span class="stat">{p.price ?? t("Gratis")}{#if p.off}<s class="was">{p.full}</s><span class="badge ok">−{p.off} %</span>{/if}</span>

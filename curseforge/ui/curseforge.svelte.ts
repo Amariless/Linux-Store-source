@@ -29,6 +29,7 @@ export interface Project extends Named {
   class: number;
   text: string;
   author: string;
+  authors: Named[];
   logo: string | null;
   /** El logotipo a su tamaño original. */
   logo_full: string | null;
@@ -86,7 +87,7 @@ export const cfApi = {
   heal: () => invoke<boolean>("cf_heal"),
   games: () => invoke<Named[]>("cf_games"),
   classes: (game: number) => invoke<Named[]>("cf_classes", { game }),
-  search: (game: number, cls: number | null, query: string, sort: number, page: number) => invoke<{ items: Project[]; more: boolean; total: number }>("cf_search", { game, class: cls, query, sort, page }),
+  search: (game: number, cls: number | null, query: string, author: number | null, sort: number, page: number) => invoke<{ items: Project[]; more: boolean; total: number }>("cf_search", { game, class: cls, query, author, sort, page }),
   page: (project: number) => invoke<Page>("cf_page", { project }),
   projects: (ids: number[]) => invoke<Project[]>("cf_projects", { ids }),
   files: (project: number, page: number) => invoke<{ files: File[]; more: boolean }>("cf_files", { project, page }),
@@ -104,6 +105,7 @@ export interface Place {
   game: number | null;
   cls: number | null;
   query: string;
+  author: Named | null;
   sort: number;
   project: number | null;
 }
@@ -126,6 +128,8 @@ class CurseForge {
   /** Lo que se escribe, y lo que se ha buscado (al pulsar Intro). */
   input = $state("");
   query = $state("");
+  /** Solo lo de este autor. */
+  author = $state.raw<Named | null>(null);
   sort = $state(Number(localStorage.getItem(SORT)) || 0);
   project = $state<number | null>(null);
 
@@ -134,19 +138,20 @@ class CurseForge {
   removing = $state.raw<Installed | null>(null);
 
   get place(): Place {
-    return { game: this.game, cls: this.cls, query: this.query, sort: this.sort, project: this.project };
+    return { game: this.game, cls: this.cls, query: this.query, author: this.author, sort: this.sort, project: this.project };
   }
   set place(p: Place) {
     this.game = p.game;
     this.cls = p.cls;
     if (p.query !== this.query) this.input = this.query = p.query;
+    this.author = p.author;
     this.sort = p.sort;
     this.project = p.project;
   }
   pick(game: number) {
     if (game !== this.game) this.cls = null;
     this.game = game;
-    this.project = null;
+    this.project = this.author = null;
     this.input = this.query = "";
     localStorage.setItem(LAST, String(game));
   }
@@ -157,7 +162,13 @@ class CurseForge {
   }
   search(q: string) {
     this.input = this.query = q.trim();
-    this.project = null;
+    this.project = this.author = null;
+  }
+  /** Todo lo de un autor, en el juego que se está viendo. */
+  by(a: Named) {
+    this.search("");
+    this.cls = null;
+    this.author = a;
   }
 
   /** Se arregla solo, si hay un arreglo publicado. Una vez cada diez minutos. */
@@ -202,7 +213,7 @@ class CurseForge {
     this.names = {};
     this.note = null;
     this.#checked = 0;
-    this.project = this.cls = null;
+    this.project = this.cls = this.author = null;
     this.input = this.query = "";
   }
   init() {

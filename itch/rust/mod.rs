@@ -118,7 +118,7 @@ pub async fn itch_status(state: St<'_>) -> R<Status> {
     run(move || {
         let c = config::get();
         let user = user().unwrap_or_else(|e| {
-            eprintln!("[itch] {e}");
+            crate::note!("[itch] {e}");
             None
         });
         allow(&st, user.iter().filter_map(|u| u.cover.clone()));
@@ -296,7 +296,7 @@ pub async fn itch_tags(app: AppHandle) -> R<Vec<web::Tag>> {
                 let _ = app.emit("itch-tags", v);
             }
             Ok(None) => {}
-            Err(e) => eprintln!("[itch] etiquetas: {e}"),
+            Err(e) => crate::note!("[itch] etiquetas: {e}"),
         });
         Ok(web::tags())
     })

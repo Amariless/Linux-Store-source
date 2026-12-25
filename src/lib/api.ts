@@ -107,6 +107,8 @@ export interface AppDetail {
   download_size: number | null;
   installed_size: number | null;
   installed_version: string | null;
+  /** Cuántas apps suyas hay en el catálogo, contando esta. */
+  more_by: number;
   verified_developer: boolean;
   alternatives: AppEntry[];
   trust: Trust;
@@ -540,6 +542,9 @@ export const api = {
   wishAdd: (w: Pick<Wish, "store" | "id" | "name" | "by" | "icon" | "price">) => invoke<Wish[]>("wish_add", { wish: w }),
   wishRemove: (store: WishStore, id: string) => invoke<Wish[]>("wish_remove", { store, id }),
   wishCheck: () => invoke<void>("wish_check"),
+  /** Abre la carpeta del registro de fallos. */
+  openJournal: () => invoke<void>("open_journal"),
+  noteUi: (text: string) => invoke<void>("note_ui", { text }),
   wishFolders: () => invoke<string[]>("wish_folders"),
   /** Crea (`from` vacío), cambia de nombre o borra (`to` vacío) una carpeta. */
   wishFolder: (from: string, to: string) => invoke<string[]>("wish_folder", { from, to }),

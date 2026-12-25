@@ -92,6 +92,7 @@
           <button class="btn small text" disabled={!!busy} onclick={() => (resetting = true)}>{t("Empezar de cero")}</button>
         {/if}
         {#if ours}<button class="btn small text" onclick={() => store.openLink("https://github.com/Amariless/Linux-Store/releases")}>{t("Buscar una versión nueva de Linux Store")}</button>{/if}
+        {#if p.kind !== "login"}<button class="btn small text" onclick={() => store.openJournal()}><Icon name="folder" size={16} />{t("Abrir el registro")}</button>{/if}
       </div>
     {/if}
   </div>

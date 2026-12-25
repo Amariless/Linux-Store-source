@@ -23,7 +23,7 @@
   <span class="text">
     <span class="title">{i.title}</span>
     <span class="line">
-      <span class="by">{i.author}</span>
+      {#if i.author}<span class="by">{i.author}</span>{/if}
       {#if rating}<span class="rate" title={tn(rating[1], "{n} valoración en itch.io", "{n} valoraciones en itch.io", { n: num(rating[1]) })}><Icon name="star" size={13} />{num(rating[0], { maximumFractionDigits: 1 })}<span class="votes">({num(rating[1], { notation: "compact" })})</span></span>{/if}
     </span>
     {#if i.text}<span class="about">{i.text}</span>{/if}

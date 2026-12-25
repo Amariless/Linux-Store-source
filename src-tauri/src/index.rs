@@ -35,8 +35,11 @@ CREATE TABLE IF NOT EXISTS apps(
   -- Valoración de ESTE paquete en ODRS (ver apply_ratings).
   rating REAL,
   rating_n INTEGER NOT NULL DEFAULT 0,
-  rating_key TEXT
+  rating_key TEXT,
+  -- Quién la hace, según su ficha.
+  developer TEXT
 );
+CREATE INDEX IF NOT EXISTS apps_dev ON apps(developer COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS apps_source ON apps(source);
 CREATE INDEX IF NOT EXISTS apps_cat ON apps(category, desktop);
 CREATE INDEX IF NOT EXISTS apps_asid ON apps(lower(appstream_id));
@@ -72,7 +75,10 @@ const SEEN: &str = "CREATE TEMP TABLE IF NOT EXISTS seen(uid TEXT PRIMARY KEY, s
 
 /// Versión del esquema. Si cambia, el índice (que es solo una caché) se
 /// reconstruye desde cero.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
+
+/// «by:Nombre» busca lo que ha hecho alguien, con su nombre exacto.
+pub const BY: &str = "by:";
 
 pub fn uid(source: &str, id: &str) -> String {
     format!("{source}:{id}")
@@ -233,6 +239,7 @@ fn row_to_entry(r: &rusqlite::Row) -> rusqlite::Result<AppEntry> {
         keywords: r.get(10)?,
         appstream_id: r.get(11)?,
         extra: None,
+        developer: None,
         installed: r.get::<_, i64>(12)? != 0,
         also: vec![],
         grp: r.get(13)?,
@@ -314,10 +321,15 @@ impl Index {
                  ALTER TABLE apps ADD COLUMN rating_key TEXT;
                  DELETE FROM meta WHERE key LIKE 'stamp:%';",
             )?;
-        } else if v != 3 {
+        } else if !matches!(v, 3 | 4) {
             conn.execute_batch(
                 "DROP TABLE IF EXISTS apps_fts; DROP TABLE IF EXISTS apps; DROP TABLE IF EXISTS installed; DROP TABLE IF EXISTS meta; DROP TABLE IF EXISTS ratings; DROP TABLE IF EXISTS links;",
             )?;
+        }
+        if matches!(v, 2..=4) {
+            // De la 4 a la 5, quién hace cada app: se vuelve a leer todo, y
+            // mientras tanto vale lo que hay.
+            conn.execute_batch("ALTER TABLE apps ADD COLUMN developer TEXT; DELETE FROM meta WHERE key LIKE 'stamp:%' OR key LIKE 'fetched:%';")?;
         }
         conn.execute_batch(SCHEMA)?;
         if v == 2 || v == 3 {
@@ -384,14 +396,14 @@ impl Index {
             // El grupo inicial es el id AppStream; compute_groups lo afina. En
             // una fila que ya existe no se toca: no hay duplicados a medias.
             let mut st = tx.prepare_cached(
-                "INSERT INTO apps(uid,source,id,name,summary,version,category,icon,repo,desktop,popularity,keywords,appstream_id,extra,grp)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,lower(?13))
+                "INSERT INTO apps(uid,source,id,name,summary,version,category,icon,repo,desktop,popularity,keywords,appstream_id,extra,grp,developer)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,lower(?13),?15)
                  ON CONFLICT(uid) DO UPDATE SET name=excluded.name, summary=excluded.summary, version=excluded.version,
                    category=excluded.category, icon=excluded.icon, repo=excluded.repo, desktop=excluded.desktop,
                    popularity=CASE WHEN excluded.source='flatpak' THEN excluded.popularity ELSE popularity END,
-                   keywords=excluded.keywords, appstream_id=excluded.appstream_id, extra=excluded.extra
-                 WHERE (name, summary, version, category, icon, repo, desktop, keywords, appstream_id, extra)
-                   IS NOT (excluded.name, excluded.summary, excluded.version, excluded.category, excluded.icon, excluded.repo, excluded.desktop, excluded.keywords, excluded.appstream_id, excluded.extra)
+                   keywords=excluded.keywords, appstream_id=excluded.appstream_id, extra=excluded.extra, developer=excluded.developer
+                 WHERE (name, summary, version, category, icon, repo, desktop, keywords, appstream_id, extra, developer)
+                   IS NOT (excluded.name, excluded.summary, excluded.version, excluded.category, excluded.icon, excluded.repo, excluded.desktop, excluded.keywords, excluded.appstream_id, excluded.extra, excluded.developer)
                    OR (excluded.source='flatpak' AND abs(popularity-excluded.popularity) > 0.002)",
             )?;
             for e in entries {
@@ -412,6 +424,7 @@ impl Index {
                     e.keywords,
                     e.appstream_id,
                     e.extra,
+                    e.developer.as_deref().map(str::trim).filter(|d| !d.is_empty()),
                 ])?;
             }
         }
@@ -497,6 +510,9 @@ impl Index {
 
     /// Búsqueda. `sources` vacío = todas.
     pub fn search(&self, query: &str, sources: &[String], limit: usize) -> rusqlite::Result<Vec<AppEntry>> {
+        if let Some(who) = query.trim().strip_prefix(BY) {
+            return self.by(who, sources, limit);
+        }
         let Some(q) = fts_query(query) else { return Ok(vec![]) };
         let mut rows = self.search_rows(&q, query, sources, limit)?;
         // Con pocas apps que tengan todas las palabras, se completa con las que
@@ -510,6 +526,25 @@ impl Index {
             }
         }
         Ok(merge_duplicates(rows))
+    }
+
+    /// Lo que ha hecho alguien, en todas las fuentes.
+    fn by(&self, who: &str, sources: &[String], limit: usize) -> rusqlite::Result<Vec<AppEntry>> {
+        let src_filter = source_filter(sources);
+        let sql = format!(
+            "SELECT {COLS} FROM apps a LEFT JOIN installed i ON i.uid=a.uid
+             WHERE a.developer=?1 COLLATE NOCASE {src_filter}
+             ORDER BY a.desktop DESC, a.popularity DESC, a.name COLLATE NOCASE LIMIT ?2"
+        );
+        let rows = self.conn.prepare_cached(&sql)?.query_map(params![who.trim(), limit as i64], row_to_entry)?.collect::<rusqlite::Result<_>>()?;
+        Ok(merge_duplicates(rows))
+    }
+
+    /// Cuántas apps ha hecho: la misma en dos fuentes cuenta una vez.
+    pub fn count_by(&self, who: &str) -> usize {
+        self.conn
+            .query_row("SELECT count(DISTINCT COALESCE(grp, uid)) FROM apps WHERE developer=?1 COLLATE NOCASE", [who.trim()], |r| r.get::<_, i64>(0))
+            .map_or(0, |n| n as usize)
     }
 
     fn search_rows(&self, q: &str, query: &str, sources: &[String], limit: usize) -> rusqlite::Result<Vec<AppEntry>> {
@@ -1035,6 +1070,52 @@ mod tests {
         assert_eq!(reader.search("uno", &[], 10).unwrap().len(), 1, "por su id");
         assert_eq!(reader.search("renombrada", &[], 10).unwrap().len(), 1);
         assert_eq!(reader.search("viejo", &[], 10).unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lo_de_un_autor() {
+        let by = |source: &str, id: &str, name: &str, who: &str| AppEntry { source: source.into(), id: id.into(), name: name.into(), desktop: true, appstream_id: Some(id.into()), developer: Some(who.into()), ..Default::default() };
+        let mut ix = Index::memory();
+        ix.replace_source("flatpak", &[by("flatpak", "org.a.Uno", "Uno", "Ana"), by("flatpak", "org.a.Dos", "Dos", "ana"), by("flatpak", "org.b.Tres", "Tres", "Ana María")]).unwrap();
+        ix.replace_source("pacman", &[by("pacman", "org.a.Uno", "Uno", "Ana")]).unwrap();
+        ix.compute_groups();
+        // La misma app en dos tiendas es una, y «Ana» no es «Ana María».
+        assert_eq!(ix.count_by("Ana"), 2);
+        let mut names: Vec<_> = ix.search("by:Ana", &[], 50).unwrap().into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["Dos", "Uno"]);
+        assert!(ix.search("by:%", &[], 50).unwrap().is_empty());
+        assert_eq!(ix.count_by(""), 0);
+    }
+
+    /// Un catálogo de la 1.5.0 se conserva y solo se vuelve a leer.
+    #[test]
+    fn de_la_4_a_la_5() {
+        let dir = std::env::temp_dir().join(format!("ls-index5-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("i.sqlite");
+        let _ = std::fs::remove_file(&path);
+        {
+            let old = SCHEMA
+                .replace("rating_key TEXT,\n  -- Quién la hace, según su ficha.\n  developer TEXT\n", "rating_key TEXT\n")
+                .replace("CREATE INDEX IF NOT EXISTS apps_dev ON apps(developer COLLATE NOCASE);\n", "");
+            assert!(!old.contains("developer"));
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(&old).unwrap();
+            c.execute_batch(
+                "INSERT INTO apps(uid, source, id, name, desktop) VALUES('pacman:gimp', 'pacman', 'gimp', 'GIMP', 1);
+                 INSERT INTO meta VALUES('stamp:pacman', 'x'), ('otra', 'y');
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+        }
+        let ix = Index::open(&path).unwrap();
+        assert_eq!(ix.search("gimp", &[], 10).unwrap().len(), 1);
+        assert_eq!((ix.meta("stamp:pacman"), ix.meta("otra")), (None, Some("y".into())));
+        assert_eq!(ix.count_by("Ana"), 0);
+        drop(ix);
+        assert_eq!(Index::open(&path).unwrap().count("pacman"), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

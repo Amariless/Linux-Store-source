@@ -16,6 +16,8 @@ probar.sh e interfaz.py lo hacen solos.
   GET /@control/sin-rss      quita los RSS y los data.json, pero no las páginas
   GET /@control/arreglar     vuelve a la normalidad
   GET /@control/comprar      «Juego de Pago» pasa a ser de la cuenta
+  GET /@control/tropezar     las dos peticiones siguientes de listas fallan (503)
+  GET /@control/caer         las listas fallan siempre (503)
   GET /@control/peticiones   lo que se ha pedido hasta ahora
 """
 
@@ -48,7 +50,7 @@ def archive(version: str) -> bytes:
     return b.getvalue()
 
 
-STATE = {"version": 1, "broken": False, "web_only": False, "date": "2026-01-01T00:00:00Z", "owned": False}
+STATE = {"version": 1, "broken": False, "web_only": False, "date": "2026-01-01T00:00:00Z", "owned": False, "stumble": 0}
 SEEN = []
 # 1 y 2: el gratis. 3: la demo del de pago. 4: el de pago entero.
 FILES = {1: archive("1"), 2: archive("2"), 3: archive("demo"), 4: archive("entero")}
@@ -139,10 +141,12 @@ class H(http.server.BaseHTTPRequestHandler):
                 STATE.update(version=2, date=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5)))
             elif what == "comprar":
                 STATE.update(owned=True)
+            elif what in ("tropezar", "caer"):
+                STATE.update(stumble=2 if what == "tropezar" else 10**6)
             elif what == "peticiones":
                 return self.send(200, SEEN)
             else:
-                STATE.update(broken=what == "romper", web_only=what == "sin-rss")
+                STATE.update(stumble=0, broken=what == "romper", web_only=what == "sin-rss")
             return self.send(200, {"ok": True})
         SEEN.append(self.path)
         if path == "/tags":
@@ -151,6 +155,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if path.startswith("/@cdn/"):
             v = int(path.rsplit("/", 1)[1])
             return self.send(200, FILES[v], "application/zip", NAMES[v])
+        if STATE["stumble"] and re.match(r"/(games|tools)", path):
+            STATE["stumble"] -= 1
+            return self.send(503, "<html>ahora no</html>", "text/html")
+        if path == "/autora":
+            return self.send(200, self.cells([g for i, g in GAMES.items() if i < 200]), "text/html")
         if re.match(r"/(games|tools)(/[a-z]|\.xml|$)", path):
             # Como itch.io: las etiquetas van por orden, y si no, redirige a la
             # dirección buena y se pierde el número de página.
@@ -241,11 +250,11 @@ class H(http.server.BaseHTTPRequestHandler):
         n = int(urllib.parse.parse_qs(q).get("page", ["1"])[0])
         return [g for _, g in out[(n - 1) * 36 : n * 36]]
 
-    def cells(self):
+    def cells(self, games=None):
         return "<html><body>" + "".join(
             f'''<div class="game_cell has_cover"><a href="{self.base}/autora/{g['slug']}" class="thumb_link game_link"></a><a href="{self.base}/autora/{g['slug']}" class="title game_link">{g['title']}</a>
 {f'<div class="price_value">${g["now"] / 100:.2f}</div>' if g["now"] else ''}<div class="game_text">{g['text']}</div>{f'<div class="game_rating" data-tooltip="{g["rating"][0]} average rating from {g["rating"][1]:,} total ratings"></div>' if g is GAMES[101] else ''}{"".join(f'<span class="{PLATFORMS[p][1]}"></span>' for p in g["platforms"])}</div>'''
-            for g in self.chosen()
+            for g in (self.chosen() if games is None else games)
         ) + "</body></html>"
 
     def score(self, g):

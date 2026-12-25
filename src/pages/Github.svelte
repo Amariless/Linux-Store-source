@@ -160,6 +160,7 @@
   ]);
   const COMMON = ["C", "C#", "C++", "Dart", "Go", "Java", "JavaScript", "Kotlin", "Python", "Rust", "Swift", "TypeScript", "Vala", "Zig"];
   const topic = $derived(store.ghQuery.match(/^topic:([\w-]+)$/)?.[1]);
+  const author = $derived(store.ghQuery.match(/^user:([\w-]+)$/)?.[1]);
   /** Lo mismo que se está viendo, pero en todo GitHub. */
   const TOPIC: Record<string, string> = { Game: "game", AudioVideo: "music", Graphics: "graphics", Office: "productivity", Network: "network", Development: "developer-tools", Education: "education", Science: "science", System: "system", Utility: "utility" };
   function wider() {
@@ -196,8 +197,8 @@
   {#if searching}
     <div class="head">
       <div>
-        <h1 class="page-title">{topic ? t("Tema: {name}", { name: topic }) : t("Resultados en GitHub")}</h1>
-        <p class="muted">{#if repos}{tn(total, "{n} proyecto", "{n} proyectos", { n: num(total) })}{topic ? "" : ` · «${store.ghQuery}»`}{:else}{t("Buscando en GitHub…")}{/if}</p>
+        <h1 class="page-title">{topic ? t("Tema: {name}", { name: topic }) : author ? t("Todo lo de {name}", { name: author }) : t("Resultados en GitHub")}</h1>
+        <p class="muted">{#if repos}{tn(total, "{n} proyecto", "{n} proyectos", { n: num(total) })}{topic || author ? "" : ` · «${store.ghQuery}»`}{:else}{t("Buscando en GitHub…")}{/if}</p>
         <p class="muted">{t("GitHub no dice para qué sistema es cada proyecto: al abrirlo se ve si trae algo para Linux.")}</p>
       </div>
       <div class="tools">
@@ -249,6 +250,7 @@
       <Icon name="warn" />
       <p class="selectable">{error}</p>
       <button class="btn tonal" onclick={() => (searching || list ? load() : loadHome())}>{t("Reintentar")}</button>
+      <button class="btn text" onclick={() => store.openJournal()}><Icon name="folder" size={18} />{t("Abrir el registro")}</button>
     </div>
   {:else if !searching && !list}
     {#each shelves as s (s.id)}

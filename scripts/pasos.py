@@ -113,8 +113,8 @@ def fake_browser(lab):
     prog.chmod(0o755)
     apps = home / ".local/share/applications"
     apps.mkdir(parents=True, exist_ok=True)
-    (apps / "navegador-de-prueba.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=Navegador de prueba\nExec={prog} %u\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n")
-    (home / ".config/mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/http=navegador-de-prueba.desktop\nx-scheme-handler/https=navegador-de-prueba.desktop\n")
+    (apps / "navegador-de-prueba.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=Navegador de prueba\nExec={prog} %u\nMimeType=x-scheme-handler/http;x-scheme-handler/https;inode/directory;\n")
+    (home / ".config/mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/http=navegador-de-prueba.desktop\nx-scheme-handler/https=navegador-de-prueba.desktop\ninode/directory=navegador-de-prueba.desktop\n")
     lab.env["BROWSER"] = str(prog)
 
     def opened(what, secs=10):

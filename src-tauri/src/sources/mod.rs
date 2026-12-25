@@ -262,6 +262,7 @@ pub fn enrich(e: &mut AppEntry, c: &Component) {
     e.category = appstream::main_category(&c.categories);
     e.icon = appstream::resolve_cached_icon(c).or_else(|| c.icon_remote.clone());
     e.keywords = format!("{} {}", e.id, c.keywords.join(" "));
+    e.developer = c.developer.clone();
     e.appstream_id = Some(c.id.trim_end_matches(".desktop").to_string());
     let extra = AppstreamExtra {
         launchable: c.launchable.clone(),

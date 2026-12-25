@@ -379,7 +379,8 @@ pub fn hit_to_entry(h: Hit) -> Option<AppEntry> {
         repo: Some(FLATHUB.name.into()),
         desktop: h.kind.as_deref() != Some("console-application"),
         popularity: ((h.installs_last_month.unwrap_or(0.0) + 1.0).log10() / 6.0).clamp(0.0, 1.0),
-        keywords: format!("{id} {keywords} {}", h.developer_name.unwrap_or_default()),
+        keywords: format!("{id} {keywords} {}", h.developer_name.as_deref().unwrap_or_default()),
+        developer: h.developer_name,
         appstream_id: Some(id.clone()),
         id,
         ..Default::default()

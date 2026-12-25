@@ -1275,5 +1275,11 @@
  "Crear": "Erstellen",
  "Ya hay una carpeta que se llama así.": "Es gibt schon einen Ordner mit diesem Namen.",
  "Ponle un nombre a la carpeta.": "Gib dem Ordner einen Namen.",
- "No caben más carpetas.": "Mehr Ordner sind nicht möglich."
+ "No caben más carpetas.": "Mehr Ordner sind nicht möglich.",
+ "Ver lo demás de {name}": "Mehr von {name} ansehen",
+ "Todo lo de {name}": "Alles von {name}",
+ "Abrir el registro": "Protokoll öffnen",
+ "Registro de fallos": "Fehlerprotokoll",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Wenn etwas fehlschlägt, wird hier festgehalten, was und wann. Es verlässt diesen Computer nicht und speichert keine Schlüssel.",
+ "Abrir la carpeta del registro": "Protokollordner öffnen"
 }

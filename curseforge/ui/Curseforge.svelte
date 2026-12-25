@@ -45,7 +45,7 @@
         if (my !== seq) return;
         classes = { game, list };
       }
-      const r = await cfApi.search(game, cf.cls, cf.query, cf.sort || (cf.status?.sorts[0]?.id ?? 2), 0);
+      const r = await cfApi.search(game, cf.cls, cf.query, cf.author?.id ?? null, cf.sort || (cf.status?.sorts[0]?.id ?? 2), 0);
       if (my !== seq) return;
       items = r.items;
       more = r.more;
@@ -59,7 +59,7 @@
     const my = seq;
     moreBusy = true;
     try {
-      const r = await cfApi.search(cf.game!, cf.cls, cf.query, cf.sort || (cf.status?.sorts[0]?.id ?? 2), pageNo + 1);
+      const r = await cfApi.search(cf.game!, cf.cls, cf.query, cf.author?.id ?? null, cf.sort || (cf.status?.sorts[0]?.id ?? 2), pageNo + 1);
       if (my === seq) {
         pageNo++;
         const have = new Set(items.map((i) => i.id));
@@ -82,11 +82,11 @@
   let key = "";
   $effect(() => {
     if (store.tab !== "curseforge") return;
-    const k = JSON.stringify([cf.game, cf.cls, cf.query, cf.sort]);
+    const k = JSON.stringify([cf.game, cf.cls, cf.query, cf.author?.id, cf.sort]);
     if (k === key) return;
     key = k;
     if (page) page.scrollTop = 0;
-    untrack(load).then(() => (key = JSON.stringify([cf.game, cf.cls, cf.query, cf.sort])));
+    untrack(load).then(() => (key = JSON.stringify([cf.game, cf.cls, cf.query, cf.author?.id, cf.sort])));
   });
   const have = $derived(new Set(cf.installed.map((i) => i.project)));
   const count = (n: number) => num(n, { notation: "compact" });
@@ -118,9 +118,9 @@
     <SkeletonGrid />
   {:else if !items.length}
     <div class="empty"><Icon name="box" /><p>{cf.query ? t("Sin resultados para «{query}».", { query: cf.query }) : cf.games?.length ? t("Nada que mostrar con estos filtros.") : t("Tu clave no da acceso a ningún juego.")}</p>
-      {#if cf.cls !== null || cf.query}<button class="btn tonal" onclick={() => ((cf.cls = null), cf.search(""))}>{t("Quitar filtros")}</button>{/if}</div>
+      {#if cf.cls !== null || cf.query || cf.author}<button class="btn tonal" onclick={() => ((cf.cls = null), cf.search(""))}>{t("Quitar filtros")}</button>{/if}</div>
   {:else}
-    <p class="muted count">{tn(total, "{n} resultado", "{n} resultados")}{#if cf.query} · «{cf.query}» <button class="link" onclick={() => cf.search("")}>{t("Quitar la búsqueda")}</button>{/if}</p>
+    <p class="muted count">{tn(total, "{n} resultado", "{n} resultados")}{#if cf.query || cf.author}{" · "}{cf.author ? t("Todo lo de {name}", { name: cf.author.name }) : `«${cf.query}»`} <button class="link" onclick={() => cf.search("")}>{t("Quitar la búsqueda")}</button>{/if}</p>
     <div class="grid">
       {#each items as p (p.id)}
         <Wished what={{ store: "curseforge", id: String(p.id), name: p.name, by: p.author, icon: null, price: null }}>

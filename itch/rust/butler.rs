@@ -370,7 +370,7 @@ pub fn call_with(method: &str, params: Value, wait: Duration, on: &mut dyn FnMut
     let (addr, secret) = connect()?;
     let r = talk(&addr, &secret, method, params, wait, on);
     if let Err(e) = &r {
-        eprintln!("[itch] {method}: {e}");
+        crate::note!("[itch] {method}: {e}");
     }
     r
 }

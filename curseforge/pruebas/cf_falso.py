@@ -70,7 +70,7 @@ class H(http.server.BaseHTTPRequestHandler):
         return {
             "id": i, "gameId": 432, "classId": 6, "name": name, "slug": f"mod-{i}", "summary": f"Resumen del mod {i}.", "downloadCount": 1000 * i,
             "links": {"websiteUrl": f"https://www.curseforge.com/minecraft/mc-mods/mod-{i}"}, "categories": [{"id": 1, "name": "Tecnología"}],
-            "authors": [{"id": 1, "name": "Autora"}], "logo": {"url": LOGO, "thumbnailUrl": LOGO} if LOGO and i == 1 else None, "screenshots": [], "latestFiles": self.files(i)[-1:],
+            "authors": [{"id": 1, "name": "Autora"}] + ([{"id": 7, "name": "Otra persona"}] if i == 1 else []), "logo": {"url": LOGO, "thumbnailUrl": LOGO} if LOGO and i == 1 else None, "screenshots": [], "latestFiles": self.files(i)[-1:],
             "dateModified": "2026-02-01T00:00:00Z", "allowModDistribution": i != 2,
         }
 
@@ -177,6 +177,9 @@ class H(http.server.BaseHTTPRequestHandler):
             text = q.get("searchFilter", "")
             if text:
                 ids = [1] if "prueba" in text.lower() else []
+                return {"data": [self.mod(i) for i in ids], "pagination": page(len(ids), len(ids))}
+            if q.get("authorId", "") not in ("", "0"):
+                ids = {"7": [1, 3]}.get(q["authorId"], range(1, 6))
                 return {"data": [self.mod(i) for i in ids], "pagination": page(len(ids), len(ids))}
             i, s = int(q["index"]), int(q["pageSize"])
             ids = range(i + 1, min(i + s, 65) + 1)

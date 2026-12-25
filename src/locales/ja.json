@@ -1275,5 +1275,11 @@
  "Crear": "作成",
  "Ya hay una carpeta que se llama así.": "同じ名前のフォルダーがすでにあります。",
  "Ponle un nombre a la carpeta.": "フォルダーに名前を付けてください。",
- "No caben más carpetas.": "これ以上フォルダーを追加できません。"
+ "No caben más carpetas.": "これ以上フォルダーを追加できません。",
+ "Ver lo demás de {name}": "{name} のほかの作品を見る",
+ "Todo lo de {name}": "{name} のすべて",
+ "Abrir el registro": "ログを開く",
+ "Registro de fallos": "エラーログ",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "何か失敗したとき、内容と日時をここに記録します。このコンピューターの外には送られず、キーも保存しません。",
+ "Abrir la carpeta del registro": "ログのフォルダーを開く"
 }

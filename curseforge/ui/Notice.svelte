@@ -37,6 +37,7 @@
       {#if retry}<button class="btn small tonal" disabled={healing} onclick={retry}>{t("Reintentar")}</button>{/if}
       {#if ours}<button class="btn small text" onclick={() => store.openLink("https://github.com/Amariless/Linux-Store/releases")}>{t("Buscar una versión nueva de Linux Store")}</button>{/if}
       <button class="btn small text" onclick={() => store.openLink(cf.status?.site ?? "https://www.curseforge.com")}>{t("Abrir CurseForge en el navegador")}</button>
+      {#if p.kind !== "key" && p.kind !== "off"}<button class="btn small text" onclick={() => store.openJournal()}><Icon name="folder" size={16} />{t("Abrir el registro")}</button>{/if}
     </div>
   </div>
 </div>

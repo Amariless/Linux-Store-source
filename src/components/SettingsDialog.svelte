@@ -164,6 +164,10 @@
   <h3>{t("Acerca de")}</h3>
   <p class="muted small selectable">{t("Icono: emoji «package» de Twemoji (github.com/jdecked/twemoji), © Twitter, Inc. y otros colaboradores, con licencia CC BY 4.0. Cambio: ensanchado un 11 %.")}</p>
 
+  <h3>{t("Registro de fallos")}</h3>
+  <p class="muted small">{t("Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.")}</p>
+  <button class="btn small tonal log" onclick={() => store.openJournal()}><Icon name="folder" size={16} />{t("Abrir la carpeta del registro")}</button>
+
   <div class="buttons">
     <button class="btn tonal" onclick={reload}><Icon name="refresh" />{t("Recargar catálogo")}</button>
     <button class="btn filled" onclick={close}>{t("Listo")}</button>
@@ -178,6 +182,9 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--on-surface-variant);
+  }
+  .log {
+    margin-top: 8px;
   }
   h3 {
     font-size: 14px;

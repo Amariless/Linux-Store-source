@@ -120,14 +120,14 @@ pub fn parse<R: Read>(input: R, lang: Option<&str>, mut on_app: impl FnMut(Compo
                     Err(e) => {
                         bad += 1;
                         if bad == 1 {
-                            eprintln!("[dep11] {}: ficha ilegible: {e}", header.origin);
+                            crate::note!("[dep11] {}: ficha ilegible: {e}", header.origin);
                         }
                     }
                 }
             }
             if n == 0 {
                 if bad > 1 {
-                    eprintln!("[dep11] {}: {bad} fichas ilegibles", header.origin);
+                    crate::note!("[dep11] {}: {bad} fichas ilegibles", header.origin);
                 }
                 return;
             }
@@ -347,7 +347,7 @@ Screenshots:
         for f in std::fs::read_dir(dir).unwrap().flatten() {
             parse_file(&f.path(), |_| n += 1);
         }
-        eprintln!("{n} apps en {:?}", t0.elapsed());
+        crate::note!("{n} apps en {:?}", t0.elapsed());
         assert!(n > 1000);
     }
 

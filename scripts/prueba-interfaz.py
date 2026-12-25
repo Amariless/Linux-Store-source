@@ -5,7 +5,7 @@ portada, que los filtros se recuerden y que la barra de arriba quepa con todas
 las tiendas en los idiomas largos. Pantalla invisible, carpeta personal de prueba
 y un itch.io y un CurseForge de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|barra|deseados]]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados]]
 """
 import json
 import os
@@ -240,6 +240,33 @@ def signed():
     s.see(WARN)
 
 
+def authors():
+    """El autor de una ficha lleva a lo demás que tiene en esa tienda."""
+    s.click("GitHub", ".tabs")
+    s.js("await until(() => document.querySelector('.view.active .repo')); document.querySelector('.view.active .repo').click(); await until(() => document.querySelector('.detail .by')); return 1;")
+    who = s.js("return document.querySelector('.detail .by').innerText;").removeprefix("de ")
+    s.click(f"de {who}", ".detail")
+    s.see(f"Todo lo de {who}")
+    end = time.time() + 20
+    while set(got := s.js("return [...document.querySelectorAll('.view.active .repo .owner')].map((e) => e.textContent);")) != {who}:
+        if time.time() > end:
+            s.shot("fallo")
+            sys.exit(f"MAL: salen proyectos de {got}, no de {who}")
+        time.sleep(0.2)
+    s.shot("autor-github")
+    # Del catálogo: alguien con varias apps, y «Atrás» vuelve a la ficha.
+    s.click("Explorar", ".tabs")
+    s.fill("header input", "KCalc")
+    s.js("await until(() => [...document.querySelectorAll('.results .app-card .name')].some((e) => e.innerText === 'KCalc')); [...document.querySelectorAll('.results .app-card')].find((c) => c.querySelector('.name').innerText === 'KCalc').click(); await until(() => document.querySelector('.detail .by')); return 1;")
+    who = s.js("return document.querySelector('.detail .by').innerText;")
+    s.click(who, ".detail")
+    s.see(f"Todo lo de {who}")
+    n = s.js("await until(() => document.querySelectorAll('.results .app-card').length > 5); return document.querySelectorAll('.results .app-card').length;")
+    s.shot("autor-catalogo")
+    s.fill("header input", "")
+    print("bien: autores,", n, "de", who)
+
+
 def filters():
     """Lo elegido en GitHub y en CurseForge sigue ahí al volver a abrir."""
     global cf
@@ -296,7 +323,7 @@ def bar():
 
 cf = None
 CF_LOGO = "https://media.forgecdn.net/prueba/mod.png"
-PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "barra": bar, "deseados": wishes}
+PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes}
 keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600), CF_LOGO: (400, 400)})
 try:
     s.open()

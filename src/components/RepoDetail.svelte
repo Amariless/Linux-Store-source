@@ -6,6 +6,7 @@
   import { compact, langColor, loadColors } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import By from "./By.svelte";
   import Enlarge from "./Enlarge.svelte";
   import Lightbox from "./Lightbox.svelte";
   import Heart from "./Heart.svelte";
@@ -137,7 +138,7 @@
           <h1 class="selectable">{p.repo.name}</h1>
           <p class="muted selectable">{p.repo.description}</p>
           <div class="stats selectable">
-            <span class="muted">{t("de {owner}", { owner: p.repo.owner })}</span>
+            <By name={p.repo.owner} onclick={() => p && store.searchGithub(`user:${p.repo.owner}`)} />
             <span class="stat" title={t("{n} estrellas en GitHub", { n: full(p.repo.stars) })}><Icon name="star" size={16} />{compact(p.repo.stars)}</span>
             {#if p.repo.downloads}<span class="stat" title={t("{n} descargas de su última versión", { n: full(p.repo.downloads) })}><Icon name="download" size={16} />{compact(p.repo.downloads)}</span>{/if}
             <span class="stat" title={t("{n} copias de otras personas (forks)", { n: full(p.repo.forks) })}><Icon name="branch" size={16} />{compact(p.repo.forks)}</span>

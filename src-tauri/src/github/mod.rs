@@ -215,7 +215,10 @@ fn api(path: &str, accept: &str, ttl: u64) -> Result<String, String> {
             store(&key, &t);
             Ok(t)
         }
-        Err(e) => cached(&key, 30 * 24 * HOUR).ok_or(e),
+        Err(e) => {
+            crate::note!("[github] {url}: {e}");
+            cached(&key, 30 * 24 * HOUR).ok_or(e)
+        }
     }
 }
 
@@ -610,7 +613,7 @@ pub async fn gh_install(state: St<'_>, url: String, sha256: String, replace: boo
             // Sin esto solo se pierden los avisos de versiones nuevas.
             if let Some(o) = fetch::origin_of(&url, &sha256) {
                 if let Err(e) = track::remember(&id, &o) {
-                    eprintln!("github: {e}");
+                    crate::note!("github: {e}");
                 }
             }
             return Ok(Some(id));

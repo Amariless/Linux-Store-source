@@ -102,7 +102,7 @@ fn load() -> &'static Config {
     let own = std::fs::read_to_string(crate::paths::config_dir().join("itch.json")).ok();
     let fix = fixes::saved("itch", built_in(), number).map(|f| f.1);
     // El del usuario manda; si alguno está mal, se prueba sin él.
-    let c = [(fix.as_deref(), own.as_deref()), (fix.as_deref(), None), (None, own.as_deref())].into_iter().find_map(|(f, o)| read(f, o).inspect_err(|e| eprintln!("[itch] itch.json: {e}")).ok());
+    let c = [(fix.as_deref(), own.as_deref()), (fix.as_deref(), None), (None, own.as_deref())].into_iter().find_map(|(f, o)| read(f, o).inspect_err(|e| crate::note!("[itch] itch.json: {e}")).ok());
     // Solo cambia con un arreglo nuevo: son unos KB que se quedan.
     Box::leak(Box::new(c.unwrap_or_else(|| read(None, None).expect("itch.json"))))
 }

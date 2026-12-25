@@ -1390,5 +1390,11 @@
  "Crear": "Utwórz",
  "Ya hay una carpeta que se llama así.": "Folder o tej nazwie już istnieje.",
  "Ponle un nombre a la carpeta.": "Nadaj folderowi nazwę.",
- "No caben más carpetas.": "Nie można dodać więcej folderów."
+ "No caben más carpetas.": "Nie można dodać więcej folderów.",
+ "Ver lo demás de {name}": "Zobacz więcej od {name}",
+ "Todo lo de {name}": "Wszystko od {name}",
+ "Abrir el registro": "Otwórz dziennik",
+ "Registro de fallos": "Dziennik błędów",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Gdy coś się nie uda, tutaj zostaje zapisane, co i kiedy. Nie opuszcza tego komputera i nie przechowuje kluczy.",
+ "Abrir la carpeta del registro": "Otwórz folder dziennika"
 }

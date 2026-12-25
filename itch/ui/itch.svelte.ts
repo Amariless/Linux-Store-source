@@ -45,6 +45,8 @@ export interface Filter {
   max: number | null;
   /** La nota más baja que se quiere ver. Tampoco la filtra itch.io. */
   min: number | null;
+  /** La página de un autor: todo lo suyo. No se recuerda. */
+  author: string;
   /** Géneros y etiquetas: tiene que llevarlos todos. */
   tags: string[];
 }
@@ -193,7 +195,7 @@ export const itchApi = {
   update: (game: number) => invoke<number>("itch_update", { game }),
 };
 
-export const NONE: Filter = { tools: false, order: "", price: "", max: null, min: null, tags: [] };
+export const NONE: Filter = { tools: false, order: "", price: "", max: null, min: null, author: "", tags: [] };
 export const LINUX = ["linux"];
 
 /** Los filtros se guardan para la próxima vez. */
@@ -204,7 +206,7 @@ function saved(): { platforms: string[]; filter: Filter | null } {
     const list = (x: unknown) => (Array.isArray(x) ? x.filter((y) => typeof y === "string") : null);
     const text = (x: unknown) => (typeof x === "string" ? x : "");
     const num = (x: unknown) => (typeof x === "number" ? x : null);
-    const f = v.filter && { tools: v.filter.tools === true, order: text(v.filter.order), price: text(v.filter.price), max: num(v.filter.max), min: num(v.filter.min), tags: list(v.filter.tags) ?? [] };
+    const f = v.filter && { tools: v.filter.tools === true, order: text(v.filter.order), price: text(v.filter.price), max: num(v.filter.max), min: num(v.filter.min), author: "", tags: list(v.filter.tags) ?? [] };
     return { platforms: list(v.platforms) ?? LINUX, filter: f && (f.price || f.max !== null || f.min !== null || f.tags.length) ? f : null };
   } catch {
     return { platforms: LINUX, filter: null };
@@ -335,6 +337,12 @@ class Itch {
     this.input = this.query = "";
     this.game = null;
   }
+  /** Todo lo del autor de ese juego, para cualquier plataforma. */
+  by(game: string) {
+    const u = new URL(game);
+    // Cada autor tiene su dirección: https://autor.itch.io.
+    this.open({ author: u.hostname.endsWith(".itch.io") ? u.origin : `${u.origin}/${u.pathname.split("/")[1]}` });
+  }
   /** Cambia un filtro de lo que se está viendo. */
   set(x: Partial<Filter>) {
     this.filter = { ...(this.filter ?? NONE), ...x };
@@ -346,7 +354,7 @@ class Itch {
   }
   clear() {
     this.platforms = LINUX;
-    if (this.filter) this.filter = { ...NONE, tools: this.filter.tools, order: this.filter.order };
+    if (this.filter) this.filter = { ...NONE, tools: this.filter.tools, order: this.filter.order, author: this.filter.author };
     this.#save();
   }
   #save() {

@@ -45,6 +45,10 @@ fn fill(path: &str, values: &[(&str, String)]) -> String {
 static WAIT: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn call_with(key: &str, path: &str, body: Option<Value>) -> R<Value> {
+    call_once(key, path, body).inspect_err(|e| crate::note!("[curseforge] {path}: {e}"))
+}
+
+fn call_once(key: &str, path: &str, body: Option<Value>) -> R<Value> {
     if WAIT.hold().is_some_and(|t| t > Instant::now()) {
         return Err(Problem::status(429, path));
     }
@@ -163,6 +167,8 @@ pub struct Project {
     pub name: String,
     pub text: String,
     pub author: String,
+    /// Cada autor, con su número.
+    pub authors: Vec<Named>,
     pub logo: Option<String>,
     pub logo_full: Option<String>,
     pub downloads: u64,
@@ -185,6 +191,7 @@ fn project(v: &Value) -> Option<Project> {
         class: id(&v["classId"]).unwrap_or(0),
         text: line(&v["summary"], 400),
         author: v["authors"].as_array().into_iter().flatten().map(|a| line(&a["name"], 60)).filter(|a| !a.is_empty()).take(4).collect::<Vec<_>>().join(", "),
+        authors: v["authors"].as_array().into_iter().flatten().filter_map(named).take(4).collect(),
         logo: image(&v["logo"]["thumbnailUrl"]).or_else(|| image(&v["logo"]["url"])),
         logo_full: image(&v["logo"]["url"]),
         downloads: v["downloadCount"].as_f64().filter(|n| *n >= 0.0).unwrap_or(0.0) as u64,
@@ -203,7 +210,7 @@ pub struct Found {
     pub total: u64,
 }
 
-pub fn search(game: i64, class: Option<i64>, query: &str, sort: u32, page: u32) -> R<Found> {
+pub fn search(game: i64, class: Option<i64>, query: &str, author: Option<i64>, sort: u32, page: u32) -> R<Found> {
     let c = config::get();
     let index = u64::from(page) * u64::from(c.page_size);
     // Más allá no contesta.
@@ -218,6 +225,7 @@ pub fn search(game: i64, class: Option<i64>, query: &str, sort: u32, page: u32) 
                 ("game", game.to_string()),
                 ("class", class.map(|c| c.to_string()).unwrap_or_default()),
                 ("query", query.trim().chars().take(100).collect()),
+                ("author", author.map(|a| a.to_string()).unwrap_or_default()),
                 ("sort", s.map(|s| s.id.to_string()).unwrap_or_default()),
                 ("order", s.map(|s| s.order.clone()).unwrap_or_default()),
                 ("index", index.to_string()),
@@ -372,7 +380,7 @@ mod tests {
     #[test]
     fn direcciones() {
         let p = config::get().paths.search.clone();
-        let u = fill(&p, &[("game", "432".into()), ("class", String::new()), ("query", "a&b=ñ {game}".into()), ("sort", "2".into()), ("order", "desc".into()), ("index", "0".into()), ("size", "30".into())]);
+        let u = fill(&p, &[("game", "432".into()), ("class", String::new()), ("query", "a&b=ñ {game}".into()), ("author", String::new()), ("sort", "2".into()), ("order", "desc".into()), ("index", "0".into()), ("size", "30".into())]);
         assert_eq!(u, "/v1/mods/search?gameId=432&searchFilter=a%26b%3D%C3%B1%20%7Bgame%7D&sortField=2&sortOrder=desc&index=0&pageSize=30");
         assert_eq!(fill("/v1/mods/{mod}", &[("mod", "7".into())]), "/v1/mods/7");
     }

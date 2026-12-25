@@ -105,6 +105,9 @@ pub struct AppEntry {
     /// Grupo de la app entre fuentes (solo interno).
     #[serde(skip)]
     pub grp: Option<String>,
+    /// Quién la hace, según su ficha (solo para guardarlo en el índice).
+    #[serde(skip)]
+    pub developer: Option<String>,
     /// Media de estrellas (1-5) de ESTE paquete en ODRS y número de votos.
     #[serde(default)]
     pub rating: Option<f32>,
@@ -250,6 +253,8 @@ pub struct AppDetail {
     pub homepage: Option<String>,
     pub license: Option<String>,
     pub developer: Option<String>,
+    /// Cuántas apps suyas hay en el catálogo, contando esta.
+    pub more_by: usize,
     pub download_size: Option<u64>,
     pub installed_size: Option<u64>,
     pub installed_version: Option<String>,

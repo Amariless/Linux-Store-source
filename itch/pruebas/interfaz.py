@@ -193,6 +193,47 @@ def ratings():
     print("bien: notas")
 
 
+def authors():
+    """Al pulsar el autor de una ficha sale todo lo suyo."""
+    click("Juego Gratis", ITCH)
+    click("de Autora", ".detail")
+    see("Todo lo de autora")
+    v = cards()
+    assert {"Juego Gratis", "Juego de Pago", "Juego Subido"} <= set(v) and "Solo Windows" not in v and "Relleno 1" not in v, v
+    # Su página no dice cuáles son para adultos: se mira juego a juego.
+    s.js("await until(() => document.querySelectorAll('.view.active .cover.veil .mark').length === 1); return 1;")
+    assert s.js(VEIL, "Juego Subido"), "la portada se ve"
+    shot("autor")
+    see("más que no cumplen los filtros (Linux)")
+    click("Todos", ITCH)
+    see("Todos los juegos")
+    assert "Relleno 1" in cards()
+    print("bien: autores")
+
+
+def failures():
+    """Un tropiezo de itch.io no se nota; si sigue mal, se dice y queda apuntado."""
+    control("tropezar")
+    genre("horror")
+    assert cards() == ["Juego de Pago", "Juego en Oferta"], cards()
+    assert "no funciona ahora" not in text()
+    control("caer")
+    genre("puzles")
+    see("itch.io no funciona ahora")
+    see("Abrir la versión web")
+    shot("no-funciona")
+    log = home / ".local/state/linux-store/registro.log"
+    kept = log.read_text()
+    assert "HTTP 503" in kept and "tag-puzzle" in kept, kept[-800:]
+    click("Abrir el registro", ITCH)
+    opened(".local/state/linux-store")
+    control("arreglar")
+    click("Reintentar", ITCH)
+    see("Juego en Oferta")
+    click("Quitar filtros", ITCH)
+    print("bien: fallos")
+
+
 VEIL = """const c = [...document.querySelectorAll(".view.active .game")].find((x) => x.innerText.includes(arguments[0])); return c ? !!c.querySelector(".cover.veil") : null;"""
 
 
@@ -259,6 +300,8 @@ try:
     filtering()
     ratings()
     adults()
+    authors()
+    failures()
     # Sin cuenta solo se busca por género, y se dice.
     s.fill("header input", "Puzles")
     s.key("Enter")
@@ -453,6 +496,8 @@ try:
     click("Desinstalar", ".dialog", True)
     see("Desinstalado: Juego Gratis", 40)
     assert not list((home / ".local/share/applications").glob("linux-store-itch-*")), "queda el lanzador"
+    kept = (home / ".local/state/linux-store/registro.log").read_text()
+    assert "prueba-1" not in kept and str(home) not in kept, "el registro enseña de más"
     print("TODO BIEN")
 finally:
     fake.terminate()

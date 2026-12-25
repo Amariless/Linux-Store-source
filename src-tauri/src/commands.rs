@@ -470,7 +470,12 @@ pub async fn can_launch(state: St<'_>, source: String, id: String) -> Result<boo
 #[tauri::command]
 pub async fn app_detail(state: St<'_>, source: String, id: String) -> Result<AppDetail, String> {
     let st = state.inner().clone();
-    blocking(move || compute_detail(&st, &source, &id)).await
+    blocking(move || {
+        let mut d = compute_detail(&st, &source, &id)?;
+        d.more_by = d.developer.as_deref().map_or(0, |who| st.index.hold().count_by(who));
+        Ok(d)
+    })
+    .await
 }
 
 /// Al pasar el ratón por una tarjeta: prepara la ficha y sus capturas para
@@ -1270,7 +1275,7 @@ fn refresh_home(app: &AppHandle, st: &AppState, force: bool) {
         }
         // Sin red la portada sigue con las listas guardadas; el catálogo ya
         // avisa de que Flathub no responde.
-        Err(e) => eprintln!("[portada] {e}"),
+        Err(e) => crate::note!("[portada] {e}"),
     }
 }
 
@@ -1288,10 +1293,10 @@ fn refresh_ratings(st: &AppState, force: bool) {
             let mut ix = st.writer.hold();
             if ix.replace_ratings(&items).is_ok() {
                 ix.set_meta("fetched:odrs", &now().to_string());
-                eprintln!("[catálogo] odrs: {} valoraciones", items.len());
+                crate::note!("[catálogo] odrs: {} valoraciones", items.len());
             }
         }
-        Err(e) => eprintln!("[catálogo] odrs: {e}"),
+        Err(e) => crate::note!("[catálogo] odrs: {e}"),
     }
 }
 
@@ -1408,7 +1413,7 @@ fn refresh_all_inner(app: &AppHandle, st: &Arc<AppState>, force: bool) {
 
 /// Deja un error a la vista (Ajustes, Explorar) sin quitar lo que ya funciona.
 pub fn note_error(app: &AppHandle, st: &AppState, name: &str, e: String) {
-    eprintln!("[{name}] {e}");
+    crate::note!("[{name}] {e}");
     let mut s = st.status.hold().get(name).cloned().unwrap_or_default();
     s.error = Some(e);
     set_status(app, st, name, s);
@@ -1439,7 +1444,7 @@ fn load_source(app: &AppHandle, st: &AppState, src: &Arc<dyn Source>, stamp: Opt
             drop(w);
             // La primera vez se avisa en cuanto hay algo que enseñar.
             if total == 0 && before == 0 && apps {
-                eprintln!("[catálogo] {name}: primeras {} entradas en {:?}", batch.len(), t0.elapsed());
+                crate::note!("[catálogo] {name}: primeras {} entradas en {:?}", batch.len(), t0.elapsed());
                 set_status(app, st, name, CatalogStatus { state: "loading".into(), count: batch.len() as i64, error: None });
             }
             total += batch.len();
@@ -1463,8 +1468,8 @@ fn load_source(app: &AppHandle, st: &AppState, src: &Arc<dyn Source>, stamp: Opt
     let error = save().err();
     let count = st.index.hold().count(name);
     match &error {
-        None => eprintln!("[catálogo] {name}: {count} entradas en {:?}{}", t0.elapsed(), if changed { "" } else { " (sin cambios)" }),
-        Some(e) => eprintln!("[catálogo] {name}: {e}"),
+        None => crate::note!("[catálogo] {name}: {count} entradas en {:?}{}", t0.elapsed(), if changed { "" } else { " (sin cambios)" }),
+        Some(e) => crate::note!("[catálogo] {name}: {e}"),
     }
     set_status(app, st, name, CatalogStatus { state: if count > 0 { "ready" } else { "error" }.into(), count, error });
     changed

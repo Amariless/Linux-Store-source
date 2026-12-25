@@ -1390,5 +1390,11 @@
  "Crear": "Создать",
  "Ya hay una carpeta que se llama así.": "Папка с таким названием уже есть.",
  "Ponle un nombre a la carpeta.": "Дайте папке название.",
- "No caben más carpetas.": "Больше папок добавить нельзя."
+ "No caben más carpetas.": "Больше папок добавить нельзя.",
+ "Ver lo demás de {name}": "Посмотреть другое от {name}",
+ "Todo lo de {name}": "Всё от {name}",
+ "Abrir el registro": "Открыть журнал",
+ "Registro de fallos": "Журнал ошибок",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Если что-то не сработает, здесь будет записано, что и когда. Журнал не покидает этот компьютер и не хранит ключи.",
+ "Abrir la carpeta del registro": "Открыть папку журнала"
 }

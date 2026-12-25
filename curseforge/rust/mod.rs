@@ -121,9 +121,9 @@ pub async fn cf_classes(state: St<'_>, game: i64) -> R<Vec<api::Named>> {
 }
 
 #[tauri::command]
-pub async fn cf_search(state: St<'_>, game: i64, class: Option<i64>, query: String, sort: u32, page: u32) -> R<api::Found> {
+pub async fn cf_search(state: St<'_>, game: i64, class: Option<i64>, query: String, author: Option<i64>, sort: u32, page: u32) -> R<api::Found> {
     online(&state, move |st| {
-        let f = api::search(game, class, &query, sort, page)?;
+        let f = api::search(game, class, &query, author, sort, page)?;
         allow(st, f.items.iter().filter_map(|i| i.logo.clone()));
         Ok(f)
     })
@@ -572,10 +572,10 @@ mod tests {
         assert_eq!(std::fs::metadata(crate::paths::config_dir().join("curseforge.clave")).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(api::games().unwrap().len(), 2);
         assert_eq!(api::classes(432).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), [6, 12]);
-        let l = api::search(432, Some(6), "", 2, 0).unwrap();
+        let l = api::search(432, Some(6), "", None, 2, 0).unwrap();
         assert!(l.items.len() == 30 && l.more && l.total == 65);
-        assert!(!api::search(432, Some(6), "", 2, 2).unwrap().more);
-        assert_eq!(api::search(432, None, "prueba & más", 2, 0).unwrap().items.len(), 1);
+        assert!(!api::search(432, Some(6), "", None, 2, 2).unwrap().more);
+        assert_eq!(api::search(432, None, "prueba & más", None, 2, 0).unwrap().items.len(), 1);
 
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let mc = home.join(".minecraft");
@@ -643,7 +643,7 @@ mod tests {
         for (how, want) in [("romper", Kind::Format), ("vacio", Kind::Format), ("cortar", Kind::Format), ("html", Kind::Format), ("tipos", Kind::Format), ("gigante", Kind::Format), ("redirigir", Kind::Format), ("500", Kind::Server), ("403", Kind::Key), ("colgar", Kind::Net), ("cerrar", Kind::Net)] {
             hit(how);
             let t = Instant::now();
-            let ask: [fn() -> R<()>; 4] = [|| api::games().map(|_| ()), || api::search(432, None, "", 2, 0).map(|_| ()), || api::get(1).map(|_| ()), || check_updates().map(|_| ())];
+            let ask: [fn() -> R<()>; 4] = [|| api::games().map(|_| ()), || api::search(432, None, "", None, 2, 0).map(|_| ()), || api::get(1).map(|_| ()), || check_updates().map(|_| ())];
             for r in ask {
                 let k = r().unwrap_err().kind;
                 assert!(k == want || how == "cortar" && k == Kind::Net, "{how}: {k:?}");

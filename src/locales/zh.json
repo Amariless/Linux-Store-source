@@ -1275,5 +1275,11 @@
  "Crear": "创建",
  "Ya hay una carpeta que se llama así.": "已有同名文件夹。",
  "Ponle un nombre a la carpeta.": "请为文件夹命名。",
- "No caben más carpetas.": "无法再添加文件夹。"
+ "No caben más carpetas.": "无法再添加文件夹。",
+ "Ver lo demás de {name}": "查看 {name} 的其他作品",
+ "Todo lo de {name}": "{name} 的全部作品",
+ "Abrir el registro": "打开日志",
+ "Registro de fallos": "错误日志",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "如果出现故障，这里会记录原因和时间。日志不会离开这台电脑，也不会保存密钥。",
+ "Abrir la carpeta del registro": "打开日志文件夹"
 }

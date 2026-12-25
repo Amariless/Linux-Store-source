@@ -115,11 +115,12 @@
     }
   }
   const f = $derived(itch.filter ?? NONE);
+  const authorName = (u: string) => new URL(u).hostname.match(/^(.+)\.itch\.io$/)?.[1] ?? u.slice(u.lastIndexOf("/") + 1);
   /** Lo que se le pide a itch.io. Sin cuenta, lo buscado es una etiqueta más. */
   const ask = $derived(asTag ? { ...f, tags: [...new Set([...f.tags, asTag])] } : f);
   /** itch.io ya filtra sus listas, menos por precio máximo; lo que viene de tu
    *  cuenta, no. En la biblioteca el precio da igual. */
-  const own = $derived(!!itch.query && !!user);
+  const own = $derived((!!itch.query && !!user) || !!f.author);
   const shown = $derived((items ?? []).filter((i) => (itch.library ? onPlatform(i, itch.platforms) : (!own || (onPlatform(i, itch.platforms) && atPrice(i, f.price))) && underMax(i, f.max) && overMin(i, f.min))).filter((i) => itch.adult.mode !== "hide" || itch.veil(i.url, i.adult) !== "adult"));
   /** Los que no salen por ser para adultos, que se dicen aparte. */
   const adults = $derived(itch.adult.mode === "hide" ? (items ?? []).filter((i) => itch.veil(i.url, i.adult) === "adult").length : 0);
@@ -214,6 +215,8 @@
       ? t("Tu biblioteca")
       : itch.query
         ? t("Resultados en itch.io")
+        : f.author
+          ? t("Todo lo de {name}", { name: authorName(f.author) })
           : f.tags.length
             ? f.tags.map(tagName).join(" + ")
             : f.tools
@@ -268,9 +271,9 @@
     <div class="cats">
       <div class="chips">
       {#if !f.tools}<button class="chip" class:on={!listing} aria-pressed={!listing} onclick={() => itch.open(null)}><Icon name="compass" size={16} />{t("Destacados")}</button>{/if}
-      <button class="chip" class:on={listing} aria-pressed={listing} onclick={() => (itch.query || itch.library ? itch.open({ ...f }) : !listing && itch.set({}))}><Icon name="grid" size={16} />{t("Todos")}</button>
+      <button class="chip" class:on={listing} aria-pressed={listing} onclick={() => (itch.query || itch.library || f.author ? itch.open({ ...f, author: "" }) : !listing && itch.set({}))}><Icon name="grid" size={16} />{t("Todos")}</button>
       </div>
-      <Filters />
+      <Filters tags={!f.author} order={!f.author} />
     </div>
   {/if}
 

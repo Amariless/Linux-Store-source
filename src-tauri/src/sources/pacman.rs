@@ -360,7 +360,7 @@ impl Source for Pacman {
                 });
             });
             if let Err(e) = res {
-                eprintln!("[pacman] {repo}: {e}");
+                crate::note!("[pacman] {repo}: {e}");
             }
         }
         let asmap = system_appstream(|_| true);

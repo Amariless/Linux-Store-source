@@ -145,6 +145,13 @@ try:
     see("Biblioteca común")
     assert not app.js("return document.querySelectorAll('.detail script, .detail img[src*=example]').length;"), "cuela lo de la descripción"
     shot("ficha")
+    # Cada autor lleva a lo suyo, no a lo de los demás.
+    click("Otra persona", ".detail")
+    see("Todo lo de Otra persona")
+    app.js("await until(() => document.querySelectorAll('.view.active .mod').length === 2); return 1;")
+    shot("autor")
+    click("Mod de prueba", VIEW)
+    see("Descripción larga del mod 1.")
     click("Descargar prueba-1.0", ".detail")
     see("La carpeta del juego")
     see("Nunca se cambia ni se borra un archivo")

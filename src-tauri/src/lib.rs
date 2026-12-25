@@ -25,6 +25,7 @@ pub mod http;
 pub mod itch;
 pub mod index;
 pub mod jobs;
+pub mod journal;
 pub mod keep;
 pub mod appimage;
 pub mod launch;
@@ -124,9 +125,10 @@ pub fn safe_render() -> bool {
 
 pub fn run() {
     settings::first_run();
+    journal::watch();
     webkit_workarounds();
     let distro = distro::detect();
-    eprintln!("[linux-store] {} (familia {:?}), escritorio «{}»", distro.name, distro.family, distro.desktop);
+    crate::note!("[linux-store] {} (familia {:?}), escritorio «{}»", distro.name, distro.family, distro.desktop);
 
     // El estado se crea en setup (necesita el AppHandle para emitir eventos);
     // el protocolo media:// lo consulta a través de esta celda.
@@ -263,7 +265,7 @@ pub fn run() {
                 itch::web::prune();
                 let (n, left) = media::prune(400 * 1024 * 1024, 90);
                 if n > 0 {
-                    eprintln!("[caché] {n} imágenes borradas; quedan {} MB", left / 1024 / 1024);
+                    crate::note!("[caché] {n} imágenes borradas; quedan {} MB", left / 1024 / 1024);
                 }
             });
 
@@ -353,6 +355,8 @@ pub fn run() {
             wishlist::wish_add,
             wishlist::wish_remove,
             wishlist::wish_check,
+            journal::note_ui,
+            journal::open_journal,
             wishlist::wish_folders,
             wishlist::wish_folder,
             wishlist::wish_move,

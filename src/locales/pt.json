@@ -1275,5 +1275,11 @@
  "Crear": "Criar",
  "Ya hay una carpeta que se llama así.": "Já existe uma pasta com esse nome.",
  "Ponle un nombre a la carpeta.": "Dê um nome à pasta.",
- "No caben más carpetas.": "Não cabem mais pastas."
+ "No caben más carpetas.": "Não cabem mais pastas.",
+ "Ver lo demás de {name}": "Ver mais de {name}",
+ "Todo lo de {name}": "Tudo de {name}",
+ "Abrir el registro": "Abrir o registro",
+ "Registro de fallos": "Registro de falhas",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Se algo falhar, aqui fica anotado o que foi e quando. Não sai deste computador nem guarda chaves.",
+ "Abrir la carpeta del registro": "Abrir a pasta do registro"
 }

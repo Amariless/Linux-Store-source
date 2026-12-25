@@ -47,7 +47,16 @@ pub fn is_page(url: &str) -> bool {
 }
 
 fn get(url: &str) -> Result<String, Problem> {
-    let r = ask(url, None)?;
+    // Un tropiezo suyo (5xx, o que pida ir más despacio) suele durar un momento.
+    let mut r = ask(url, None);
+    for wait in [1200, 3000] {
+        if !matches!(&r, Err(e) if e.kind == Kind::Server) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        r = ask(url, None);
+    }
+    let r = r?;
     // Algunos géneros tienen otra dirección («genre-» en vez de «tag-») e itch.io
     // redirige a ella sin el número de página: siempre saldría la primera.
     let to = r.get_url().to_string();
@@ -69,6 +78,10 @@ fn read_all(r: ureq::Response, url: &str) -> Result<String, Problem> {
 
 /// `key`: la de la sesión, solo para la API.
 fn ask(url: &str, key: Option<&str>) -> Result<ureq::Response, Problem> {
+    ask_once(url, key).inspect_err(|e| crate::note!("[itch.io] {url}: {e}"))
+}
+
+fn ask_once(url: &str, key: Option<&str>) -> Result<ureq::Response, Problem> {
     if !is_page(url) {
         return Err(Problem::format(url));
     }
@@ -165,6 +178,8 @@ pub struct Filter {
     pub tags: Vec<String>,
     /// Vale cualquiera de ellas; ninguna es todas.
     pub platforms: Vec<String>,
+    /// La página de un autor: todo lo suyo, sin los demás filtros.
+    pub author: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -331,7 +346,19 @@ fn parse_rss(xml: &str) -> Option<Vec<Item>> {
     (!out.is_empty() || !xml.contains("<item")).then_some(out)
 }
 
+/// Todo lo de un autor: su página de itch.io. No dice cuáles son para adultos.
+fn of_author(url: &str) -> Result<List, Problem> {
+    let url = page_url(url).ok_or_else(|| Problem::format(url))?;
+    let (mut items, stale) = fetch(&url, LIST_TTL, parse_cells)?;
+    learn(items.iter().filter_map(|i| Some((i.url.clone(), Facts { rating: Some(i.rating?), ..Default::default() }))));
+    known(&mut items);
+    Ok(List { items, more: false, stale })
+}
+
 pub fn list(f: &Filter, page: u32) -> Result<List, Problem> {
+    if !f.author.is_empty() {
+        return of_author(&f.author);
+    }
     let urls: Vec<_> = wanted(config::get(), f).into_iter().map(|p| (list_url(config::get(), f, p.map(|p| p.1.as_str()), page), p.map(|p| p.0.as_str()))).collect();
     let all: Vec<_> = std::thread::scope(|s| {
         let t: Vec<_> = urls.iter().map(|(u, p)| s.spawn(|| one_list(u, *p))).collect();

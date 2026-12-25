@@ -126,6 +126,7 @@ scripts/benchmark.py path/to/linux-store
 
 ## Local data
 
+- `~/.local/state/linux-store/registro.log`: what failed and when, without keys. At most 1 MB, and never sent anywhere.
 - `~/.cache/linux-store/index.sqlite`: the catalog. Only a cache; safe to delete.
 - `~/.cache/linux-store/media/`: icons and screenshots, at most 400 MB, and anything unused for 90 days is removed.
 - `~/.config/linux-store/settings.json`: preferences.

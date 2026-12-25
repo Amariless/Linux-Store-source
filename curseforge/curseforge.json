@@ -9,7 +9,7 @@
   "paths": {
     "games": "/v1/games?index={index}&pageSize=50",
     "categories": "/v1/categories?gameId={game}",
-    "search": "/v1/mods/search?gameId={game}&classId={class}&searchFilter={query}&sortField={sort}&sortOrder={order}&index={index}&pageSize={size}",
+    "search": "/v1/mods/search?gameId={game}&classId={class}&searchFilter={query}&authorId={author}&sortField={sort}&sortOrder={order}&index={index}&pageSize={size}",
     "mod": "/v1/mods/{mod}",
     "description": "/v1/mods/{mod}/description",
     "files": "/v1/mods/{mod}/files?index={index}&pageSize={size}",

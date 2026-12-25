@@ -6,6 +6,7 @@
   import { dragScroll, glideTo } from "../lib/scroll";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import By from "./By.svelte";
   import Enlarge from "./Enlarge.svelte";
   import Heart from "./Heart.svelte";
   import Icon from "./Icon.svelte";
@@ -151,7 +152,7 @@
             {#if store.reviews && d.entry.rating && d.entry.rating_n}
               <span class="rating" title={tn(d.entry.rating_n, "{n} voto en ODRS para este paquete", "{n} votos en ODRS para este paquete")}><Stars value={d.entry.rating} />{d.entry.rating.toFixed(1)}</span>
             {/if}
-            {#if d.developer}<span class="muted small selectable">{d.developer}</span>{/if}
+            {#if d.developer}{@const who = d.developer}<span class="small"><By name={who} plain onclick={d.more_by > 1 ? () => store.searchBy(who) : undefined} /></span>{/if}
           </div>
         </div>
         <div class="actions">

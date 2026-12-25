@@ -292,6 +292,9 @@ fn run_job(id: u64, job: &Job, emit: &Emit, pid: &AtomicU32, interrupted: &Atomi
             emit(&state.borrow_mut().event(id, job, "running", Some(rest), None));
         }
         let fail = |s: &str, e: String| {
+            if s == "failed" {
+                crate::note!("[{}] {}: {e}", job.source.kind().as_str(), job.name);
+            }
             emit(&state.borrow_mut().event(id, job, s, None, Some(e)));
             false
         };

@@ -201,6 +201,7 @@ fn entry(i: Item, cat: Option<&str>) -> AppEntry {
     };
     AppEntry {
         source: "snap".into(),
+        developer: extra.developer.clone(),
         name: if i.title.is_empty() { i.name.clone() } else { i.title },
         keywords: format!("{} {}", i.name, i.publisher.username),
         id: i.name,
@@ -301,6 +302,10 @@ impl Source for Snap {
     }
 
     fn search_online(&self, query: &str) -> Option<Result<Vec<AppEntry>, String>> {
+        // Por autor no se le puede preguntar.
+        if query.starts_with(crate::index::BY) {
+            return None;
+        }
         let q: String = query.trim().chars().take(80).collect();
         Some(get::<Vec<Item>>(&format!("find?q={}&scope=wide", encode(&q)), 20).map(|l| l.into_iter().filter(offered).map(|i| entry(i, None)).collect()))
     }

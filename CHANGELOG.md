@@ -9,6 +9,9 @@
 - itch.io: a "See all games" button at the end of the tab.
 - Wishlist folders: group anything you saved, from any store, in folders of your own.
 - GitHub: the warning about unsigned projects goes away while you only list signed ones.
+- Click an author's name to see everything else they have in that store: apps from your distribution, Flathub and elementary, GitHub projects, itch.io games and CurseForge mods.
+- itch.io: when the site fails for a moment, the app tries again on its own before showing an error.
+- Error log: what failed and when is kept in a small file on your computer, without keys or your user folder. Error messages and Settings have a button that opens its folder.
 
 ## 1.5.0
 

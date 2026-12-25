@@ -126,7 +126,7 @@ impl Elementary {
         if all.is_empty() {
             match self.ask(&["remote-ls", "-a", "--columns=ref,download-size,installed-size", ELEMENTARY.name]) {
                 Ok(t) => *all = sizes(&t),
-                Err(e) => eprintln!("[elementary] {e}"),
+                Err(e) => crate::note!("[elementary] {e}"),
             }
         }
         all.get(id).cloned().unwrap_or_default()

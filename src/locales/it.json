@@ -1275,5 +1275,11 @@
  "Crear": "Crea",
  "Ya hay una carpeta que se llama así.": "Esiste già una cartella con questo nome.",
  "Ponle un nombre a la carpeta.": "Dai un nome alla cartella.",
- "No caben más carpetas.": "Non si possono aggiungere altre cartelle."
+ "No caben más carpetas.": "Non si possono aggiungere altre cartelle.",
+ "Ver lo demás de {name}": "Vedi il resto di {name}",
+ "Todo lo de {name}": "Tutto di {name}",
+ "Abrir el registro": "Apri il registro",
+ "Registro de fallos": "Registro degli errori",
+ "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Se qualcosa non va, qui resta annotato che cosa è successo e quando. Non esce da questo computer e non conserva chiavi.",
+ "Abrir la carpeta del registro": "Apri la cartella del registro"
 }
