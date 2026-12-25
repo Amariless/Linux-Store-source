@@ -1,11 +1,12 @@
 <script lang="ts">
   import { fade, fly } from "svelte/transition";
   import { i18n, t, tk, tn } from "../../src/lib/i18n.svelte";
-  import { mediaUrl } from "../../src/lib/api";
+  import { coverShot, mediaUrl } from "../../src/lib/api";
   import { bytes, date } from "../../src/lib/format";
   import { dragScroll } from "../../src/lib/scroll";
   import { store } from "../../src/lib/store.svelte";
   import AppIcon from "../../src/components/AppIcon.svelte";
+  import Enlarge from "../../src/components/Enlarge.svelte";
   import Heart from "../../src/components/Heart.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Lightbox from "../../src/components/Lightbox.svelte";
@@ -55,10 +56,12 @@
   /** Lo último estable que se puede descargar; si no hay, lo último. */
   const best = $derived(p?.open ? (files.find((f) => f.open && f.release === 1) ?? files.find((f) => f.open)) : undefined);
   const shots = $derived((p?.shots ?? []).map(([thumb, full]) => ({ thumb, full, w: 0, h: 0 })));
+  /** Lo que se ve en grande: el logotipo y, detrás, las capturas. */
+  const views = $derived([...(p?.logo ? [coverShot(t("Icono de {name}", { name: p.name }), p.logo, p.logo_full)] : []), ...shots]);
   const RELEASE: Record<number, string> = { 2: tk("Beta"), 3: tk("Alfa") };
   const get = (file: File) => page && (cf.installing = { page, file });
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape" && store.tab === "curseforge" && !store.detail && !store.settingsOpen && shot === null && !cf.installing && !(e.target as HTMLElement)?.closest("input, select")) store.closeMod();
+    if (e.key === "Escape" && store.tab === "curseforge" && !store.detail && !store.settingsOpen && !cf.installing && !(e.target as HTMLElement)?.closest("input, select")) store.closeMod();
   }
 </script>
 
@@ -74,7 +77,7 @@
       <div class="skeleton" style="height:220px;margin-top:24px"></div>
     {:else}
       <div class="header">
-        <AppIcon src={p.logo} name={p.name} size={84} />
+        <Enlarge label={t("Ampliar el icono")} off={!mediaUrl(p.logo)} onclick={() => (shot = 0)}><AppIcon src={p.logo} name={p.name} size={84} /></Enlarge>
         <div class="titles">
           <h1 class="selectable">{p.name}</h1>
           <p class="muted selectable">{t("de {owner}", { owner: p.author })} · {tn(p.downloads, "{n} descarga", "{n} descargas", { n: p.downloads.toLocaleString(i18n.locale) })}{p.updated ? ` · ${date(p.updated)}` : ""}</p>
@@ -96,7 +99,7 @@
 
       {#if shots.length}
         <div class="shots" use:dragScroll>
-          {#each shots as x, i (x.thumb)}<button aria-label={t("Ver captura {n}", { n: i + 1 })} onclick={() => (shot = i)}><img src={mediaUrl(x.thumb)} alt="" loading="lazy" draggable="false" onerror={(e) => ((e.currentTarget as HTMLElement).parentElement!.hidden = true)} /></button>{/each}
+          {#each shots as x, i (x.thumb)}<button aria-label={t("Ver captura {n}", { n: i + 1 })} onclick={() => (shot = views.length - shots.length + i)}><img src={mediaUrl(x.thumb)} alt="" loading="lazy" draggable="false" onerror={(e) => ((e.currentTarget as HTMLElement).parentElement!.hidden = true)} /></button>{/each}
         </div>
       {/if}
 
@@ -126,7 +129,7 @@
   </div>
 </div>
 
-{#if shot !== null}<Lightbox {shots} start={shot} onclose={() => (shot = null)} />{/if}
+{#if shot !== null}<Lightbox shots={views} start={shot} onclose={() => (shot = null)} />{/if}
 
 <style>
   .detail {

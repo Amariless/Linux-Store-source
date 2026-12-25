@@ -302,6 +302,13 @@ pub fn pick_shots(app: &Value) -> Vec<Shot> {
     out
 }
 
+/// El icono más grande de Flathub (suele haber uno al doble de tamaño).
+fn big_icon(app: &Value) -> Option<String> {
+    let n = |v: &Value, k: &str| v[k].as_u64().unwrap_or(1).clamp(1, 4096);
+    let icons = app.get("icons")?.as_array()?.iter();
+    icons.filter(|i| http::host_allowed(i["url"].as_str().unwrap_or(""), http::API_HOSTS)).max_by_key(|i| n(i, "width") * n(i, "scale")).and_then(|i| i["url"].as_str()).map(String::from)
+}
+
 /// `?locale=es`: Flathub devuelve nombre, resumen y descripción traducidos
 /// cuando los hay (y en inglés si no).
 fn locale_query() -> String {
@@ -679,6 +686,7 @@ impl Source for Flatpak {
             e.version = version;
         }
         Ok(AppDetail {
+            icon_big: big_icon(&app),
             source_label: SourceKind::Flatpak.label(),
             description: html_to_paragraphs(&s(&app, "description")),
             screenshots: shots,

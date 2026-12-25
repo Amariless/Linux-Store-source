@@ -2,10 +2,11 @@
   import { untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { i18n, t, tn } from "../../src/lib/i18n.svelte";
-  import { mediaUrl, type GhLink } from "../../src/lib/api";
+  import { coverShot, mediaUrl, type GhLink } from "../../src/lib/api";
   import { bytes } from "../../src/lib/format";
   import { dragScroll, glideTo } from "../../src/lib/scroll";
   import { store } from "../../src/lib/store.svelte";
+  import Enlarge from "../../src/components/Enlarge.svelte";
   import Heart from "../../src/components/Heart.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Lightbox from "../../src/components/Lightbox.svelte";
@@ -35,6 +36,8 @@
   const job = $derived(store.busy[`itch:${game?.id ?? p?.id}`]);
   const upd = $derived(itch.updates.find((u) => u.id === game?.id));
   const shots = $derived((p?.shots ?? []).map(([thumb, full]) => ({ thumb, full, w: 0, h: 0 })));
+  /** Lo que se ve en grande: la portada y, detrás, las capturas. */
+  const views = $derived([...(p?.cover && !noCover ? [coverShot(t("Portada de {name}", { name: p.title }), p.cover, p.cover_full)] : []), ...shots]);
   // Las capturas se pasan arrastrando o con las flechas, que solo salen hacia
   // donde queda algo.
   let strip = $state<HTMLDivElement>();
@@ -98,7 +101,7 @@
   }
   const close = () => store.closeGame();
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape" && store.tab === "itch" && !store.detail && !store.settingsOpen && shot === null && !itch.setup && !itch.options && !itch.removing && !(e.target as HTMLElement)?.closest("input, select")) close();
+    if (e.key === "Escape" && store.tab === "itch" && !store.detail && !store.settingsOpen && !itch.setup && !itch.options && !itch.removing && !(e.target as HTMLElement)?.closest("input, select")) close();
   }
 </script>
 
@@ -127,7 +130,7 @@
       <div class="skeleton" style="height:220px;margin-top:24px"></div>
     {:else}
       <div class="header">
-        {#if mediaUrl(p.cover) && !noCover}<img class="cover" src={mediaUrl(p.cover)} alt="" draggable="false" onerror={() => (noCover = true)} />{/if}
+        {#if mediaUrl(p.cover) && !noCover}<Enlarge label={t("Ampliar la portada")} radius="16px" onclick={() => (shot = 0)}><img class="cover" src={mediaUrl(p.cover)} alt="" draggable="false" onerror={() => (noCover = true)} /></Enlarge>{/if}
         <div class="titles">
           <h1 class="selectable">{p.title}</h1>
           <p class="muted">{t("de {owner}", { owner: p.author })}</p>
@@ -179,7 +182,7 @@
       {#if shots.length}
         <div class="carousel">
         <div class="shots" use:dragScroll bind:this={strip} bind:clientWidth={width} onscroll={measure}>
-          {#each shots as x, i (x.thumb)}<button aria-label={t("Ver captura {n}", { n: i + 1 })} onclick={() => (shot = i)}><img src={mediaUrl(x.thumb)} alt="" loading="lazy" draggable="false" onload={measure} onerror={(e) => ((e.currentTarget as HTMLElement).parentElement!.hidden = true)} /></button>{/each}
+          {#each shots as x, i (x.thumb)}<button aria-label={t("Ver captura {n}", { n: i + 1 })} onclick={() => (shot = views.length - shots.length + i)}><img src={mediaUrl(x.thumb)} alt="" loading="lazy" draggable="false" onload={measure} onerror={(e) => ((e.currentTarget as HTMLElement).parentElement!.hidden = true)} /></button>{/each}
         </div>
         {#if !at.start}<button class="icon-btn prev" aria-label={t("Capturas anteriores")} onclick={() => slide(-1)}><Icon name="back" size={20} /></button>{/if}
         {#if !at.end}<button class="icon-btn next" aria-label={t("Capturas siguientes")} onclick={() => slide(1)}><Icon name="back" size={20} /></button>{/if}
@@ -212,7 +215,7 @@
   </div>
 </div>
 
-{#if shot !== null}<Lightbox {shots} start={shot} onclose={() => (shot = null)} />{/if}
+{#if shot !== null}<Lightbox shots={views} start={shot} onclose={() => (shot = null)} />{/if}
 
 <style>
   .detail {
@@ -237,7 +240,7 @@
     align-items: center;
   }
   .cover {
-    flex: none;
+    display: block;
     width: 176px;
     height: 140px;
     border-radius: 16px;

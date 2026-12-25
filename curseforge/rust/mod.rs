@@ -55,7 +55,7 @@ fn allow(st: &AppState, urls: impl Iterator<Item = String>) {
 }
 
 fn pictures(p: &api::Project) -> impl Iterator<Item = String> + '_ {
-    p.logo.iter().cloned().chain(p.shots.iter().flatten().cloned())
+    p.logo.iter().chain(&p.logo_full).cloned().chain(p.shots.iter().flatten().cloned())
 }
 
 // ---------- Activar ----------

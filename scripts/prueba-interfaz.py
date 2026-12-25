@@ -4,7 +4,7 @@ deseados (con cada tienda, sin conexión y tras cerrar la app) y ampliar la
 portada. Pantalla invisible, carpeta personal de prueba y un itch.io de mentira:
 no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|deseados]]
 """
 import json
 import os
@@ -12,7 +12,7 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from pasos import Lab, Steps, fake_itch  # noqa: E402
+from pasos import Lab, Steps, fake_itch, keep_pictures  # noqa: E402
 
 lab = Lab(False)
 lab.new_home()
@@ -90,9 +90,72 @@ def wishes():
     print("bien: sin conexión,", pics, "iconos")
 
 
+IMG = "https://img.itch.zone/prueba"
+# Qué imagen se ve en el visor: la de la app, de qué tamaño y con qué nombre.
+SHOWN = """const l = document.querySelector(".lightbox"); if (!l) return null;
+await until(() => [...l.querySelectorAll(".full.show")].length); await new Promise((r) => setTimeout(r, 450));
+const at = [...l.querySelectorAll(".dot")].findIndex((d) => d.classList.contains("on"));
+const i = l.querySelectorAll(".slide")[Math.max(at, 0)].querySelector(".full"); const b = i.getBoundingClientRect();
+return { alt: i.alt, w: i.naturalWidth, shown: Math.round(b.width), right: Math.round(b.right), bottom: Math.round(b.bottom), n: l.querySelectorAll(".slide").length, vw: innerWidth, vh: innerHeight };"""
+
+
+def viewer(name, big, n):
+    """El visor está abierto con la portada, a la mayor resolución que hay y sin
+    salirse; Escape cierra solo el visor."""
+    v = s.js(SHOWN)
+    assert v and name in v["alt"] and v["w"] >= big and v["n"] >= n, v
+    assert v["right"] <= v["vw"] and v["bottom"] <= v["vh"], v
+    s.shot(f"ampliada-{name.lower().replace(' ', '-')}")
+    print("bien: ampliada", v)
+
+
+def closed():
+    s.key("Escape")
+    s.js("await until(() => !document.querySelector('.lightbox')); return 1;")
+    assert s.js("return !!document.querySelector('.detail h1');"), "Escape también cierra la ficha"
+    print("bien: Escape cierra solo el visor")
+
+
+def covers():
+    """Ampliar la portada o el icono, en cada tienda."""
+    s.click("itch.io", ".tabs")
+    s.js("await until(() => document.querySelector('.view.active .game')); return 1;")
+    s.click("Juego de Pago", ".view.active")
+    s.see("Hay que comprarlo.")
+    # Las capturas se cierran con Escape sin salir de la ficha.
+    s.click("Ver captura 1", ".detail")
+    s.js("await until(() => document.querySelector('.lightbox')); return 1;")
+    closed()
+    s.click("Ampliar la portada", ".detail")
+    viewer("Juego de Pago", 1260, 3)
+    s.key("ArrowRight")
+    assert "2 de 3" in s.js(SHOWN)["alt"], s.js(SHOWN)
+    s.key("ArrowLeft")
+    assert "Juego de Pago" in s.js(SHOWN)["alt"]
+    closed()
+    s.click("Volver", ".detail")
+    s.click("Explorar", ".tabs")
+    s.js("await until(() => document.querySelector('.home .app-card')); document.querySelector('.home .app-card').click(); await until(() => document.querySelector('.detail h1')); return 1;")
+    name = s.js("return document.querySelector('.detail h1').innerText;")
+    s.click("Ampliar el icono", ".detail")
+    viewer(name, 128, 1)
+    closed()
+    s.click("Volver", ".detail")
+    s.click("GitHub", ".tabs")
+    s.js("await until(() => document.querySelector('.view.active .repo')); document.querySelector('.view.active .repo').click(); await until(() => document.querySelector('.detail h1')); return 1;")
+    name = s.js("return document.querySelector('.detail h1').innerText;")
+    s.click("Ampliar el icono", ".detail")
+    viewer(name, 64, 1)
+    closed()
+    s.click("Volver", ".detail")
+
+
+PARTS = {"portadas": covers, "deseados": wishes}
+keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600)})
 try:
     s.open()
-    wishes()
+    for k in sys.argv[3:] or PARTS:
+        PARTS[k]()
     print("TODO BIEN")
 finally:
     fake.terminate()

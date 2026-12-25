@@ -237,6 +237,8 @@ pub struct Payment {
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct AppDetail {
     pub entry: AppEntry,
+    /// El icono a la mayor resolución que hay.
+    pub icon_big: Option<String>,
     pub source_label: String,
     /// Párrafos de texto plano (nunca HTML: el frontend lo pinta como texto).
     pub description: Vec<String>,

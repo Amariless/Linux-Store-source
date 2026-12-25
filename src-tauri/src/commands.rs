@@ -396,6 +396,7 @@ fn compute_detail(st: &AppState, source: &str, id: &str) -> Result<AppDetail, St
                 if used {
                     d.borrowed_from = Some("Flathub".into());
                 }
+                d.icon_big = fd.icon_big;
                 d.homepage = d.homepage.or(fd.homepage);
                 d.developer = d.developer.or(fd.developer);
             }
@@ -408,8 +409,14 @@ fn compute_detail(st: &AppState, source: &str, id: &str) -> Result<AppDetail, St
     } else {
         src.trust()
     };
+    // Lo instalado suele traer su icono más grande que el del catálogo.
+    if d.entry.installed {
+        let names = [d.entry.appstream_id.as_deref(), Some(id)].into_iter().flatten().map(|n| n.trim_end_matches(".desktop"));
+        d.icon_big = names.filter_map(crate::desktop::icon_path).find(|p| ["/scalable/", "/512x512/", "/256x256/"].iter().any(|s| p.contains(s))).or(d.icon_big);
+    }
     {
         let mut allow = st.allowed_media.hold();
+        allow.extend(d.icon_big.iter().filter(|i| i.starts_with("https://")).cloned());
         for s in &d.screenshots {
             allow.insert(s.thumb.clone());
             allow.insert(s.full.clone());

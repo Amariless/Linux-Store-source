@@ -30,6 +30,8 @@ export interface Project extends Named {
   text: string;
   author: string;
   logo: string | null;
+  /** El logotipo a su tamaño original. */
+  logo_full: string | null;
   downloads: number;
   updated: string;
   url: string;

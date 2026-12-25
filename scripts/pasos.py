@@ -2,12 +2,15 @@
 programa en la pantalla invisible de benchmark.py, con una carpeta personal de
 prueba, y pulsa, lee y hace capturas. Lo usa scripts/prueba-interfaz.py."""
 import base64
+import hashlib
 import json
 import pathlib
+import struct
 import subprocess
 import sys
 import time
 import urllib.request
+import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -85,6 +88,21 @@ class Steps:
 
     def fill(self, selector, value):
         self.js("""const i = document.querySelector(arguments[0]); i.focus(); i.value = arguments[1]; for (const e of ["input", "change"]) i.dispatchEvent(new Event(e, { bubbles: true })); await new Promise((r) => setTimeout(r, 350)); return 1;""", selector, value)
+
+
+def picture(w, h, color):
+    """Un PNG liso."""
+    chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))  # noqa: E731
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress((b"\0" + bytes(color) * w) * h)) + chunk(b"IEND", b"")
+
+
+def keep_pictures(lab, urls):
+    """Deja en la caché de la app imágenes de {dirección: (ancho, alto)}, como
+    si ya las hubiera bajado."""
+    d = pathlib.Path(lab.env["HOME"]) / ".cache/linux-store/media"
+    d.mkdir(parents=True, exist_ok=True)
+    for n, (u, (w, h)) in enumerate(urls.items()):
+        (d / hashlib.sha1(u.encode()).hexdigest()).write_bytes(picture(w, h, (60 + n * 37 % 160, 90 + n * 61 % 140, 200 - n * 29 % 150)))
 
 
 def fake_browser(lab):

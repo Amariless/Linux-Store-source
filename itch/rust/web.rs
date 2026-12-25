@@ -371,6 +371,8 @@ pub struct Page {
     pub author: String,
     pub author_url: Option<String>,
     pub cover: Option<String>,
+    /// La portada a su tamaño original.
+    pub cover_full: Option<String>,
     pub price: Option<String>,
     /// Con rebaja: el precio de antes y el tanto por ciento.
     pub full: Option<String>,
@@ -466,10 +468,15 @@ const FACTS: &[(&str, &str)] = &[
     ("License", tk!("Licencia")),
 ];
 
+/// La portada en grande: la que la página da para compartirla.
+fn big_cover(html: &str) -> Option<String> {
+    let tag = html.split("<meta ").skip(1).map(|t| t.split('>').next().unwrap_or("")).find(|t| t.contains("og:image\""))?;
+    image(&attr(tag, "content")?)
+}
+
 /// Lo básico de la ficha, sacado de la página si data.json ya no está.
 fn parse_basic(html: &str, url: &str) -> Option<Page> {
     let m = &config::get().marks;
-    let meta = |name: &str| html.split("<meta ").skip(1).map(|t| t.split('>').next().unwrap_or("")).find(|t| t.contains(name)).and_then(|t| attr(t, "content"));
     let id = html.split_once(m.id.as_str())?.1.split('"').next()?.parse().ok().filter(|i: &i64| *i > 0)?;
     let title = after(html, "<title")?;
     let shots = html.split(m.shot.as_str()).skip(1).filter_map(|t| image(&attr(t, "src")?)).take(30).map(|u| (u.clone(), u)).collect();
@@ -483,7 +490,7 @@ fn parse_basic(html: &str, url: &str) -> Option<Page> {
         title: title.rsplit_once(" by ").map_or(title.clone(), |t| t.0.to_string()),
         author: title.rsplit_once(" by ").map_or_else(|| author_of(url), |t| t.1.to_string()),
         author_url: url.rfind('/').map(|i| url[..i].to_string()),
-        cover: meta("og:image").as_deref().and_then(image),
+        cover: big_cover(html),
         price: html.split_once("\"price\":\"").and_then(|t| paid(t.1.split('"').next()?)).map(|p| format!("${p}")),
         shots,
         tags,
@@ -504,6 +511,7 @@ fn parse_page(html: &str, p: &mut Page) {
             }
         }
     }
+    p.cover_full = big_cover(html);
     p.web = html.contains(m.web.as_str());
     // Los de comprar y, en otra lista más abajo, los de la demo.
     let split = html.find(m.demo.as_str()).filter(|_| !m.demo.is_empty()).unwrap_or(html.len());
@@ -591,7 +599,7 @@ pub fn brief(url: &str) -> Result<Option<String>, Problem> {
 
 /// Todas las imágenes de una ficha, para dejarlas pasar por media://.
 pub fn images(p: &Page) -> impl Iterator<Item = String> + '_ {
-    p.cover.iter().cloned().chain(p.shots.iter().flat_map(|s| [s.0.clone(), s.1.clone()])).chain(readme::images(&p.description))
+    p.cover.iter().chain(&p.cover_full).cloned().chain(p.shots.iter().flat_map(|s| [s.0.clone(), s.1.clone()])).chain(readme::images(&p.description))
 }
 
 #[cfg(test)]
@@ -695,6 +703,7 @@ mod tests {
         assert_eq!(p.rating, Some((4.9, 41)));
         assert!(p.facts.iter().any(|f| f.0 == "Estado" && f.1 == "In development"), "{:?}", p.facts);
         assert!(p.shots[0].1.contains("/original/"), "{:?}", p.shots);
+        assert!(p.cover_full.is_some());
     }
 
     #[test]

@@ -34,7 +34,14 @@ export interface Shot {
   /** Tamaño de la miniatura (0 si no se conoce). */
   w: number;
   h: number;
+  /** Qué es, si no es una captura. */
+  label?: string;
+  /** Una portada o un icono: no se agranda más allá de su tamaño. */
+  cover?: boolean;
 }
+
+/** Un icono o una portada, para verlo en grande. */
+export const coverShot = (label: string, thumb: string, full: string | null = null): Shot => ({ thumb, full: full ?? thumb, w: 0, h: 0, label, cover: true });
 
 /** Algo de la lista de deseados (src-tauri/src/wishlist.rs). */
 export interface Wish {
@@ -84,6 +91,8 @@ export interface ReviewsReport {
 
 export interface AppDetail {
   entry: AppEntry;
+  /** El icono a la mayor resolución que hay. */
+  icon_big: string | null;
   source_label: string;
   description: string[];
   screenshots: Shot[];

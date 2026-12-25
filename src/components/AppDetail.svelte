@@ -1,11 +1,12 @@
 <script lang="ts">
   import { t, tn } from "../lib/i18n.svelte";
   import { fade, fly, scale } from "svelte/transition";
-  import { api, mediaUrl, type AppDetail, type SourceKind } from "../lib/api";
+  import { api, coverShot, mediaUrl, type AppDetail, type SourceKind } from "../lib/api";
   import { bytes, categoryLabel, SOURCE_ORDER, SOURCE_SHORT } from "../lib/format";
   import { dragScroll, glideTo } from "../lib/scroll";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import Enlarge from "./Enlarge.svelte";
   import Heart from "./Heart.svelte";
   import Icon from "./Icon.svelte";
   import Lightbox from "./Lightbox.svelte";
@@ -16,7 +17,10 @@
   let { source, id }: { source: SourceKind; id: string } = $props();
   let d = $state<AppDetail | null>(null);
   let error = $state<string | null>(null);
-  /** Captura abierta en grande (índice). */
+  /** Lo que se ve en grande: el icono y, detrás, las capturas. */
+  const views = $derived(d ? [...(d.entry.icon ? [coverShot(t("Icono de {name}", { name: d.entry.name }), d.entry.icon, d.icon_big)] : []), ...d.screenshots] : []);
+  const first = $derived(views.length - (d?.screenshots.length ?? 0));
+  /** Imagen abierta en grande (índice). */
   let lightbox = $state<number | null>(null);
 
   // Cada captura con su proporción real: mismo alto para todas, ancho según
@@ -100,8 +104,7 @@
     if (e.key === "Escape") {
       // Escribiendo (p. ej. una reseña): Esc no cierra la ficha.
       if ((e.target as HTMLElement)?.closest("input, textarea")) return;
-      if (lightbox !== null) lightbox = null;
-      else if (!store.installTarget && !store.removeTarget && !store.repairTarget && !store.resetTarget) close();
+      if (!store.installTarget && !store.removeTarget && !store.repairTarget && !store.resetTarget) close();
     }
   }
 </script>
@@ -127,7 +130,7 @@
     {:else}
       <div class="header">
         <div class="big-icon" in:scale={{ start: 0.9, duration: 260 }}>
-          <AppIcon src={d.entry.icon} name={d.entry.name} size={112} />
+          <Enlarge label={t("Ampliar el icono")} off={!mediaUrl(d.entry.icon)} onclick={() => (lightbox = 0)}><AppIcon src={d.entry.icon} name={d.entry.name} size={112} /></Enlarge>
         </div>
         <div class="titles">
           <h1 class="selectable">{d.entry.name}</h1>
@@ -193,7 +196,7 @@
         <div class="carousel">
         <div class="shots" use:dragScroll bind:this={shotsEl} bind:clientWidth={shotsW} onscroll={measureShots}>
           {#each d.screenshots as s, i}
-            <button class="shot" class:loaded={ratios[i]} style="--i:{i};--r:{ratio(i, s.w, s.h)}" onclick={() => (lightbox = i)}>
+            <button class="shot" class:loaded={ratios[i]} style="--i:{i};--r:{ratio(i, s.w, s.h)}" onclick={() => (lightbox = first + i)}>
               <img src={mediaUrl(s.thumb)} alt={t("Captura {i}", { i: i + 1 })} loading={i < 3 ? "eager" : "lazy"} decoding="async" draggable="false" onload={(e) => shotLoaded(i, e)} />
             </button>
           {/each}
@@ -260,7 +263,7 @@
 </div>
 
 {#if lightbox !== null && d}
-  <Lightbox shots={d.screenshots} start={lightbox} onclose={() => (lightbox = null)} />
+  <Lightbox shots={views} start={lightbox} onclose={() => (lightbox = null)} />
 {/if}
 
 <style>

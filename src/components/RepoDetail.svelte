@@ -1,11 +1,13 @@
 <script lang="ts">
   import { i18n, t, tn, tk } from "../lib/i18n.svelte";
   import { fade, fly } from "svelte/transition";
-  import { api, type GhAsset, type GhKind, type GhLink, type GhProject, type GhSignal, type Trust } from "../lib/api";
+  import { api, coverShot, mediaUrl, type GhAsset, type GhKind, type GhLink, type GhProject, type GhSignal, type Trust } from "../lib/api";
   import { bytes, date } from "../lib/format";
   import { compact, langColor, loadColors } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import Enlarge from "./Enlarge.svelte";
+  import Lightbox from "./Lightbox.svelte";
   import Heart from "./Heart.svelte";
   import Icon from "./Icon.svelte";
   import Readme from "./Readme.svelte";
@@ -16,6 +18,9 @@
   let error = $state<string | null>(null);
   let others = $state.raw<GhSignal[] | null>(null);
   let tag = $state("");
+  /** Su icono (o la foto del autor), en grande. */
+  let big = $state(false);
+  const pic = $derived(p && mediaUrl(p.repo.icon ?? p.repo.avatar) ? (p.repo.icon ?? p.repo.avatar) : null);
   let releasesEl = $state<HTMLElement>();
 
   async function load() {
@@ -127,7 +132,7 @@
       <div class="skeleton" style="height:220px;margin-top:24px"></div>
     {:else}
       <div class="header">
-        <AppIcon src={p.repo.icon ?? p.repo.avatar} backup={p.repo.icon ? p.repo.avatar : null} name={p.repo.name} size={88} person={!p.repo.icon} />
+        <Enlarge label={t("Ampliar el icono")} radius={p.repo.icon ? "22%" : "50%"} off={!pic} onclick={() => (big = true)}><AppIcon src={p.repo.icon ?? p.repo.avatar} backup={p.repo.icon ? p.repo.avatar : null} name={p.repo.name} size={88} person={!p.repo.icon} /></Enlarge>
         <div class="titles">
           <h1 class="selectable">{p.repo.name}</h1>
           <p class="muted selectable">{p.repo.description}</p>
@@ -247,6 +252,8 @@
     {/if}
   </div>
 </div>
+
+{#if big && p && pic}<Lightbox shots={[coverShot(p.repo.icon ? t("Icono de {name}", { name: p.repo.name }) : t("Foto de {name}", { name: p.repo.owner }), pic, pic.replace(/([?&])s=160$/, (_, a) => `${a}s=460`))]} onclose={() => (big = false)} />{/if}
 
 <style>
   .detail {

@@ -69,6 +69,8 @@ export interface Page {
   author: string;
   author_url: string | null;
   cover: string | null;
+  /** La portada a su tamaño original. */
+  cover_full: string | null;
   price: string | null;
   full: string | null;
   off: number;

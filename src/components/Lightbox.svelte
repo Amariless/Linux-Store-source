@@ -21,14 +21,25 @@
   $effect(() => store.overlay(() => onclose()));
   /** Imágenes a tamaño completo ya cargadas (hasta entonces, la miniatura). */
   let loaded = $state<Record<number, boolean>>({});
+  let failed = $state<Record<number, boolean>>({});
   /** Proporción de cada captura: la de la miniatura que da la fuente o, al
    *  cargar, la real. El marco tiene ese tamaño desde el principio, así que
    *  la imagen grande sustituye a la miniatura sin saltos. */
   let ratios = $state<Record<number, number>>({});
+  /** Ancho real, para no agrandar un icono hasta que se vea borroso. */
+  let widths = $state<Record<number, number>>({});
+  /** El ancho máximo del marco, si lo tiene. */
+  function most(s: Shot, i: number) {
+    if (natural && s.w) return Math.max(s.w, 320);
+    if (!s.cover) return 0;
+    // Un dibujo vectorial se ve bien a cualquier tamaño.
+    return /\.svg$/i.test(s.full) ? 512 : Math.max(widths[i] ?? 0, 256);
+  }
   const ratio = (i: number) => ratios[i] ?? (shots[i].w && shots[i].h ? shots[i].w / shots[i].h : 16 / 10);
   function measured(i: number, e: Event) {
     const img = e.currentTarget as HTMLImageElement;
     if (img.naturalWidth && img.naturalHeight && !ratios[i]) ratios[i] = img.naturalWidth / img.naturalHeight;
+    widths[i] = Math.max(widths[i] ?? 0, img.naturalWidth);
   }
 
   const n = $derived(shots.length);
@@ -88,17 +99,21 @@
     }
   }
 
+  // Antes que nadie: Escape cierra solo esto, no la ficha de debajo.
   function key(e: KeyboardEvent) {
-    if (e.key === "ArrowRight") go(index + 1);
+    if (e.key === "Escape") {
+      e.stopImmediatePropagation();
+      onclose();
+    } else if (e.key === "ArrowRight") go(index + 1);
     else if (e.key === "ArrowLeft") go(index - 1);
     else return;
     e.preventDefault();
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydowncapture={key} />
 
-<div class="lightbox" role="dialog" aria-modal="true" aria-label={t("Capturas de pantalla")} use:trapFocus transition:fade={{ duration: 180 }}>
+<div class="lightbox" role="dialog" aria-modal="true" aria-label={shots[index].label ?? t("Capturas de pantalla")} use:trapFocus transition:fade={{ duration: 180 }}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="track"
@@ -115,14 +130,15 @@
       <div class="slide">
         <!-- Solo se cargan la actual y sus vecinas. -->
         {#if Math.abs(i - index) <= 1}
-          <div class="frame" style="--r:{ratio(i)};{natural && s.w ? `max-width:${Math.max(s.w, 320)}px` : ''}" in:scale={{ start: 0.94, duration: i === start ? 280 : 0 }}>
-            {#if !loaded[i]}<img class="thumb" src={mediaUrl(s.thumb)} alt="" draggable="false" onload={(e) => measured(i, e)} />{/if}
+          <div class="frame" class:cover={s.cover} style="--r:{ratio(i)};{most(s, i) ? `max-width:${most(s, i)}px` : ''}" in:scale={{ start: 0.94, duration: i === start ? 280 : 0 }}>
+            {#if !loaded[i]}<img class="thumb" class:last={failed[i]} src={mediaUrl(s.thumb)} alt="" draggable="false" onload={(e) => measured(i, e)} />{/if}
             <img
               class="full"
               class:show={loaded[i]}
               src={mediaUrl(s.full)}
-              alt={t("Captura {i} de {n}", { i: i + 1, n })}
+              alt={s.label ?? t("Captura {i} de {n}", { i: i + 1, n })}
               draggable="false"
+              onerror={() => (failed[i] = true)}
               onload={(e) => {
                 measured(i, e);
                 loaded[i] = true;
@@ -139,7 +155,7 @@
     <button class="nav next" class:hide={index === n - 1} disabled={index === n - 1} title={t("Siguiente (→)")} aria-label={t("Captura siguiente")} onclick={() => go(index + 1)}><Icon name="back" size={22} /></button>
     <div class="dots">
       {#each shots as _, i}
-        <button class="dot" class:on={i === index} aria-label={t("Captura {i}", { i: i + 1 })} aria-current={i === index ? "true" : undefined} onclick={() => go(i)}></button>
+        <button class="dot" class:on={i === index} aria-label={shots[i].label ?? t("Captura {i}", { i: i + 1 })} aria-current={i === index ? "true" : undefined} onclick={() => go(i)}></button>
       {/each}
     </div>
   {/if}
@@ -196,8 +212,17 @@
     object-fit: cover;
     -webkit-user-drag: none;
   }
-  /* La miniatura ocupa el sitio hasta que llega la imagen grande. */
-  .frame .thumb {
+  /* Un icono puede ser transparente: sin marco ni recorte. */
+  .frame.cover {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .frame.cover img {
+    object-fit: contain;
+  }
+  /* La miniatura ocupa el sitio hasta que llega la imagen grande (o se queda,
+     si esa no se puede cargar). */
+  .frame .thumb:not(.last) {
     filter: blur(1.5px);
   }
   .frame .full {
