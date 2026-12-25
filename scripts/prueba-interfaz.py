@@ -5,7 +5,7 @@ portada, que los filtros se recuerden y que la barra de arriba quepa con todas
 las tiendas en los idiomas largos. Pantalla invisible, carpeta personal de prueba
 y un itch.io y un CurseForge de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|barra|deseados]]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|barra|deseados]]
 """
 import json
 import os
@@ -69,6 +69,7 @@ def wishes():
     s.see("Hay que comprarlo.")
     s.click("Volver", ".detail")
     s.see("3 guardados en este equipo")
+    folders(name)
 
     # --- Sin conexión y tras cerrar: siguen con nombre e icono. Lo que la
     # tienda ya no tiene se marca y no se borra.
@@ -85,6 +86,7 @@ def wishes():
     s.click("Deseados", ".tabs")
     s.see("6 guardados en este equipo")
     s.see("Ya No Está")
+    s.see("Me lo pido")
     s.see("Tienda desactivada en Ajustes")
     s.see("Proyecto 238222")
     lab.wait(lambda: s.text().count("No disponible") >= 2, "que marque lo que ya no está", 60)
@@ -98,6 +100,46 @@ def wishes():
     pics = s.js("return [...document.querySelectorAll('.view.active .wish img')].filter((i) => i.naturalWidth > 0).length;")
     assert pics >= 2, f"iconos a la vista: {pics}"
     print("bien: sin conexión,", pics, "iconos")
+
+
+def folders(app):
+    """Carpetas que mezclan tiendas: crear, meter, renombrar y borrar."""
+    PAGE = ".view.active"
+    shown = lambda: s.js("return [...document.querySelectorAll('.view.active .wish .name')].map((e) => e.innerText);")  # noqa: E731
+    named = lambda x: s.js("""const i = document.querySelector("#folder-name"); i.value = arguments[0]; i.dispatchEvent(new Event("input", { bubbles: true })); await frame(); i.form.requestSubmit(); await new Promise((r) => setTimeout(r, 500)); return 1;""", x)  # noqa: E731
+    s.click("Elegir la carpeta de Juego de Pago", PAGE)
+    s.click("Nueva carpeta", ".dialog")
+    named("  Para el finde ")
+    s.click(f"Elegir la carpeta de {app}", PAGE)
+    s.shot("elegir-carpeta")
+    s.click("Para el finde", ".dialog")
+    s.click("Para el finde", PAGE)
+    assert sorted(shown()) == sorted(["Juego de Pago", app]), shown()
+    s.shot("carpeta")
+    s.click("Nueva carpeta", PAGE)
+    named("para el finde")
+    s.see("Ya hay una carpeta que se llama así.")
+    s.click("Cancelar", ".dialog")
+    s.click("Cambiar el nombre", PAGE)
+    named("Vacaciones")
+    assert sorted(shown()) == sorted(["Juego de Pago", app]), shown()
+    assert {w["folder"] for w in saved()} == {"", "Vacaciones"}, saved()
+    s.click("Nueva carpeta", PAGE)
+    named("Otra")
+    s.see("Esta carpeta está vacía.")
+    s.click("Borrar la carpeta", PAGE)
+    s.click("Borrar", ".dialog")
+    s.gone("Otra")
+    s.click("Vacaciones", PAGE)
+    s.click("Borrar la carpeta", PAGE)
+    s.see("Lo que tiene dentro sigue en tus deseados, sin carpeta.")
+    s.click("Borrar", ".dialog")
+    assert len(shown()) == 3 and {w["folder"] for w in saved()} == {""}, saved()
+    # Una que se queda, para lo que sigue.
+    s.click("Elegir la carpeta de Juego de Pago", PAGE)
+    s.click("Nueva carpeta", ".dialog")
+    named("Me lo pido")
+    print("bien: carpetas")
 
 
 IMG = "https://img.itch.zone/prueba"
@@ -185,6 +227,19 @@ def curseforge():
     return p
 
 
+def signed():
+    """El aviso de que nadie revisa lo de GitHub sobra si solo se ve lo firmado."""
+    WARN = "Tener muchas estrellas no significa que sea seguro."
+    s.click("GitHub", ".tabs")
+    s.click("Todos", ".view.active")
+    s.see(WARN)
+    pick("Firma", 1)
+    s.gone(WARN)
+    s.shot("github-firmados")
+    pick("Firma", 0)
+    s.see(WARN)
+
+
 def filters():
     """Lo elegido en GitHub y en CurseForge sigue ahí al volver a abrir."""
     global cf
@@ -241,7 +296,7 @@ def bar():
 
 cf = None
 CF_LOGO = "https://media.forgecdn.net/prueba/mod.png"
-PARTS = {"portadas": covers, "filtros": filters, "barra": bar, "deseados": wishes}
+PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "barra": bar, "deseados": wishes}
 keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600), CF_LOGO: (400, 400)})
 try:
     s.open()

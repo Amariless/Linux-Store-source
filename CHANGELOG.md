@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Faster: the home page opens about 15% sooner than in 1.5.0, opening the GitHub tab no longer freezes the window for a moment, and the itch.io tab shows what it already had at once and updates it in the background.
+- itch.io: with your account, search finds games by name, not just by genre.
+- itch.io: ratings on every card, and a filter by rating. itch.io has no such filter, so the app checks each game the first time it appears.
+- itch.io: games for adults appear with their cover blurred, and the app asks before opening one or listing them. You can hide them, blur them, show them, or show just one game, and change it later in Settings.
+- itch.io: a "See all games" button at the end of the tab.
+- Wishlist folders: group anything you saved, from any store, in folders of your own.
+- GitHub: the warning about unsigned projects goes away while you only list signed ones.
+
 ## 1.5.0
 
 - Wishlist: press the heart on any card or app page to keep it, from every store. The list is grouped by store, works offline and is saved only on your computer.

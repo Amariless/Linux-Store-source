@@ -131,7 +131,7 @@ scripts/benchmark.py path/to/linux-store
 - `~/.config/linux-store/settings.json`: preferences.
 - `~/.config/linux-store/curseforge.clave`: your CurseForge key, if you add one (mode 600).
 - `~/.local/share/linux-store/`: what was installed from GitHub, itch.io and CurseForge.
-- `~/.local/share/linux-store/deseados.json` and `deseados/`: your wishlist and its icons.
+- `~/.local/share/linux-store/deseados.json`, `deseados-carpetas.json` and `deseados/`: your wishlist, its folders and its icons.
 - `~/.local/share/linux-store/odrs.json`: the random identifier that signs your reviews (mode 600).
 
 ## License
