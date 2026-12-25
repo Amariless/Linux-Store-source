@@ -340,6 +340,9 @@
     border: 1px solid var(--outline-variant);
     color: var(--on-surface-variant);
   }
+  .filter:focus-within {
+    outline: 2px solid var(--primary);
+  }
   .filter input {
     border: 0;
     background: none;
@@ -358,6 +361,10 @@
     padding: 0 12px;
     font-size: 13px;
     color: var(--on-surface-variant);
+  }
+  .seg button:focus-visible {
+    outline-offset: -3px;
+    border-radius: 9px;
   }
   .seg button + button {
     border-left: 1px solid var(--outline-variant);

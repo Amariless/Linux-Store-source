@@ -21,8 +21,10 @@
 
   /** Sin elementos no hay fila. */
   let row = $state<HTMLDivElement>();
+  /** El relleno de los lados, como en el estilo. */
+  const PAD = 5;
   let width = $state(0);
-  const cols = $derived(Math.max(1, Math.floor((width + GAP) / (min + GAP))));
+  const cols = $derived(Math.max(1, Math.floor((width - 2 * PAD + GAP) / (min + GAP))));
   let at = $state({ start: true, end: false });
   function measure() {
     if (row) at = { start: row.scrollLeft < 2, end: row.scrollLeft > row.scrollWidth - row.clientWidth - 2 };
@@ -32,7 +34,7 @@
     shown;
     measure();
   });
-  const page = (d: number) => row && glideTo(row, "scrollLeft", row.scrollLeft + d * (row.clientWidth - 2 + GAP), 90);
+  const page = (d: number) => row && glideTo(row, "scrollLeft", row.scrollLeft + d * (row.clientWidth - 2 * PAD + GAP), 90);
 </script>
 
 {#if items.length}
@@ -89,9 +91,10 @@
     gap: 14px;
     /* No «auto»: ver dragScroll. */
     overflow: hidden;
-    /* Sitio para la sombra y la subida de las tarjetas al pasar el ratón. */
-    padding: 6px 1px 22px;
-    margin: -6px -1px -22px;
+    /* Sitio para la sombra y la subida de las tarjetas al pasar el ratón, y
+       para el borde del foco. */
+    padding: 6px 5px 22px;
+    margin: -6px -5px -22px;
   }
   .row:global(.dragging) {
     cursor: grabbing;

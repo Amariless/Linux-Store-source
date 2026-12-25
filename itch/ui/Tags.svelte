@@ -36,6 +36,14 @@
     at = 0;
     if (list) list.scrollTop = 0;
   };
+  // Una sola fila marcada: la del ratón o la de las flechas, la última que se
+  // movió. Al desplazar la lista llegan avisos del ratón sin que se mueva.
+  let mouse = "";
+  function over(e: PointerEvent, n: number) {
+    const now = `${e.screenX},${e.screenY}`;
+    if (now !== mouse) at = n;
+    mouse = now;
+  }
   const toggle = (s: string) => onchange(chosen.includes(s) ? chosen.filter((x) => x !== s) : [...chosen, s]);
   // El foco se queda en el buscador: las flechas recorren la lista.
   function key(e: KeyboardEvent) {
@@ -72,7 +80,7 @@
     {#each rows as x, i (x.slug)}
       {@const on = chosen.includes(x.slug)}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div class="row" class:on class:at={from + i === at} id="tag-{x.slug}" role="option" tabindex="-1" aria-selected={on} aria-setsize={shown.length} aria-posinset={from + i + 1} style="top:{(from + i) * ROW}px" onclick={() => ((at = from + i), toggle(x.slug))}>
+      <div class="row" class:on class:at={from + i === at} id="tag-{x.slug}" role="option" tabindex="-1" aria-selected={on} aria-setsize={shown.length} aria-posinset={from + i + 1} style="top:{(from + i) * ROW}px" onpointermove={(e) => over(e, from + i)} onclick={() => ((at = from + i), toggle(x.slug))}>
         <span>{x.name}</span>{#if on}<Icon name="check" size={16} />{/if}
       </div>
     {/each}
@@ -151,8 +159,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .row.at,
-  :global(html.pi) .row:hover {
+  .row.at {
     background: var(--surface-container-highest);
   }
   .row.on {

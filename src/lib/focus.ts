@@ -32,6 +32,9 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+/** ¿Es el de encima? Con dos abiertos, Escape solo cierra ese. */
+export const onTop = (node: HTMLElement) => stack[stack.length - 1] === node;
+
 /** Acción de Svelte: `<div use:trapFocus>`. El primer h2 del diálogo le da nombre. */
 export function trapFocus(node: HTMLElement) {
   const before = document.activeElement as HTMLElement | null;

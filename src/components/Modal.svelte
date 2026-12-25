@@ -2,13 +2,14 @@
   import type { Snippet } from "svelte";
   import { fade, scale } from "svelte/transition";
   import { store } from "../lib/store.svelte";
-  import { trapFocus } from "../lib/focus";
+  import { onTop, trapFocus } from "../lib/focus";
   let { onclose, width = 560, children }: { onclose: () => void; width?: number; children: Snippet } = $props();
 
   // La altura sigue al contenido con una transición: si cambia (se carga
   // algo, se despliega una sección), el diálogo crece o encoge suavemente en
   // vez de saltar.
   let inner: HTMLDivElement;
+  let box: HTMLDivElement;
   let height = $state<number | null>(null);
   let animate = $state(false);
   $effect(() => {
@@ -25,8 +26,9 @@
   // diálogo y soltar el ratón fuera no lo cierra.
   let outside = false;
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape") {
-      e.stopPropagation();
+    if (e.key === "Escape" && onTop(box)) {
+      // Ni lo que haya debajo: al cerrarse este, pasaría a ser el de encima.
+      e.stopImmediatePropagation();
       onclose();
     }
   }
@@ -41,6 +43,7 @@
     class:animate
     role="dialog"
     aria-modal="true"
+    bind:this={box}
     use:trapFocus
     style="width:min({width}px, calc(100vw - 48px)){height === null ? '' : `;height:${height}px`}"
     transition:scale={{ start: 0.94, duration: 260, opacity: 0 }}
