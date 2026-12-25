@@ -18,6 +18,8 @@ probar.sh e interfaz.py lo hacen solos.
   GET /@control/comprar      «Juego de Pago» pasa a ser de la cuenta
   GET /@control/tropezar     las dos peticiones siguientes de listas fallan (503)
   GET /@control/caer         las listas fallan siempre (503)
+  GET /@control/lento        las descargas tardan unos segundos
+  GET /@control/buscar-X     la búsqueda por nombre falla: 503, html, otra (forma), clave
   GET /@control/peticiones   lo que se ha pedido hasta ahora
 """
 
@@ -50,7 +52,7 @@ def archive(version: str) -> bytes:
     return b.getvalue()
 
 
-STATE = {"version": 1, "broken": False, "web_only": False, "date": "2026-01-01T00:00:00Z", "owned": False, "stumble": 0}
+STATE = {"version": 1, "broken": False, "web_only": False, "date": "2026-01-01T00:00:00Z", "owned": False, "stumble": 0, "slow": False, "search": ""}
 SEEN = []
 # 1 y 2: el gratis. 3: la demo del de pago. 4: el de pago entero.
 FILES = {1: archive("1"), 2: archive("2"), 3: archive("demo"), 4: archive("entero")}
@@ -110,6 +112,28 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def drip(self, data, name):
+        """Lo mismo, a trocitos: unos 8 segundos."""
+        m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+        a, b = (int(m[1]), int(m[2] or len(data) - 1)) if m else (0, len(data) - 1)
+        self.send_response(206 if m else 200)
+        if m:
+            self.send_header("Content-Range", f"bytes {a}-{b}/{len(data)}")
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("Content-Length", str(b - a + 1))
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        step = len(data) // 80 + 1
+        try:
+            for i in range(a, b + 1, step):
+                self.wfile.write(data[i : min(i + step, b + 1)])
+                time.sleep(0.1)
+        except OSError:
+            self.close_connection = True
+
     def game(self, i):
         g = GAMES[i]
         return {
@@ -143,10 +167,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 STATE.update(owned=True)
             elif what in ("tropezar", "caer"):
                 STATE.update(stumble=2 if what == "tropezar" else 10**6)
+            elif what == "lento":
+                STATE.update(slow=True)
+            elif what.startswith("buscar-"):
+                STATE.update(search=what.removeprefix("buscar-"))
             elif what == "peticiones":
                 return self.send(200, SEEN)
             else:
-                STATE.update(stumble=0, broken=what == "romper", web_only=what == "sin-rss")
+                STATE.update(stumble=0, slow=False, search="", broken=what == "romper", web_only=what == "sin-rss")
             return self.send(200, {"ok": True})
         SEEN.append(self.path)
         if path == "/tags":
@@ -154,6 +182,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, self.tags(n), "text/html; charset=utf-8")
         if path.startswith("/@cdn/"):
             v = int(path.rsplit("/", 1)[1])
+            if STATE["slow"]:
+                return self.drip(FILES[v], NAMES[v])
             return self.send(200, FILES[v], "application/zip", NAMES[v])
         if STATE["stumble"] and re.match(r"/(games|tools)", path):
             STATE["stumble"] -= 1
@@ -209,6 +239,15 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, {"user": {"id": 7, "username": "jugadora", "display_name": "Jugadora de Prueba", "url": f"{self.base}/jugadora", "cover_url": "https://img.itch.zone/prueba/foto.png", "gamer": True, "developer": False}})
         if path == "/profile/owned-keys":
             return self.send(200, {"page": 1, "per_page": 50, "owned_keys": [{"id": 55, "game_id": 102, "game": self.game(102), "created_at": STATE["date"], "updated_at": STATE["date"], "downloads": 0, "owner_id": 7}] if STATE["owned"] and query.get("page", ["1"])[0] == "1" else []})
+        if path == "/search/games" and STATE["search"]:
+            # Un servidor torpe podría repetir la clave en su respuesta.
+            return {
+                "503": lambda: self.send(503, f"ahora no {key}", "text/html"),
+                "html": lambda: self.send(200, f"<html>otra cosa {key}</html>", "text/html"),
+                "otra": lambda: self.send(200, {"games": [{"nombre": "raro", "clave": key}], "per_page": 30}),
+                "sin": lambda: self.send(200, {"resultados": [], "clave": key}),
+                "clave": lambda: self.send(401, {"errors": [f"invalid key {key}"]}),
+            }[STATE["search"]]()
         if path == "/search/games":
             n, q = int(query.get("page", ["1"])[0]), query.get("query", [""])[0].lower()
             return self.send(200, {"page": n, "per_page": 30, "games": [self.game(i) | {"traits": [f"p_{p}" for p in g["platforms"]]} for i, g in GAMES.items() if q in g["title"].lower()][(n - 1) * 30 : n * 30]})

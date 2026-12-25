@@ -122,6 +122,7 @@ publicar-arreglo.sh  firma itch.json para arreglar las apps ya instaladas
 pruebas/
   comprobar.py       ¿sigue el servicio real como se espera?
   probar.sh          instalar, abrir, actualizar y quitar con el butler real y un itch.io de mentira
+  cortes.py          cerrar o matar la app a mitad de algo, y fallos al buscar por nombre
   interfaz.py        lo mismo, usando la app entera en una pantalla invisible
   itch_falso.py      el itch.io de mentira
   muestras/          trozos de respuestas reales, para los tests
@@ -144,8 +145,9 @@ pruebas/
   programas en su `robots.txt`, y `Search.Games` de butler solo mira los juegos que
   ya conoce este equipo. Con la sesión iniciada, la app pregunta a la API
   (`api` en `itch.json`, `/search/games`, `web::search`), que es lo que hacía
-  butler. No está documentada: si falla, se busca entre lo que conoce butler y se
-  avisa. La clave se lee de la base de butler en cada búsqueda
+  butler. No está documentada: si falla o contesta otra cosa, se
+  busca entre lo que conoce butler y por género, como sin cuenta, y se avisa. La
+  clave se lee de la base de butler en cada búsqueda
   (`butler::session_key`), solo se manda a itch.io y no llega a la interfaz. Sin
   cuenta se busca por género y se ofrece la búsqueda de su web.
 - **La nota y si es para adultos** no vienen en las listas (salvo la nota en
@@ -179,6 +181,10 @@ pruebas/
 - **Si las listas fallan, se enseña la última copia buena** con un aviso. Una
   respuesta cortada, vacía, enorme o que no acaba (45 s) cuenta como fallo y no
   pisa esa copia.
+- **Lo que se corta a medias se sabe.** Mientras se instala o se actualiza, hay un
+  archivo cogido en `a-medias/NÚMERO` (`Mark` en `juegos.rs`). Si la tienda se
+  cierra de golpe se suelta: al abrirla, `tidy` quita lo de una instalación nueva,
+  y un juego que ya estaba sale como «A medias» hasta que se actualiza.
 - **La lista de juegos instalados no se pierde**: si el archivo se estropea, se
   usa el anterior, y una entrada que no se entiende se conserva tal cual
   (`src-tauri/src/keep.rs`).
@@ -217,6 +223,7 @@ vuelta; en ese caso, cambia `TcpListener::bind("127.0.0.1:0")` en `entrar.rs`.
 itch/pruebas/probar.sh                           # butler real + itch.io de mentira
 npx tauri build --no-bundle
 python3 itch/pruebas/interfaz.py src-tauri/target/release/linux-store capturas/
+python3 itch/pruebas/cortes.py src-tauri/target/release/linux-store capturas/
 ```
 
 Ninguna usa tu cuenta ni toca tu carpeta personal.

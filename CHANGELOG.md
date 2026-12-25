@@ -11,6 +11,12 @@
 - GitHub: the warning about unsigned projects goes away while you only list signed ones.
 - Click an author's name to see everything else they have in that store: apps from your distribution, Flathub and elementary, GitHub projects, itch.io games and CurseForge mods.
 - itch.io: when the site fails for a moment, the app tries again on its own before showing an error.
+- itch.io: if searching by name fails or itch.io changes its answer, the app goes back to searching by genre and says so.
+- Closing the window while something is being installed no longer cuts it off: the app asks, and can hide and close by itself when it's done. If something fails, the window comes back.
+- itch.io: an installation cut off by a power failure or a crash no longer leaves files behind, and a game whose update was cut off says so until you update it again. Games that come with read-only folders can now be uninstalled.
+- AppImages: replacing an old version no longer removes it until the new one is in place. Removing one that can't go to the trash (it's on another disk) keeps its launcher and tells you why.
+- Closing the download window during an installation no longer deletes the file being installed.
+- In the itch.io genre list only one row is highlighted at a time, and the keyboard focus ring is no longer cut off or missing in shelves and in Installed. Escape closes only the window on top.
 - Error log: what failed and when is kept in a small file on your computer, without keys or your user folder. Error messages and Settings have a button that opens its folder.
 
 ## 1.5.0
