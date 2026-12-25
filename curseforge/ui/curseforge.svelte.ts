@@ -109,6 +109,7 @@ export interface Place {
 }
 
 const LAST = "curseforge-game";
+const SORT = "curseforge-sort";
 
 class CurseForge {
   status = $state.raw<Status | null>(null);
@@ -125,7 +126,7 @@ class CurseForge {
   /** Lo que se escribe, y lo que se ha buscado (al pulsar Intro). */
   input = $state("");
   query = $state("");
-  sort = $state(0);
+  sort = $state(Number(localStorage.getItem(SORT)) || 0);
   project = $state<number | null>(null);
 
   // ---------- Diálogos ----------
@@ -148,6 +149,11 @@ class CurseForge {
     this.project = null;
     this.input = this.query = "";
     localStorage.setItem(LAST, String(game));
+  }
+  /** Cómo se ordena, también la próxima vez. */
+  order(sort: number) {
+    this.sort = sort;
+    localStorage.setItem(SORT, String(sort));
   }
   search(q: string) {
     this.input = this.query = q.trim();

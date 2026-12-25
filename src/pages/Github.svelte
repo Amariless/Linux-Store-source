@@ -118,6 +118,25 @@
     if (!searching && list && page.scrollTop + page.clientHeight > page.scrollHeight - 1400) loadMore();
   }
 
+  /** Lo último elegido en los filtros: con eso se empieza la próxima vez. */
+  const SAVED = "github-filter";
+  type Kept = Pick<GhList, "order" | "language"> & { signed?: boolean; unsigned?: boolean };
+  function kept(): Partial<Kept> {
+    try {
+      const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}");
+      return { order: ORDERS.some((o) => o.id === v.order) ? v.order : "stars", signed: v.signed === true, unsigned: v.unsigned === true, language: typeof v.language === "string" ? v.language : null };
+    } catch {
+      return {};
+    }
+  }
+  /** Un filtro elegido a mano. */
+  function choose(l: Partial<GhList>) {
+    set(l);
+    const n = store.ghList;
+    if (n) localStorage.setItem(SAVED, JSON.stringify({ order: n.order, signed: !!n.signed, unsigned: !!n.unsigned, language: n.language }));
+  }
+  const unfilter = () => (searching ? (searchLang = null) : choose({ signed: false, unsigned: false, language: null }));
+
   const open = (l: Partial<GhList>) => {
     store.ghInput = store.ghQuery = "";
     store.ghList = { category: null, order: "stars", signed: false, language: null, ...l };
@@ -168,9 +187,9 @@
 
   <div class="chips cats">
     {#if !hub}<button class="chip" class:on={!list && !searching} aria-pressed={!list && !searching} onclick={home}><Icon name="compass" size={16} />{t("Destacados")}</button>{/if}
-    <button class="chip" class:on={!!list && !list.category && !searching} aria-pressed={!!list && !list.category && !searching} onclick={() => (hub ? set({ category: null, language: null }) : open({}))}><Icon name="grid" size={16} />{t("Todos")}</button>
+    <button class="chip" class:on={!!list && !list.category && !searching} aria-pressed={!!list && !list.category && !searching} onclick={() => (hub ? set({ category: null, language: null }) : open(kept()))}><Icon name="grid" size={16} />{t("Todos")}</button>
     {#each CATEGORIES as c}
-      <button class="chip" class:on={list?.category === c.id && !searching} aria-pressed={list?.category === c.id && !searching} onclick={() => open({ ...(list ?? {}), language: null, category: c.id })}><Icon name={c.icon} size={16} />{t(c.label)}</button>
+      <button class="chip" class:on={list?.category === c.id && !searching} aria-pressed={list?.category === c.id && !searching} onclick={() => open({ ...(list ?? kept()), language: null, category: c.id })}><Icon name={c.icon} size={16} />{t(c.label)}</button>
     {/each}
   </div>
 
@@ -179,12 +198,14 @@
       <div>
         <h1 class="page-title">{topic ? t("Tema: {name}", { name: topic }) : t("Resultados en GitHub")}</h1>
         <p class="muted">{#if repos}{tn(total, "{n} proyecto", "{n} proyectos", { n: total.toLocaleString(i18n.locale) })}{topic ? "" : ` · «${store.ghQuery}»`}{:else}{t("Buscando en GitHub…")}{/if}</p>
+        <p class="muted">{t("GitHub no dice para qué sistema es cada proyecto: al abrirlo se ve si trae algo para Linux.")}</p>
       </div>
       <div class="tools">
         <select bind:value={searchLang} aria-label={t("Lenguaje")}>
           <option value={null}>{t("Todos los lenguajes")}</option>
           {#each COMMON as l}<option value={l}>{l}</option>{/each}
         </select>
+        {#if searchLang}<button class="btn small text" onclick={unfilter}>{t("Quitar filtros")}</button>{/if}
         <select bind:value={sort} aria-label={t("Ordenar")}>{#each SORTS as s}<option value={s.id}>{s.label}</option>{/each}</select>
       </div>
     </div>
@@ -201,16 +222,17 @@
             <button class:on={list.state === "abandoned"} aria-pressed={list.state === "abandoned"} onclick={() => set({ state: "abandoned", language: null })}>{t("Abandonados")}{#if repos}<span class="n">{counts.abandoned.toLocaleString(i18n.locale)}</span>{/if}</button>
           </div>
         {/if}
-        <select bind:value={() => sign, (v) => set({ signed: v === "yes", unsigned: v === "no" })} aria-label={t("Firma")} title={t("El proyecto publica una firma o un certificado de origen. Linux Store avisa de que existe, pero no la comprueba.")}>
+        {#if sign || list.language}<button class="btn small text" onclick={unfilter}>{t("Quitar filtros")}</button>{/if}
+        <select bind:value={() => sign, (v) => choose({ signed: v === "yes", unsigned: v === "no" })} aria-label={t("Firma")} title={t("El proyecto publica una firma o un certificado de origen. Linux Store avisa de que existe, pero no la comprueba.")}>
           <option value="">{t("Con y sin firma")}</option>
           <option value="yes">{t("Con firma")}</option>
           <option value="no">{t("Sin firma")}</option>
         </select>
-        <select bind:value={() => list.language, (v) => set({ language: v })} aria-label={t("Lenguaje")}>
+        <select bind:value={() => list.language, (v) => choose({ language: v })} aria-label={t("Lenguaje")}>
           <option value={null}>{t("Todos los lenguajes")}</option>
           {#each langOptions as [l, n]}<option value={l}>{l} ({n})</option>{/each}
         </select>
-        <select bind:value={() => list.order, (v) => set({ order: v })} aria-label={t("Ordenar")}>{#each ORDERS as o}<option value={o.id}>{t(o.label)}</option>{/each}</select>
+        <select bind:value={() => list.order, (v) => choose({ order: v })} aria-label={t("Ordenar")}>{#each ORDERS as o}<option value={o.id}>{t(o.label)}</option>{/each}</select>
       </div>
     </div>
   {/if}

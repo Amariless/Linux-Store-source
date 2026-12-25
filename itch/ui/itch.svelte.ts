@@ -19,12 +19,13 @@ export interface Status {
   supported: boolean;
   user: User | null;
   browser: boolean;
+  purchases_page: string;
   keys_page: string;
   register_page: string;
   isolate: boolean;
   orders: string[];
   prices: string[];
-  genres: string[];
+  platforms: string[];
 }
 export interface User {
   id: number;
@@ -38,8 +39,14 @@ export interface Filter {
   tools: boolean;
   order: string;
   price: string;
-  genre: string;
-  tag: string;
+  /** Lo más que se quiere pagar, en dólares. No lo filtra itch.io: se hace aquí. */
+  max: number | null;
+  /** Géneros y etiquetas: tiene que llevarlos todos. */
+  tags: string[];
+}
+export interface Tag {
+  slug: string;
+  name: string;
 }
 export interface Item {
   url: string;
@@ -141,11 +148,16 @@ export const itchApi = {
   heal: (butler: boolean) => invoke<boolean>("itch_heal", { butler }),
   /** La página de itch.io, en una ventana de la app. */
   web: (url: string | null) => invoke<void>("itch_web", { url }),
+  webSearch: (query: string) => invoke<void>("itch_web_search", { query }),
   loginBrowser: () => invoke<void>("itch_login_browser"),
   loginCancel: () => invoke<void>("itch_login_cancel"),
   loginKey: (key: string) => invoke<void>("itch_login_key", { key }),
+  /** Vuelve a pedir el nombre y la foto. */
+  me: () => invoke<void>("itch_me"),
   logout: () => invoke<void>("itch_logout"),
-  list: (filter: Filter, page: number) => invoke<List>("itch_list", { filter, page }),
+  list: (filter: Filter, platforms: string[], page: number) => invoke<List>("itch_list", { filter: { ...filter, platforms }, page }),
+  tags: () => invoke<Tag[]>("itch_tags"),
+  /** Lo que ya se conoce con ese nombre: no pregunta a itch.io. */
   search: (query: string) => invoke<Item[]>("itch_search", { query }),
   library: () => invoke<Item[]>("itch_library"),
   page: (url: string) => invoke<Page>("itch_page", { url }),
@@ -162,7 +174,29 @@ export const itchApi = {
   update: (game: number) => invoke<number>("itch_update", { game }),
 };
 
-export const NONE: Filter = { tools: false, order: "", price: "", genre: "", tag: "" };
+export const NONE: Filter = { tools: false, order: "", price: "", max: null, tags: [] };
+export const LINUX = ["linux"];
+
+/** Los filtros se guardan para la próxima vez. */
+const SAVED = "itch-filter";
+function saved(): { platforms: string[]; filter: Filter | null } {
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}");
+    const list = (x: unknown) => (Array.isArray(x) ? x.filter((y) => typeof y === "string") : null);
+    const text = (x: unknown) => (typeof x === "string" ? x : "");
+    const f = v.filter && { tools: v.filter.tools === true, order: text(v.filter.order), price: text(v.filter.price), max: typeof v.filter.max === "number" ? v.filter.max : null, tags: list(v.filter.tags) ?? [] };
+    return { platforms: list(v.platforms) ?? LINUX, filter: f && (f.price || f.max !== null || f.tags.length) ? f : null };
+  } catch {
+    return { platforms: LINUX, filter: null };
+  }
+}
+
+/** ¿Pasa el filtro? Para lo que itch.io no filtra él mismo. Si no se sabe la
+ *  plataforma, o el precio va en otra moneda, no se esconde. */
+export const onPlatform = (i: Item, platforms: string[]) => !platforms.length || !i.platforms.length || i.platforms.some((p) => platforms.includes(p));
+export const underMax = (i: Item, max: number | null) => max === null || !i.amount || (i.currency !== "" && i.currency !== "USD") || i.amount <= max;
+const TOP: Record<string, number> = { "5-dollars-or-less": 5, "15-dollars-or-less": 15 };
+export const atPrice = (i: Item, price: string) => (price === "free" ? !i.amount : price === "on-sale" ? i.off > 0 : TOP[price] ? i.amount > 0 && underMax(i, TOP[price]) : true);
 
 /** Dónde se está en la pestaña: lo que recorren atrás y adelante. */
 export interface Place {
@@ -180,7 +214,11 @@ class Itch {
   /** Por qué no se ha podido mirar si hay actualizaciones. */
   note = $state.raw<Problem | null>(null);
 
-  filter = $state.raw<Filter | null>(null);
+  /** Qué plataformas se ven (ninguna: todas). Vale para toda la pestaña. */
+  platforms = $state.raw<string[]>(saved().platforms);
+  filter = $state.raw<Filter | null>(saved().filter);
+  /** Todas las etiquetas, de más a menos usadas. */
+  tags = $state.raw<Tag[]>([]);
   library = $state(false);
   /** Lo que se escribe, y lo que se ha buscado (al pulsar Intro). */
   input = $state("");
@@ -199,15 +237,45 @@ class Itch {
   }
   set place(p: Place) {
     if (JSON.stringify(p.filter) !== JSON.stringify(this.filter)) this.filter = p.filter;
+    this.#save();
     this.library = p.library;
     if (p.query !== this.query) this.input = this.query = p.query;
     this.game = p.game;
   }
   open(f: Partial<Filter> | null) {
     this.filter = f && { ...NONE, ...f };
+    this.#save();
     this.library = false;
     this.input = this.query = "";
     this.game = null;
+  }
+  /** Cambia un filtro de lo que se está viendo. */
+  set(x: Partial<Filter>) {
+    this.filter = { ...(this.filter ?? NONE), ...x };
+    this.#save();
+  }
+  setPlatforms(v: string[]) {
+    this.platforms = v;
+    this.#save();
+  }
+  clear() {
+    this.platforms = LINUX;
+    if (this.filter) this.filter = { ...NONE, tools: this.filter.tools, order: this.filter.order };
+    this.#save();
+  }
+  #save() {
+    localStorage.setItem(SAVED, JSON.stringify({ platforms: this.platforms, filter: this.filter }));
+  }
+  #tags: Promise<void> | null = null;
+  loadTags(): Promise<void> {
+    if (!this.#tags) {
+      on<Tag[]>("itch-tags", (v) => (this.tags = v));
+      this.#tags = itchApi.tags().then(
+        (v) => void (this.tags = v),
+        () => {},
+      );
+    }
+    return this.#tags;
   }
   openLibrary() {
     this.open(null);
@@ -270,7 +338,7 @@ class Itch {
 export const itch = new Itch();
 
 const ORDERS: Record<string, string> = { "": tk("Populares"), "new-and-popular": tk("Nuevos y populares"), "top-rated": tk("Mejor valorados"), "top-sellers": tk("Más vendidos"), newest: tk("Más nuevos") };
-const PRICES: Record<string, string> = { "": tk("Cualquier precio"), free: tk("Gratis"), "on-sale": tk("En oferta"), "5-dollars-or-less": tk("5 dólares o menos") };
+const PRICES: Record<string, string> = { "": tk("Todo"), free: tk("Gratis"), "on-sale": tk("En oferta"), "5-dollars-or-less": tk("De pago, hasta 5 $"), "15-dollars-or-less": tk("De pago, hasta 15 $") };
 const GENRES: Record<string, string> = {
   action: tk("Acción"),
   adventure: tk("Aventura"),
@@ -289,10 +357,27 @@ const GENRES: Record<string, string> = {
   strategy: tk("Estrategia"),
   survival: tk("Supervivencia"),
   "visual-novel": tk("Novela visual"),
-  other: tk("Otros"),
+  horror: tk("Terror"),
+  singleplayer: tk("Un jugador"),
+  multiplayer: tk("Multijugador"),
+  "co-op": tk("Cooperativo"),
+  fantasy: tk("Fantasía"),
+  mystery: tk("Misterio"),
+  space: tk("Espacio"),
+  relaxing: tk("Relajante"),
+  management: tk("Gestión"),
+  "turn-based": tk("Por turnos"),
+  "first-person": tk("Primera persona"),
+  "open-world": tk("Mundo abierto"),
+  exploration: tk("Exploración"),
 };
+const PLATFORMS: Record<string, string> = { linux: "Linux", windows: "Windows", mac: "macOS", android: "Android", web: tk("Web") };
+/** Para comparar textos: sin mayúsculas ni tildes. */
+export const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 // Lo que se añada en itch.json sin nombre aquí sale tal cual.
 const named = (m: Record<string, string>) => (id: string) => (m[id] ? t(m[id]) : id.replaceAll("-", " "));
 export const orderName = named(ORDERS);
 export const priceName = named(PRICES);
-export const genreName = named(GENRES);
+export const platformName = named(PLATFORMS);
+/** El de aquí si lo tiene; si no, el de itch.io, que está en inglés. */
+export const tagName = (id: string) => (GENRES[id] ? t(GENRES[id]) : (itch.tags.find((x) => x.slug === id)?.name ?? id.replaceAll("-", " ")));

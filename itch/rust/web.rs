@@ -132,8 +132,10 @@ pub struct Filter {
     pub tools: bool,
     pub order: String,
     pub price: String,
-    pub genre: String,
-    pub tag: String,
+    /// Tiene que llevarlas todas.
+    pub tags: Vec<String>,
+    /// Vale cualquiera de ellas; ninguna es todas.
+    pub platforms: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -150,8 +152,20 @@ fn slug(s: &str) -> bool {
     !s.is_empty() && s.len() <= 60 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// La dirección de una lista. Siempre solo lo que tiene versión de Linux.
-fn list_url(c: &config::Config, f: &Filter, page: u32) -> String {
+/// Lo que hay que pedir para ver esas plataformas. Varias en la misma dirección
+/// son «a la vez» y aquí se quiere «cualquiera», así que se pide una lista por
+/// cada una; con todas (o ninguna) no se filtra.
+fn wanted<'a>(c: &'a config::Config, f: &Filter) -> Vec<Option<&'a (String, String)>> {
+    let some: Vec<_> = c.platforms.iter().filter(|p| f.platforms.contains(&p.0)).map(Some).collect();
+    if some.is_empty() || some.len() == c.platforms.len() {
+        vec![None]
+    } else {
+        some
+    }
+}
+
+/// La dirección de una lista.
+fn list_url(c: &config::Config, f: &Filter, platform: Option<&str>, page: u32) -> String {
     let mut u = format!("{}/{}", c.site, if f.tools { "tools" } else { "games" });
     let mut add = |s: String| u.push_str(&format!("/{s}"));
     if !f.order.is_empty() && c.orders.contains(&f.order) {
@@ -160,15 +174,14 @@ fn list_url(c: &config::Config, f: &Filter, page: u32) -> String {
     if !f.price.is_empty() && c.prices.contains(&f.price) {
         add(f.price.clone());
     }
-    add("platform-linux".into());
+    if let Some(p) = platform.filter(|p| slug(p)) {
+        add(p.into());
+    }
     // Los géneros, como etiquetas: «genre-» solo conoce algunos y con el resto
     // (cartas, lucha, carreras…) devuelve la lista sin filtrar, sin avisar.
-    if c.genres.contains(&f.genre) {
-        add(format!("tag-{}", f.genre));
-    }
-    if slug(&f.tag) && f.tag != f.genre {
-        add(format!("tag-{}", f.tag));
-    }
+    // Por orden: si no, itch.io redirige y se pierde el número de página.
+    let tags: std::collections::BTreeSet<_> = f.tags.iter().filter(|t| slug(t)).take(10).map(|t| format!("tag-{t}")).collect();
+    tags.into_iter().for_each(add);
     format!("{u}.xml?page={}", page.clamp(1, 200))
 }
 
@@ -290,15 +303,58 @@ fn parse_rss(xml: &str) -> Option<Vec<Item>> {
 }
 
 pub fn list(f: &Filter, page: u32) -> Result<List, Problem> {
-    let url = list_url(config::get(), f, page);
-    let r = fetch(&url, LIST_TTL, parse_rss);
+    let urls: Vec<_> = wanted(config::get(), f).into_iter().map(|p| (list_url(config::get(), f, p.map(|p| p.1.as_str()), page), p.map(|p| p.0.as_str()))).collect();
+    let all: Vec<_> = std::thread::scope(|s| {
+        let t: Vec<_> = urls.iter().map(|(u, p)| s.spawn(|| one_list(u, *p))).collect();
+        t.into_iter().map(|t| t.join().unwrap_or_else(|_| Err(Problem::format("")))).collect()
+    });
+    mix(all)
+}
+
+/// Junta las listas de cada plataforma: una de cada por turno, que es como
+/// saldrían ordenadas juntas, y sin repetir. Si alguna falla, valen las demás.
+fn mix(all: Vec<Result<List, Problem>>) -> Result<List, Problem> {
+    let (mut lists, mut out, mut failed) = (vec![], List { items: vec![], more: false, stale: None }, None);
+    for r in all {
+        match r {
+            Ok(l) => {
+                out.more |= l.more;
+                out.stale = out.stale.or(l.stale);
+                lists.push(l.items.into_iter());
+            }
+            Err(e) => failed = Some(e),
+        }
+    }
+    if let (true, Some(e)) = (lists.is_empty(), &failed) {
+        return Err(e.clone());
+    }
+    out.stale = out.stale.or(failed);
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let row: Vec<_> = lists.iter_mut().filter_map(Iterator::next).collect();
+        if row.is_empty() {
+            return Ok(out);
+        }
+        out.items.extend(row.into_iter().filter(|i| seen.insert(i.url.clone())));
+    }
+}
+
+fn one_list(url: &str, platform: Option<&str>) -> Result<List, Problem> {
+    let r = fetch(url, LIST_TTL, parse_rss);
     // Si el RSS cambia o lo quitan, lo mismo está en la página de siempre.
     let changed = match &r {
         Ok((_, stale)) => stale.as_ref().is_some_and(gone),
         Err(e) => gone(e),
     };
     let other = changed.then(|| fetch(&url.replacen(".xml?", "?", 1), LIST_TTL, parse_cells).ok().filter(|r| r.1.is_none())).flatten();
-    let (items, stale) = other.map_or(r, Ok)?;
+    let (mut items, stale) = other.map_or(r, Ok)?;
+    // Si sale en la lista de Linux, es que lo hay para Linux, aunque sus datos
+    // solo digan «web».
+    if let Some(p) = platform {
+        for i in items.iter_mut().filter(|i| !i.platforms.iter().any(|x| x == p)) {
+            i.platforms.push(p.into());
+        }
+    }
     Ok(List { more: items.len() >= PER_PAGE, items, stale })
 }
 
@@ -349,6 +405,118 @@ fn parse_cells(html: &str) -> Option<Vec<Item>> {
         })
         .collect();
     (!out.is_empty()).then_some(out)
+}
+
+// ---------- Etiquetas ----------
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub slug: String,
+    /// Como la escribe itch.io, en inglés.
+    pub name: String,
+}
+
+const TAGS: &str = include_str!("../etiquetas.json");
+const TAGS_TTL: u64 = 14 * 86400;
+
+fn tags_file() -> PathBuf {
+    crate::paths::cache_dir().join("itch-etiquetas.json")
+}
+
+fn read_tags(json: &str) -> Option<Vec<Tag>> {
+    let v: Vec<(String, String)> = serde_json::from_str(json).ok()?;
+    let v: Vec<_> = v.into_iter().filter(|t| slug(&t.0) && !t.1.is_empty()).map(|(slug, name)| Tag { slug, name }).collect();
+    (!v.is_empty()).then_some(v)
+}
+
+/// Las que trae la app, o las últimas que se han traído.
+pub fn tags() -> Vec<Tag> {
+    std::fs::read_to_string(tags_file()).ok().and_then(|t| read_tags(&t)).or_else(|| read_tags(TAGS)).unwrap_or_default()
+}
+
+/// De «/games/tag-rpg», «/game-assets/tag-16x16» o «/games/genre-action»: rpg,
+/// 16x16, action.
+fn tag_slug(href: &str) -> Option<String> {
+    let s = href.split(['?', '#']).next()?.rsplit('/').next()?;
+    let s = s.strip_prefix("tag-").or_else(|| s.strip_prefix("genre-")).unwrap_or(s);
+    slug(s).then(|| s.to_string())
+}
+
+/// Todas las del desplegable de la página (por orden alfabético).
+fn parse_all_tags(html: &str) -> Vec<Tag> {
+    let Some((_, t)) = html.split_once(config::get().marks.tags.as_str()) else { return vec![] };
+    let t = t.split("</select>").next().unwrap_or("");
+    t.split("<option ").skip(1).filter_map(|o| Some(Tag { slug: tag_slug(&attr(o, "value")?)?, name: plain(o.split_once('>')?.1.split("</").next()?) })).filter(|t| !t.name.is_empty()).collect()
+}
+
+/// Las de una página, por orden de uso.
+fn parse_tag_page(html: &str) -> Vec<String> {
+    let mark = config::get().marks.tag.as_str();
+    let hits = html.match_indices(mark).filter_map(|(i, _)| {
+        let tag = &html[html[..i].rfind('<')?..];
+        tag_slug(&attr(&tag[..tag.find('>')?], "href")?)
+    });
+    hits.collect()
+}
+
+/// Las más usadas delante; las que no salen por uso, detrás.
+fn order_tags(all: Vec<Tag>, used: &[String]) -> Vec<Tag> {
+    let at: std::collections::HashMap<_, _> = used.iter().enumerate().rev().map(|(i, s)| (s.as_str(), i)).collect();
+    let mut all = all;
+    all.sort_by_key(|t| at.get(t.slug.as_str()).copied().unwrap_or(usize::MAX));
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|t| seen.insert(t.slug.clone()));
+    all
+}
+
+fn fetch_tags(pause: Duration) -> Result<Vec<Tag>, Problem> {
+    let url = |n: usize| format!("{}/tags?page={n}", config::get().site);
+    let first = get(&url(1))?;
+    let all = parse_all_tags(&first);
+    let mut used = parse_tag_page(&first);
+    for n in 2..=60 {
+        if used.is_empty() || used.len() >= all.len() {
+            break;
+        }
+        std::thread::sleep(pause);
+        let more = parse_tag_page(&get(&url(n))?);
+        if more.is_empty() {
+            break;
+        }
+        used.extend(more);
+    }
+    if used.is_empty() {
+        return Err(Problem::format(url(1)));
+    }
+    Ok(order_tags(all, &used))
+}
+
+/// Si hace días que no se miran, las trae otra vez, sin prisa. Una lista
+/// mucho más corta es que la página ha cambiado: se queda la buena.
+pub fn refresh_tags() -> Result<Option<Vec<Tag>>, Problem> {
+    static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_one) = BUSY.try_lock() else { return Ok(None) };
+    // Cuándo se miró por última vez, saliera bien o mal. La primera vez basta
+    // con las que trae la app.
+    let p = tags_file();
+    let tried = p.with_extension("mirado");
+    let old = age(&tried);
+    if old.is_some_and(|a| a < TAGS_TTL) {
+        return Ok(None);
+    }
+    let _ = std::fs::create_dir_all(crate::paths::cache_dir());
+    let _ = std::fs::write(&tried, "");
+    if old.is_none() {
+        return Ok(None);
+    }
+    let have = tags();
+    let v = fetch_tags(Duration::from_millis(if config::local(&config::get().site) { 0 } else { 1500 }))?;
+    if v.len() * 10 < have.len() * 8 {
+        return Err(Problem::format(format!("/tags: {} < {}", v.len(), have.len())));
+    }
+    let t: Vec<_> = v.iter().map(|t| (&t.slug, &t.name)).collect();
+    let _ = crate::appimage::write_atomic(&p, serde_json::to_string(&t).unwrap_or_default().as_bytes(), 0o600);
+    Ok((v != have).then_some(v))
 }
 
 // ---------- Ficha ----------
@@ -635,6 +803,49 @@ mod tests {
         assert_eq!((i.price, i.off), (None, 0), "gratis");
     }
 
+    #[test]
+    fn varias_plataformas() {
+        let l = |urls: &[&str], more| Ok(List { items: urls.iter().map(|u| Item { url: u.to_string(), ..Default::default() }).collect(), more, stale: None });
+        let r = mix(vec![l(&["a", "b", "c"], false), l(&["b", "d"], true)]).unwrap();
+        assert_eq!(r.items.iter().map(|i| i.url.as_str()).collect::<Vec<_>>(), ["a", "b", "d", "c"]);
+        assert!(r.more && r.stale.is_none());
+        let r = mix(vec![Err(Problem::server(500)), l(&["a"], false)]).unwrap();
+        assert!(r.items.len() == 1 && r.stale.is_some(), "si falla una, salen las otras y se dice");
+        assert!(mix(vec![Err(Problem::server(500)), Err(Problem::server(500))]).is_err());
+    }
+
+    #[test]
+    fn etiquetas() {
+        let v = read_tags(TAGS).unwrap();
+        assert!(v.len() > 800 && v.iter().any(|t| t.slug == "visual-novel" && t.name == "Visual Novel"), "{}", v.len());
+        let html = r#"<select class="tag_selector"><option value="">Find tag</option><option value="/games/tag-2d">2D</option><option value="/game-assets/tag-16x16">16x16</option><option value="/games/genre-rpg">Role &amp; Playing</option></select>
+            <div class="tag_cell"><a href="/games/genre-rpg" class="tag_title">RPG</a></div><div class="tag_cell"><a class="tag_title" data-x="1" href="/games/tag-2d">2D</a></div>"#;
+        let v = order_tags(parse_all_tags(html), &parse_tag_page(html));
+        assert_eq!(v.iter().map(|t| (t.slug.as_str(), t.name.as_str())).collect::<Vec<_>>(), [("rpg", "Role & Playing"), ("2d", "2D"), ("16x16", "16x16")]);
+        assert!(parse_all_tags("<html></html>").is_empty() && read_tags("[]").is_none() && read_tags("{").is_none());
+        for bad in crate::keep::broken(html) {
+            order_tags(parse_all_tags(&bad), &parse_tag_page(&bad));
+        }
+    }
+
+    /// Vuelve a hacer itch/etiquetas.json: LS_ETIQUETAS=carpeta con 1.html,
+    /// 2.html… ya bajadas o, sin ella, de itch.io.
+    #[test]
+    #[ignore]
+    fn etiquetas_nuevas() {
+        let v = match std::env::var("LS_ETIQUETAS") {
+            Ok(d) => {
+                let pages: Vec<_> = (1..60).map_while(|n| std::fs::read_to_string(format!("{d}/{n}.html")).ok()).collect();
+                order_tags(parse_all_tags(&pages[0]), &pages.iter().flat_map(|p| parse_tag_page(p)).collect::<Vec<_>>())
+            }
+            Err(_) => fetch_tags(Duration::from_millis(1500)).unwrap(),
+        };
+        assert!(v.len() > 700, "{}", v.len());
+        let rows: Vec<_> = v.iter().map(|t| serde_json::to_string(&(&t.slug, &t.name)).unwrap()).collect();
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../itch/etiquetas.json"), format!("[\n{}\n]\n", rows.join(",\n"))).unwrap();
+        println!("{} etiquetas; las primeras: {:?}", v.len(), &v[..8]);
+    }
+
     /// En los de pago, la demo va en otra lista; los que se juegan en su página
     /// no tienen archivos.
     #[test]
@@ -680,10 +891,14 @@ mod tests {
     #[test]
     fn direcciones() {
         let c = config::get();
-        let u = |f: Filter| list_url(c, &f, 2);
-        assert_eq!(u(Filter::default()), "https://itch.io/games/platform-linux.xml?page=2");
-        assert_eq!(u(Filter { order: "top-rated".into(), price: "free".into(), genre: "puzzle".into(), tag: "horror".into(), ..Default::default() }), "https://itch.io/games/top-rated/free/platform-linux/tag-puzzle/tag-horror.xml?page=2");
-        assert_eq!(u(Filter { order: "../x".into(), genre: "?".into(), tag: "a/b".into(), tools: true, ..Default::default() }), "https://itch.io/tools/platform-linux.xml?page=2");
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let u = |f: Filter| wanted(c, &f).into_iter().map(|p| list_url(c, &f, p.map(|p| p.1.as_str()), 2)).collect::<Vec<_>>();
+        assert_eq!(u(Filter::default()), ["https://itch.io/games.xml?page=2"]);
+        let f = Filter { order: "top-rated".into(), price: "free".into(), tags: s(&["puzzle", "horror", "puzzle"]), platforms: s(&["linux"]), ..Default::default() };
+        assert_eq!(u(f), ["https://itch.io/games/top-rated/free/platform-linux/tag-horror/tag-puzzle.xml?page=2"], "por orden y sin repetir");
+        let f = Filter { order: "../x".into(), tags: s(&["?", "a/b"]), platforms: s(&["linux", "mac", "../x"]), tools: true, ..Default::default() };
+        assert_eq!(u(f), ["https://itch.io/tools/platform-linux.xml?page=2", "https://itch.io/tools/platform-osx.xml?page=2"], "cualquiera de ellas, una lista por cada una");
+        assert_eq!(u(Filter { platforms: s(&["linux", "windows", "mac", "android", "web"]), ..Default::default() }).len(), 1, "todas es sin filtrar");
         for bad in ["https://itch.io.evil.com/x", "http://a.itch.io/x", "https://a.itch.io@evil.com/", "file:///etc/passwd", "https://evilitch.io/x"] {
             assert!(!is_page(bad), "{bad}");
         }
@@ -721,13 +936,13 @@ mod tests {
     #[test]
     #[ignore]
     fn itch_real() {
-        let l = list(&Filter::default(), 1).unwrap();
+        let l = list(&Filter { platforms: vec!["linux".into()], ..Default::default() }, 1).unwrap();
         assert!(l.items.len() > 20 && l.stale.is_none());
         let p = page(&l.items[0].url).unwrap();
         println!("{} de {}: {} archivos, {} capturas, {} bloques, {:?} {:?}", p.title, p.author, p.files.len(), p.shots.len(), p.description.len(), p.rating, p.facts);
         assert!(!p.partial && p.files.iter().any(|f| f.linux));
         // Las lecturas de reserva dan lo mismo.
-        let cells = parse_cells(&get(&list_url(config::get(), &Filter::default(), 1).replacen(".xml?", "?", 1)).unwrap()).unwrap();
+        let cells = parse_cells(&get(&list_url(config::get(), &Filter { platforms: vec!["linux".into()], ..Default::default() }, Some("platform-linux"), 1).replacen(".xml?", "?", 1)).unwrap()).unwrap();
         let same = cells.iter().filter(|c| l.items.iter().any(|i| i.url == c.url && i.title == c.title)).count();
         println!("reserva: {same} de {} iguales; con precio {} y {}", l.items.len(), cells.iter().filter(|c| c.price.is_some()).count(), l.items.iter().filter(|c| c.price.is_some()).count());
         assert!(same > 25, "{same}");

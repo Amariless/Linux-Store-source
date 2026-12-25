@@ -31,6 +31,7 @@ c.dispatchEvent(new MouseEvent("mouseenter")); await frame(); await frame(); con
 
 def wishes():
     # --- Deseados: guardar desde tarjeta y desde ficha, en cada tienda.
+    s.click("Explorar", ".tabs")
     s.js("await until(() => document.querySelector('.home .app-card')); return 1;")
     name = s.js("return document.querySelector('.home .app-card .name').innerText;")
     source = s.js("return document.querySelector('.home .app-card .badge').innerText;")

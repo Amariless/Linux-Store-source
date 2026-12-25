@@ -10,7 +10,7 @@
       "linux-arm64": "4f2da37785fd9cbc15052427490e4e4f5cd735a019f21554d6273fa9a3490152"
     },
     "methods": [
-      "Version.Get", "Profile.List", "Profile.LoginWithAPIKey", "Profile.LoginWithOAuthCode", "Profile.Forget",
+      "Version.Get", "Profile.List", "Profile.UseSavedLogin", "Profile.LoginWithAPIKey", "Profile.LoginWithOAuthCode", "Profile.Forget",
       "Search.Games", "Fetch.ProfileOwnedKeys", "Fetch.Cave", "Install.GetUploads", "Install.PlanUpload",
       "Install.Locations.List", "Install.Locations.Add", "Install.Queue", "Install.Perform", "Install.Cancel",
       "Launch.GetTargets", "CheckUpdate", "Uninstall.Perform"
@@ -36,12 +36,15 @@
     "web": "html_embed_widget",
     "info": "class=\"game_info_panel_widget",
     "shot": "data-image_lightbox=\"true\"",
+    "tags": "class=\"tag_selector\"",
+    "tag": "class=\"tag_title\"",
     "id": "content=\"games/"
   },
   "purchase": "/purchase",
+  "purchases_page": "https://itch.io/my-purchases",
   "keys_page": "https://itch.io/user/settings/api-keys",
   "register_page": "https://itch.io/register",
   "orders": ["", "new-and-popular", "top-rated", "top-sellers", "newest"],
-  "prices": ["", "free", "on-sale", "5-dollars-or-less"],
-  "genres": ["action", "adventure", "card-game", "educational", "fighting", "interactive-fiction", "platformer", "puzzle", "racing", "rhythm", "rpg", "shooter", "simulation", "sports", "strategy", "survival", "visual-novel", "other"]
+  "prices": ["", "free", "on-sale", "5-dollars-or-less", "15-dollars-or-less"],
+  "platforms": [["linux", "platform-linux"], ["windows", "platform-windows"], ["mac", "platform-osx"], ["android", "platform-android"], ["web", "platform-web"]]
 }

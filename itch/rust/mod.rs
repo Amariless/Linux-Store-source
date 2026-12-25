@@ -48,12 +48,13 @@ pub struct Status {
     user: Option<User>,
     /// Se puede entrar desde el navegador (hay aplicación registrada).
     browser: bool,
+    purchases_page: String,
     keys_page: String,
     register_page: String,
     isolate: bool,
     orders: Vec<String>,
     prices: Vec<String>,
-    genres: Vec<String>,
+    platforms: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -126,12 +127,13 @@ pub async fn itch_status(state: St<'_>) -> R<Status> {
             supported: butler::channel().is_some(),
             user,
             browser: !c.oauth.client_id.is_empty(),
+            purchases_page: c.purchases_page.clone(),
             keys_page: c.keys_page.clone(),
             register_page: c.register_page.clone(),
             isolate: juegos::can_isolate(),
             orders: c.orders.clone(),
             prices: c.prices.clone(),
-            genres: c.genres.clone(),
+            platforms: c.platforms.iter().map(|p| p.0.clone()).collect(),
         })
     })
     .await
@@ -190,6 +192,14 @@ pub async fn itch_heal(app: AppHandle, butler: bool) -> R<bool> {
     .await
 }
 
+/// La búsqueda de itch.io, en la misma ventana. Su robots.txt pide que no se lea
+/// con programas: aquí la ve una persona, como en cualquier navegador.
+#[tauri::command]
+pub async fn itch_web_search(app: AppHandle, query: String) -> R<()> {
+    let q: String = query.trim().chars().take(100).collect::<String>().bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    ventana::open(&app, &format!("{}/search?q={q}", config::get().site))
+}
+
 /// La página de itch.io en una ventana de la app (ventana.rs).
 #[tauri::command]
 pub async fn itch_web(app: AppHandle, url: Option<String>) -> R<()> {
@@ -240,6 +250,12 @@ pub async fn itch_login_key(key: String) -> R<()> {
     run(move || butler::call("Profile.LoginWithAPIKey", json!({ "apiKey": key.trim() })).map(|_| ())).await
 }
 
+/// Pone al día el nombre y la foto: butler guarda los del día en que se entró.
+#[tauri::command]
+pub async fn itch_me() -> R<()> {
+    run(|| butler::call("Profile.UseSavedLogin", json!({ "profileId": profile()? })).map(|_| ())).await
+}
+
 #[tauri::command]
 pub async fn itch_logout() -> R<()> {
     run(|| {
@@ -264,6 +280,23 @@ pub async fn itch_list(state: St<'_>, filter: web::Filter, page: u32) -> R<web::
         let l = web::list(&filter, page)?;
         allow(&st, l.items.iter().filter_map(|i| i.cover.clone()));
         Ok(l)
+    })
+    .await
+}
+
+/// Todas las etiquetas de itch.io, de más a menos usadas. Da las que haya y, si
+/// son de hace tiempo, las pone al día por detrás (avisa con «itch-tags»).
+#[tauri::command]
+pub async fn itch_tags(app: AppHandle) -> R<Vec<web::Tag>> {
+    run(move || {
+        std::thread::spawn(move || match web::refresh_tags() {
+            Ok(Some(v)) => {
+                let _ = app.emit("itch-tags", v);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("[itch] etiquetas: {e}"),
+        });
+        Ok(web::tags())
     })
     .await
 }
@@ -297,14 +330,16 @@ fn item_from(g: &Value) -> Option<web::Item> {
     })
 }
 
-/// Buscar necesita cuenta: itch.io solo deja buscar así.
+/// Lo que butler ya conoce por ese nombre: lo de la cuenta y lo que se ha
+/// abierto. No pregunta a itch.io (dejó de hacerlo), así que solo completa la
+/// lista por etiqueta; para buscar en todo itch.io está su página.
 #[tauri::command]
 pub async fn itch_search(state: St<'_>, query: String) -> R<Vec<web::Item>> {
     let st = state.inner().clone();
     run(move || {
         let v = butler::call("Search.Games", json!({ "profileId": profile()?, "query": query.trim() }))?;
         let games = v["games"].as_array().ok_or_else(|| Problem::butler("Search.Games"))?;
-        let items: Vec<_> = games.iter().filter_map(item_from).filter(|i| i.platforms.iter().any(|p| p == "linux")).collect();
+        let items: Vec<_> = games.iter().filter_map(item_from).collect();
         allow(&st, items.iter().filter_map(|i| i.cover.clone()));
         Ok(items)
     })

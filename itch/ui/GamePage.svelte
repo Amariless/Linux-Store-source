@@ -14,7 +14,7 @@
   import TrustCard from "../../src/components/TrustCard.svelte";
   import { play } from "./actions";
   import Notice from "./Notice.svelte";
-  import { itch, itchApi, problem, type Page, type Problem } from "./itch.svelte";
+  import { itch, itchApi, problem, tagName, type Page, type Problem } from "./itch.svelte";
 
   let { url }: { url: string } = $props();
   let p = $state.raw<Page | null>(null);
@@ -207,7 +207,7 @@
           {/if}
           {#if p.tags.length}
             <h2>{t("Etiquetas")}</h2>
-            <div class="chips">{#each p.tags as x}<button class="chip" onclick={() => itch.open({ tag: x })}>{x.replaceAll("-", " ")}</button>{/each}</div>
+            <div class="chips">{#each p.tags as x}<button class="chip" onclick={() => itch.open({ tags: [x] })}>{tagName(x)}</button>{/each}</div>
           {/if}
         </aside>
       </div>

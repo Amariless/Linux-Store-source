@@ -72,7 +72,7 @@ for g in GAMES.values():
 PLATFORMS = {"linux": ("linux", "icon-tux"), "windows": ("windows", "icon-windows8"), "osx": ("osx", "icon-apple"), "web": ("html", "web_flag"), "android": ("android", "icon-android")}
 PRICES = {"free": lambda g: g["now"] == 0, "on-sale": lambda g: g["sale"], "5-dollars-or-less": lambda g: 0 < g["now"] <= 500, "15-dollars-or-less": lambda g: 0 < g["now"] <= 1500}
 # (nombre, slug, cuántos): las de los juegos y muchas más, como las de verdad.
-TAGS = [("2D", "2d", 9000), ("Horror", "horror", 8000), ("Action", "action", 7000), ("Puzzle", "puzzle", 6000)] + [(f"Etiqueta {i:03}", f"etiqueta-{i:03}", 5000 - i) for i in range(1, 401)]
+TAGS = [("2D", "2d", 9000), ("Horror", "horror", 8000), ("Action", "action", 7000), ("Puzzle", "puzzle", 6000)] + [(f"Etiqueta {i:03}", f"etiqueta-{i:03}", 5000 - i) for i in range(1, 701)]
 
 
 class H(http.server.BaseHTTPRequestHandler):

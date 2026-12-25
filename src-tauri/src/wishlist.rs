@@ -129,7 +129,7 @@ fn shown(st: &AppState, mut v: Vec<Wish>) -> Vec<Wish> {
         let loaded = w.store != "snap" && status.get(&w.store).is_some_and(|s| s.state == "ready" && s.count > 0 && s.error.is_none());
         w.gone = loaded && ix.get(&w.store, &w.id).is_none() && ix.installed_version(&w.store, &w.id).is_none();
     }
-    v.sort_by(|a, b| b.added.cmp(&a.added));
+    v.sort_by_key(|w| std::cmp::Reverse(w.added));
     v
 }
 

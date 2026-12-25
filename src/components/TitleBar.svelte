@@ -406,6 +406,11 @@
   }
 
   @media (max-width: 1320px) {
+    /* Sin sitio de sobra, crecer le quitaría letras a las pestañas. */
+    .search:focus-within,
+    .search.active {
+      width: 230px;
+    }
     .many .brand {
       display: none;
     }

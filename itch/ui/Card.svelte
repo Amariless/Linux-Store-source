@@ -3,7 +3,7 @@
   import { mediaUrl } from "../../src/lib/api";
   import Icon from "../../src/components/Icon.svelte";
   import Wished from "../../src/components/Wished.svelte";
-  import { itch, type Item } from "./itch.svelte";
+  import { itch, platformName, type Item } from "./itch.svelte";
 
   let { item: i }: { item: Item } = $props();
   let broken = $state(false);
@@ -22,6 +22,8 @@
     {#if i.text}<span class="about">{i.text}</span>{/if}
     <span class="tags">
       {#if have}<span class="badge ok"><Icon name="check" size={12} />{t("Instalado")}</span>{/if}
+      <!-- Con otras plataformas puestas, que se vea cuáles no son para Linux. -->
+      {#if i.platforms.length && !i.platforms.includes("linux")}<span class="badge">{i.platforms.map(platformName).join(", ")}</span>{/if}
       <span class="badge">{i.price ?? t("Gratis")}{#if i.off}<s>{i.full}</s>{/if}</span>
       {#if i.off}<span class="badge ok">−{i.off} %</span>{/if}
     </span>
@@ -103,6 +105,7 @@
   }
   .tags {
     display: flex;
+    overflow: hidden;
     gap: 6px;
     margin-top: auto;
   }

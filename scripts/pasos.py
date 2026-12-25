@@ -27,8 +27,7 @@ class Steps:
 
     def open(self):
         self.app = App(self.lab, self.binary)
-        self.see("Instaladas", 30)
-        self.js("await until(() => !document.querySelector('#splash:not(.out)')); return 1;")
+        self.js("await until(() => document.querySelector('.tabs button') && !document.querySelector('#splash:not(.out)')); return 1;")
 
     def close(self):
         if self.app:

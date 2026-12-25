@@ -101,7 +101,7 @@
   {#if cf.games?.length}
     <div class="bar">
       <label>{t("Juego")}<select value={cf.game} onchange={(e) => cf.pick(Number(e.currentTarget.value))}>{#each cf.games as g (g.id)}<option value={g.id}>{g.name}</option>{/each}</select></label>
-      <label>{t("Ordenar")}<select value={cf.sort || cf.status?.sorts[0]?.id} onchange={(e) => (cf.sort = Number(e.currentTarget.value))}>{#each cf.status?.sorts ?? [] as s (s.id)}<option value={s.id}>{sortName(s.name)}</option>{/each}</select></label>
+      <label>{t("Ordenar")}<select value={cf.sort || cf.status?.sorts[0]?.id} onchange={(e) => cf.order(Number(e.currentTarget.value))}>{#each cf.status?.sorts ?? [] as s (s.id)}<option value={s.id}>{sortName(s.name)}</option>{/each}</select></label>
     </div>
     {#if classes?.game === cf.game && classes.list.length}
       <div class="chips">
@@ -117,7 +117,8 @@
     <div style="height:18px"></div>
     <SkeletonGrid />
   {:else if !items.length}
-    <div class="empty"><Icon name="box" /><p>{cf.query ? t("Sin resultados para «{query}».", { query: cf.query }) : cf.games?.length ? t("Nada que mostrar con estos filtros.") : t("Tu clave no da acceso a ningún juego.")}</p></div>
+    <div class="empty"><Icon name="box" /><p>{cf.query ? t("Sin resultados para «{query}».", { query: cf.query }) : cf.games?.length ? t("Nada que mostrar con estos filtros.") : t("Tu clave no da acceso a ningún juego.")}</p>
+      {#if cf.cls !== null || cf.query}<button class="btn tonal" onclick={() => ((cf.cls = null), cf.search(""))}>{t("Quitar filtros")}</button>{/if}</div>
   {:else}
     <p class="muted count">{tn(total, "{n} resultado", "{n} resultados")}{#if cf.query} · «{cf.query}» <button class="link" onclick={() => cf.search("")}>{t("Quitar la búsqueda")}</button>{/if}</p>
     <div class="grid">

@@ -28,11 +28,14 @@ pub struct Config {
     pub oauth: OAuth,
     /// Lo que se añade a la página de un juego para comprarlo.
     pub purchase: String,
+    /// Lo que se ha comprado con la cuenta, en la web.
+    pub purchases_page: String,
     pub keys_page: String,
     pub register_page: String,
     pub orders: Vec<String>,
     pub prices: Vec<String>,
-    pub genres: Vec<String>,
+    /// Cada plataforma, y lo que se añade a la dirección para pedir solo esa.
+    pub platforms: Vec<(String, String)>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -52,6 +55,9 @@ pub struct Marks {
     pub web: String,
     pub info: String,
     pub shot: String,
+    /// La lista de todas las etiquetas y, por orden de uso, cada una.
+    pub tags: String,
+    pub tag: String,
     pub id: String,
 }
 
