@@ -2,6 +2,7 @@
   import { t } from "../../src/lib/i18n.svelte";
   import { mediaUrl } from "../../src/lib/api";
   import Icon from "../../src/components/Icon.svelte";
+  import Wished from "../../src/components/Wished.svelte";
   import { itch, type Item } from "./itch.svelte";
 
   let { item: i }: { item: Item } = $props();
@@ -10,6 +11,7 @@
   const have = $derived(!!itch.installed(i.url));
 </script>
 
+<Wished what={{ store: "itch", id: i.url, name: i.title, by: i.author, icon: i.cover, price: i.price }}>
 <button class="game" onclick={() => (itch.game = i.url)}>
   <span class="cover">
     {#if cover}<img src={cover} alt="" loading="lazy" decoding="async" draggable="false" onerror={() => (broken = true)} />{:else}<Icon name="game" size={36} />{/if}
@@ -24,6 +26,7 @@
     </span>
   </span>
 </button>
+</Wished>
 
 <style>
   .game {

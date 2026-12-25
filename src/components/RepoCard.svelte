@@ -5,12 +5,14 @@
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
+  import Wished from "./Wished.svelte";
 
   let { repo: r, index = 0, animate = true }: { repo: GhRepo; index?: number; animate?: boolean } = $props();
   const lang = $derived(r.languages[0]?.[0] ?? r.language);
   const full = (n: number) => n.toLocaleString(i18n.locale);
 </script>
 
+<Wished what={{ store: "github", id: r.full_name, name: r.name, by: r.owner, icon: r.icon ?? r.avatar, price: null }}>
 <button class="repo" class:animate style="--i:{Math.min(index, 24)}" onclick={() => (store.repo = r.full_name)}>
   <span class="top">
     <AppIcon src={r.icon ?? r.avatar} backup={r.icon ? r.avatar : null} name={r.name} size={48} person={!r.icon} />
@@ -33,6 +35,7 @@
     {#if lang}<span class="lang"><i style="background:{langColor(lang)}"></i><span>{lang}</span></span>{/if}
   </span>
 </button>
+</Wished>
 
 <style>
   .repo {
@@ -86,6 +89,10 @@
   .owner {
     font-size: 12.5px;
     color: var(--on-surface-variant);
+  }
+  /* Sitio para el corazón. */
+  :global(.wished:is(.kept, :hover, :focus-within)) .who {
+    padding-right: 26px;
   }
   .name,
   .owner,

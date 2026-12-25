@@ -6,6 +6,7 @@
   import { dragScroll, glideTo } from "../lib/scroll";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import Heart from "./Heart.svelte";
   import Icon from "./Icon.svelte";
   import Lightbox from "./Lightbox.svelte";
   import Reviews from "./Reviews.svelte";
@@ -173,6 +174,7 @@
           {:else}
             <button class="btn filled install" onclick={() => d && (store.installTarget = d.entry)}><Icon name="download" />{t("Instalar")}</button>
           {/if}
+          <Heart what={{ store: d.entry.source, id: d.entry.id, name: d.entry.name, by: d.developer ?? "", icon: d.entry.icon, price: null }} />
         </div>
       </div>
 

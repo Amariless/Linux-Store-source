@@ -168,6 +168,18 @@ pub async fn cf_page(state: St<'_>, project: i64) -> R<Page> {
     .await
 }
 
+/// Los de la lista de deseados, de la que solo se guarda el número: el nombre se
+/// pide cada vez. Los que falten es que ya no están.
+#[tauri::command]
+pub async fn cf_projects(state: St<'_>, ids: Vec<i64>) -> R<Vec<api::Project>> {
+    online(&state, move |st| {
+        let v: Vec<api::Project> = if ids.is_empty() { vec![] } else { api::projects(&ids)?.into_iter().map(|p| p.0).collect() };
+        allow(st, v.iter().flat_map(pictures));
+        Ok(v)
+    })
+    .await
+}
+
 #[derive(Serialize)]
 pub struct MoreFiles {
     files: Vec<api::File>,

@@ -6,6 +6,7 @@
   import { dragScroll } from "../../src/lib/scroll";
   import { store } from "../../src/lib/store.svelte";
   import AppIcon from "../../src/components/AppIcon.svelte";
+  import Heart from "../../src/components/Heart.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Lightbox from "../../src/components/Lightbox.svelte";
   import Readme from "../../src/components/Readme.svelte";
@@ -83,6 +84,7 @@
           {#if job}<span class="muted" role="status">{job.phase ?? t("En cola")}{job.progress ? ` · ${Math.round(job.progress * 100)} %` : ""}</span>
           {:else if best}<button class="btn filled" onclick={() => get(best)}><Icon name="download" />{t("Descargar")}</button>{/if}
           <button class="btn {best ? 'outlined' : 'filled'}" onclick={() => store.openLink(p.url)}><Icon name="external" />{t("Ver en CurseForge")}</button>
+          <Heart what={{ store: "curseforge", id: String(p.id), name: p.name, by: p.author, icon: null, price: null }} />
         </div>
       </div>
 

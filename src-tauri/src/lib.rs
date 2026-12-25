@@ -45,6 +45,7 @@ pub mod settings;
 pub mod sources;
 pub mod theme;
 pub mod titlebar;
+pub mod wishlist;
 pub mod window;
 
 use keep::Hold;
@@ -335,6 +336,7 @@ pub fn run() {
             curseforge::cf_classes,
             curseforge::cf_search,
             curseforge::cf_page,
+            curseforge::cf_projects,
             curseforge::cf_files,
             curseforge::cf_pick_folder,
             curseforge::cf_install,
@@ -343,6 +345,10 @@ pub fn run() {
             curseforge::cf_remove,
             curseforge::cf_updates,
             curseforge::cf_update,
+            wishlist::wishes,
+            wishlist::wish_add,
+            wishlist::wish_remove,
+            wishlist::wish_check,
             itch::itch_status,
             itch::itch_setup,
             itch::itch_newer,

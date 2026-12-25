@@ -5,6 +5,7 @@
   import { bytes } from "../../src/lib/format";
   import { dragScroll, glideTo } from "../../src/lib/scroll";
   import { store } from "../../src/lib/store.svelte";
+  import Heart from "../../src/components/Heart.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Lightbox from "../../src/components/Lightbox.svelte";
   import Readme from "../../src/components/Readme.svelte";
@@ -118,6 +119,7 @@
             <button class="btn filled" disabled={none} onclick={() => (itch.setup = { page: p })}><Icon name="download" />{t("Instalar")}</button>
           {/if}
           <button class="btn outlined" onclick={() => p && store.openLink(p.url)}><Icon name="external" />{t("Ver en itch.io")}</button>
+          <Heart what={{ store: "itch", id: p.url, name: p.title, by: p.author, icon: p.cover, price: p.price }} />
         </div>
       </div>
 

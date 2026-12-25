@@ -28,9 +28,10 @@
   import Explore from "./pages/Explore.svelte";
   import Installed from "./pages/Installed.svelte";
   import Updates from "./pages/Updates.svelte";
+  import Wishlist from "./pages/Wishlist.svelte";
 
-  const label = (x: Tab) => (x === "explore" ? t("Explorar") : x === "installed" ? t("Instaladas") : t("Actualizaciones"));
-  const order: Tab[] = ["explore", "github", "itch", "curseforge", "installed", "updates"];
+  const label = (x: Tab) => (x === "explore" ? t("Explorar") : x === "installed" ? t("Instaladas") : x === "wishlist" ? t("Deseados") : t("Actualizaciones"));
+  const order: Tab[] = ["explore", "github", "itch", "curseforge", "installed", "updates", "wishlist"];
   // Cada pestaña se monta la primera vez que se abre y después se queda viva
   // (oculta): volver a ella es instantáneo y conserva el scroll.
   let visited = $state<Record<string, boolean>>({ explore: true });
@@ -165,6 +166,7 @@
           {:else if t === "itch"}<ItchSafe><Itch /></ItchSafe>
           {:else if t === "curseforge"}<Safe name="CurseForge" load={() => import("../curseforge/ui/Curseforge.svelte")} />
           {:else if t === "installed"}<Safe name={label(t)}><Installed /></Safe>
+          {:else if t === "wishlist"}<Safe name={label(t)}><Wishlist /></Safe>
           {:else}<Safe name={label(t)}><Updates /></Safe>{/if}
         </div>
       {/if}

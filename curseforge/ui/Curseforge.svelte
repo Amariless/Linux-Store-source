@@ -6,6 +6,7 @@
   import { store } from "../../src/lib/store.svelte";
   import AppIcon from "../../src/components/AppIcon.svelte";
   import Icon from "../../src/components/Icon.svelte";
+  import Wished from "../../src/components/Wished.svelte";
   import SkeletonGrid from "../../src/components/SkeletonGrid.svelte";
   import { cf, cfApi, problem, sortName, type Named, type Problem, type Project } from "./curseforge.svelte";
   import Install from "./Install.svelte";
@@ -121,6 +122,7 @@
     <p class="muted count">{tn(total, "{n} resultado", "{n} resultados")}{#if cf.query} · «{cf.query}» <button class="link" onclick={() => cf.search("")}>{t("Quitar la búsqueda")}</button>{/if}</p>
     <div class="grid">
       {#each items as p (p.id)}
+        <Wished what={{ store: "curseforge", id: String(p.id), name: p.name, by: p.author, icon: null, price: null }}>
         <button class="mod card" onclick={() => (cf.project = p.id)}>
           <AppIcon src={mediaUrl(p.logo) ? p.logo : null} name={p.name} size={56} />
           <span class="text">
@@ -134,6 +136,7 @@
             </span>
           </span>
         </button>
+        </Wished>
       {/each}
     </div>
     {#if more}<div class="end"><button class="btn tonal" disabled={moreBusy} onclick={loadMore}>{moreBusy ? t("Cargando…") : t("Cargar más")}</button></div>{/if}

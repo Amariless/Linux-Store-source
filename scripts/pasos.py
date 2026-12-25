@@ -1,0 +1,95 @@
+"""Pasos comunes para probar la app de verdad sin tocar nada tuyo: abre el
+programa en la pantalla invisible de benchmark.py, con una carpeta personal de
+prueba, y pulsa, lee y hace capturas. Lo usa scripts/prueba-interfaz.py."""
+import base64
+import json
+import pathlib
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from benchmark import App, Lab  # noqa: E402,F401
+
+
+class Steps:
+    def __init__(self, lab, binary, out=None):
+        self.lab, self.binary, self.count = lab, binary, 0
+        self.out = pathlib.Path(out) if out else None
+        if self.out:
+            self.out.mkdir(parents=True, exist_ok=True)
+        self.app = None
+
+    def open(self):
+        self.app = App(self.lab, self.binary)
+        self.see("Instaladas", 30)
+        self.js("await until(() => !document.querySelector('#splash:not(.out)')); return 1;")
+
+    def close(self):
+        if self.app:
+            self.app.close()
+        self.app = None
+
+    def js(self, code, *args):
+        return self.app.js(code, *args)
+
+    def shot(self, name):
+        self.count += 1
+        if self.out:
+            time.sleep(0.45)
+            with urllib.request.urlopen(f"{self.app.url}/{self.app.id}/screenshot") as r:
+                (self.out / f"{self.count:02}-{name}.png").write_bytes(base64.b64decode(json.load(r)["value"]))
+
+    def text(self):
+        return self.js("return document.body.innerText;")
+
+    def fail(self, why):
+        self.shot("fallo")
+        raise SystemExit(f"MAL: {why}. En la página:\n{self.text()[-1800:]}")
+
+    def see(self, what, secs=20):
+        end = time.time() + secs
+        while what not in self.text():
+            if time.time() > end:
+                self.fail(f"no sale «{what}»")
+            time.sleep(0.1)
+        print("bien:", what.replace("\n", " "))
+
+    def gone(self, what, secs=10):
+        end = time.time() + secs
+        while what in self.text():
+            if time.time() > end:
+                self.fail(f"sigue saliendo «{what}»")
+            time.sleep(0.1)
+        print("bien: ya no sale", what)
+
+    def click(self, label, within="body", last=False):
+        ok = self.js(
+            """const all = [...document.querySelectorAll(arguments[1])].flatMap((r) => [...r.querySelectorAll("button, label, summary")]).filter((b) => b.offsetParent !== null && !b.disabled);
+            const name = (b) => b.getAttribute("aria-label") ?? b.innerText.trim();
+            const hit = all.filter((b) => b.innerText.trim() === arguments[0] || name(b) === arguments[0]);
+            const some = hit.length ? hit : all.filter((b) => b.innerText.includes(arguments[0]));
+            const b = arguments[2] ? some.at(-1) : some[0];
+            if (b) b.click();
+            await new Promise((r) => setTimeout(r, 350));
+            return !!b;""",
+            label, within, last,
+        )
+        if not ok:
+            self.fail(f"no hay ningún botón «{label}»")
+
+    def key(self, key):
+        self.js("""(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: arguments[0], bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 400)); return 1;""", key)
+
+    def fill(self, selector, value):
+        self.js("""const i = document.querySelector(arguments[0]); i.focus(); i.value = arguments[1]; for (const e of ["input", "change"]) i.dispatchEvent(new Event(e, { bubbles: true })); await new Promise((r) => setTimeout(r, 350)); return 1;""", selector, value)
+
+
+def fake_itch(conf):
+    """El itch.io de mentira, y la app apuntando a él."""
+    p = subprocess.Popen([sys.executable, ROOT / "itch/pruebas/itch_falso.py"], stdout=subprocess.PIPE, text=True)
+    site = p.stdout.readline().strip()
+    (conf / "itch.json").write_text(json.dumps({"site": site}))
+    return p, site

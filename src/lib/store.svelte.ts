@@ -1,11 +1,12 @@
 import { setLocale, t } from "./i18n.svelte";
-import { api, on, type Settings, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type StoreId, type UpdatesReport } from "./api";
+import { api, on, type Settings, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type StoreId, type UpdatesReport, type Wish } from "./api";
 
 import type { GhList } from "./github.svelte";
 import { cf, type Place as CfPlace } from "../../curseforge/ui/curseforge.svelte";
 import { itch, type Place as ItchPlace } from "../../itch/ui/itch.svelte";
+import { wishlist } from "./wishlist.svelte";
 
-export type Tab = "explore" | "github" | "itch" | "curseforge" | "installed" | "updates";
+export type Tab = "explore" | "github" | "itch" | "curseforge" | "installed" | "updates" | "wishlist";
 
 export interface JobView extends JobEvent {
   startedAt: number;
@@ -61,20 +62,34 @@ class Store {
   }
   closeRepo() {
     const last = this.#back[this.#back.length - 1];
-    if (last && last.tab === "github" && !last.repo) this.go(-1);
+    if (last && (last.tab === "wishlist" || (last.tab === "github" && !last.repo))) this.go(-1);
     else this.repo = null;
   }
 
   closeGame() {
     const last = this.#back[this.#back.length - 1];
-    if (last && last.tab === "itch" && !last.itch.game) this.go(-1);
+    if (last && (last.tab === "wishlist" || (last.tab === "itch" && !last.itch.game))) this.go(-1);
     else itch.game = null;
   }
 
   closeMod() {
     const last = this.#back[this.#back.length - 1];
-    if (last && last.tab === "curseforge" && !last.cf.project) this.go(-1);
+    if (last && (last.tab === "wishlist" || (last.tab === "curseforge" && !last.cf.project))) this.go(-1);
     else cf.project = null;
+  }
+
+  /** Abre algo de la lista de deseados en su tienda. */
+  openWish(w: Wish) {
+    if (w.store === "github") {
+      this.repo = w.id;
+      this.tab = "github";
+    } else if (w.store === "itch") {
+      itch.game = w.id;
+      this.tab = "itch";
+    } else if (w.store === "curseforge") {
+      cf.project = Number(w.id);
+      this.tab = "curseforge";
+    } else this.openDetail({ source: w.store, id: w.id });
   }
 
   /** Abre una página en el navegador. */
@@ -437,6 +452,7 @@ class Store {
     });
     itch.init();
     cf.init();
+    wishlist.init();
     on("installed-changed", () => {
       this.installedTick++;
       // El backend vacía su caché de fichas: hay que volver a prepararlas.

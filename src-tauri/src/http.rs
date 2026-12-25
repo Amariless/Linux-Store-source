@@ -86,6 +86,16 @@ pub fn get_status(url: &str, accept: &str) -> Result<(u16, ureq::Response), Stri
     }
 }
 
+/// ¿Sigue estando este proyecto de GitHub? Se mira su página, no la API: no gasta
+/// las consultas que da. None si no se ha podido saber.
+pub fn on_github(name: &str) -> Option<bool> {
+    match agent().head(&format!("https://github.com/{name}")).timeout(Duration::from_secs(20)).call() {
+        Ok(_) => Some(true),
+        Err(ureq::Error::Status(404, _)) => Some(false),
+        Err(_) => None,
+    }
+}
+
 pub fn body(resp: ureq::Response) -> Result<String, String> {
     let mut s = String::new();
     resp.into_reader().take(MAX_JSON).read_to_string(&mut s).map_err(|e| e.to_string())?;

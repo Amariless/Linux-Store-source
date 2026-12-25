@@ -513,6 +513,20 @@ pub fn page(url: &str) -> Result<Page, Problem> {
     Ok(p)
 }
 
+/// Lo justo para la lista de deseados: si sigue estando y su precio.
+pub fn brief(url: &str) -> Result<Option<String>, Problem> {
+    let url = page_url(url).ok_or_else(|| Problem::format(url))?;
+    match get(&format!("{url}/data.json")) {
+        Ok(t) => parse_data(&t, &url).map(|p| p.price).ok_or_else(|| Problem::format(url)),
+        // Sin data.json puede ser que lo hayan quitado de todos: decide la página.
+        Err(e) if e.kind == Kind::Game => {
+            let t = get(&url)?;
+            parse_basic(&t, &url).map(|p| p.price).ok_or_else(|| Problem::format(url))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Todas las imágenes de una ficha, para dejarlas pasar por media://.
 pub fn images(p: &Page) -> impl Iterator<Item = String> + '_ {
     p.cover.iter().cloned().chain(p.shots.iter().flat_map(|s| [s.0.clone(), s.1.clone()])).chain(readme::images(&p.description))

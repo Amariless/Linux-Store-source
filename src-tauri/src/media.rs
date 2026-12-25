@@ -178,7 +178,7 @@ pub fn serve(path: &str, url_allowed: impl Fn(&str) -> bool) -> Option<(Vec<u8>,
             let p = local_allowed(&target, &crate::appstream::icon_roots()).or_else(|| {
                 let c = Path::new(&target).canonicalize().ok()?;
                 let ext = c.extension()?.to_str()?.to_ascii_lowercase();
-                (matches!(ext.as_str(), "png" | "svg" | "jpg" | "jpeg" | "webp" | "xpm") && extra_files().hold().contains(&c)).then_some(c)
+                (matches!(ext.as_str(), "png" | "svg" | "jpg" | "jpeg" | "webp" | "gif" | "jxl" | "xpm") && extra_files().hold().contains(&c)).then_some(c)
             })?;
             let b = std::fs::read(&p).ok()?;
             if b.len() as u64 > http::MAX_IMAGE {

@@ -6,6 +6,7 @@
   import { compact, langColor, loadColors } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
+  import Heart from "./Heart.svelte";
   import Icon from "./Icon.svelte";
   import Readme from "./Readme.svelte";
   import TrustCard from "./TrustCard.svelte";
@@ -139,6 +140,7 @@
           </div>
         </div>
         <button class="btn outlined" onclick={() => p && store.openLink(p.repo.url)}><Icon name="external" />{t("Ver en GitHub")}</button>
+        <Heart what={{ store: "github", id: p.repo.full_name, name: p.repo.name, by: p.repo.owner, icon: p.repo.icon ?? p.repo.avatar, price: null }} />
       </div>
 
       {#if p.repo.abandoned}

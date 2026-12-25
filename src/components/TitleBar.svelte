@@ -30,6 +30,7 @@
     { id: "curseforge", label: "CurseForge", icon: "box" },
     { id: "installed", label: tk("Instaladas"), icon: "grid" },
     { id: "updates", label: tk("Actualizaciones"), icon: "refresh" },
+    { id: "wishlist", label: tk("Deseados"), icon: "heart" },
   ];
   const tabs = $derived(ALL.filter((x) => store.hasTab(x.id)));
   // Indicador deslizante medido sobre la pestaña activa (anchos variables).
@@ -148,7 +149,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<header class="titlebar style-{layout.style}" class:many={tabs.length > 5} onmousedown={onDown}>
+<header class="titlebar style-{layout.style}" class:many={tabs.length > 6} onmousedown={onDown}>
   <div class="side left">
     {#each layout.left as b}{@render winButton(b)}{/each}
   </div>
@@ -176,7 +177,7 @@
         }}
       >
         <Icon name={tab.icon} size={17} />
-        <span>{t(tab.label)}</span>
+        {#if tab.id !== "wishlist"}<span>{t(tab.label)}</span>{/if}
         {#if tab.id === "updates"}
           <span
             class="count {badge.mode}"

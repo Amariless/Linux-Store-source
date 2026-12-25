@@ -36,6 +36,21 @@ export interface Shot {
   h: number;
 }
 
+/** Algo de la lista de deseados (src-tauri/src/wishlist.rs). */
+export interface Wish {
+  store: WishStore;
+  /** Id del paquete, dueño/nombre, dirección o número, según la tienda. */
+  id: string;
+  name: string;
+  by: string;
+  icon: string | null;
+  price: string | null;
+  added: number;
+  checked: number;
+  gone: boolean;
+}
+export type WishStore = SourceKind | "github" | "itch" | "curseforge";
+
 export interface Rating {
   key: string;
   average: number;
@@ -510,6 +525,10 @@ export interface GhReport extends GhLook {
 }
 
 export const api = {
+  wishes: () => invoke<Wish[]>("wishes"),
+  wishAdd: (w: Pick<Wish, "store" | "id" | "name" | "by" | "icon" | "price">) => invoke<Wish[]>("wish_add", { wish: w }),
+  wishRemove: (store: WishStore, id: string) => invoke<Wish[]>("wish_remove", { store, id }),
+  wishCheck: () => invoke<void>("wish_check"),
   env: () => invoke<EnvInfo>("get_env"),
   theme: (mode: string, choice: Settings["theme"] | null = null) => invoke<Theme>("get_theme", { mode, choice }),
   search: (query: string, sources: SourceKind[]) => invoke<AppEntry[]>("search", { query, sources }),

@@ -86,6 +86,7 @@ export const cfApi = {
   classes: (game: number) => invoke<Named[]>("cf_classes", { game }),
   search: (game: number, cls: number | null, query: string, sort: number, page: number) => invoke<{ items: Project[]; more: boolean; total: number }>("cf_search", { game, class: cls, query, sort, page }),
   page: (project: number) => invoke<Page>("cf_page", { project }),
+  projects: (ids: number[]) => invoke<Project[]>("cf_projects", { ids }),
   files: (project: number, page: number) => invoke<{ files: File[]; more: boolean }>("cf_files", { project, page }),
   pickFolder: (start: string | null) => invoke<string | null>("cf_pick_folder", { start }),
   install: (project: number, file: number, name: string, folder: string) => invoke<number>("cf_install", { project, file, name, folder }),

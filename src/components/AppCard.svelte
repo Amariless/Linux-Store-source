@@ -5,6 +5,7 @@
   import { store } from "../lib/store.svelte";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
+  import Wished from "./Wished.svelte";
   let { app, index = 0, animate = true }: { app: AppEntry; index?: number; animate?: boolean } = $props();
   const job = $derived(store.busy[`${app.source}:${app.id}`]);
 
@@ -19,6 +20,7 @@
   }
 </script>
 
+<Wished what={{ store: app.source, id: app.id, name: app.name, by: "", icon: app.icon, price: null }}>
 <button class="app-card" class:animate style="--i:{Math.min(index, 28)}" onclick={() => store.openDetail(app)} onmouseenter={enter} onmouseleave={leave} onfocus={enter}>
   <div class="ico">
     <AppIcon src={app.icon} name={app.name} size={56} />
@@ -38,6 +40,7 @@
     <div class="bar" style="transform:scaleX({job.progress ?? 0})"></div>
   {/if}
 </button>
+</Wished>
 
 <style>
   .app-card {
@@ -116,6 +119,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* Sitio para el corazón. */
+  :global(.wished:is(.kept, :hover, :focus-within)) .name {
+    padding-right: 30px;
   }
   .summary {
     color: var(--on-surface-variant);
