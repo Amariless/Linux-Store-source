@@ -63,9 +63,17 @@ versión y las sumas SHA-256 que van en `itch.json` → `butler`. Después,
 `pruebas/probar.sh`. La suma se exige solo para la versión probada: si la de una
 versión ya publicada deja de coincidir, **no la cambies**, averigua por qué.
 
-**2. Cambiar una dirección, un orden o un género.** Están en `itch.json`. Un
-género u orden nuevo sale con su nombre en inglés hasta que se le ponga uno en
-`ui/itch.svelte.ts` (`GENRES`, `ORDERS`).
+**2. Cambiar una dirección, un orden, un precio o una plataforma.** Están en
+`itch.json`. Un orden nuevo sale con su nombre en inglés hasta que se le ponga
+uno en `ui/itch.svelte.ts` (`ORDERS`).
+
+**Los géneros no están ahí**, porque son más de 800: vienen en `etiquetas.json`,
+del más usado al menos usado, y la app los vuelve a mirar cada 14 días en
+`itch.io/tags` (`refresh_tags` en `web.rs`). Si esa página cambia, se corrigen
+`marks` → `tags` y `tag`, y mientras tanto valen los que trae la app. Los que
+tienen nombre traducido están en `GENRES`, en `ui/itch.svelte.ts`. Para rehacer
+el archivo, guarda las páginas de `itch.io/tags` en una carpeta y ejecuta en
+`src-tauri`: `LS_ETIQUETAS=carpeta cargo test etiquetas_nuevas -- --ignored`.
 
 **3. Un método de butler ha cambiado de nombre o de parámetros.** Están todos
 en `rust/mod.rs`, en llamadas `butler::call("Método", json!({…}))`. La referencia
@@ -84,6 +92,7 @@ en `~/.config/linux-store/itch.json`. Se suma a lo que trae la app:
 
 ```
 itch.json            direcciones, versión de butler, filtros: lo que cambia sin tocar código
+etiquetas.json       todos los géneros de itch.io, por orden de uso
 rust/
   mod.rs             los comandos que llama la interfaz; instalar, actualizar, quitar
   config.rs          lee itch.json y el del usuario
@@ -98,7 +107,8 @@ rust/
 ui/
   itch.svelte.ts     tipos, llamadas al backend y estado
   Itch.svelte        la pestaña           GamePage.svelte  la ficha
-  Card.svelte        una tarjeta          Setup.svelte     butler, cuenta e instalar
+  Card.svelte        una tarjeta          Setup.svelte     butler, cuenta, comprar e instalar
+  Filters.svelte     plataformas y precio Tags.svelte      los géneros, con buscador
   Notice.svelte      los avisos de fallo  Safe.svelte      si la interfaz falla, se queda aquí
   Games.svelte       en Instaladas        Updates.svelte   en Actualizaciones
   Options.svelte, Remove.svelte, Dialogs.svelte, actions.ts
@@ -118,6 +128,19 @@ pruebas/
   `autor.itch.io/juego/data.json`, que está documentado. La descripción, los
   archivos y la nota salen del HTML de la página: si cambia, la ficha se ve sin
   ellos, pero se puede seguir instalando.
+- **Los filtros se suman.** Las etiquetas van en la dirección por orden
+  alfabético: en otro orden, itch.io redirige y se pierde el número de página.
+  Dos plataformas en la misma dirección significan «las dos a la vez», así que se
+  pide una lista por plataforma y se mezclan (`mix`). itch.io no filtra por un
+  precio máximo cualquiera: eso lo hace la app con lo que llega, y dice cuántos ha
+  quitado. Los precios no se convierten de moneda.
+- **Por nombre no se puede buscar desde fuera.** La página de búsqueda está
+  vetada a los programas en su `robots.txt`, y `Search.Games` de butler solo mira
+  los juegos que ya conoce este equipo. Por eso la app busca por género y entre lo
+  tuyo, y ofrece abrir la búsqueda de itch.io en la ventana web.
+- **Lo de pago se compra en itch.io**, en el navegador. La app solo mira en la
+  cuenta si ya es del usuario (`itch_own`): si no lo es, el botón dice «Comprar».
+  Nunca ve ni pide datos de pago.
 - **Instalar necesita cuenta**, también lo gratuito: lo exige butler, que es el
   instalador oficial. Se baja la primera vez, con permiso, a
   `~/.local/share/linux-store/itch/` (solo lo puede leer el usuario: ahí guarda

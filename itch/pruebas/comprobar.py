@@ -73,20 +73,29 @@ def game():
     return first["url"].rstrip("/")
 
 
-def rss(path, tag=""):
-    items = ET.fromstring(get(f"{SITE}/{path}/platform-linux{tag}.xml?page=1")).findall(".//item")
+def rss(path, tag="", where="platform-linux"):
+    items = ET.fromstring(get(f"{SITE}/{path}/{where}{tag}.xml?page=1")).findall(".//item")
     assert items, "la lista está vacía"
     # No todos los juegos traen todo: basta con que lo traiga alguno.
-    for tag in ("plainTitle", "link", "imageurl", "price", "platforms/linux"):
-        assert any(i.find(tag) is not None for i in items), f"falta <{tag}>"
+    for part in ("plainTitle", "link", "imageurl", "price", "currency", f"platforms/{'linux' if where == 'platform-linux' else '*'}"):
+        assert any(i.find(part) is not None for i in items), f"falta <{part}>"
     links = [i.find("link").text for i in items]
-    everything = path == "games" and not tag
+    everything = path == "games" and not tag and where == "platform-linux"
     if everything:
         first["all"] = links
     # Un filtro que ya no existe no da error: itch.io contesta con la lista de siempre.
     assert everything or links != first.get("all"), "itch.io ya no conoce este filtro: devuelve la lista sin filtrar"
     first.setdefault("url", links[0])
     return f"{len(items)} juegos"
+
+
+def tags():
+    """Todas las etiquetas: el desplegable y, por orden de uso, las de la página."""
+    t = get(f"{SITE}/tags").decode()
+    all_ = re.findall(r'<option value="([^"]+)"', t.partition(MARKS["tags"])[2].partition("</select>")[0])
+    used = t.count(MARKS["tag"])
+    assert len(all_) > 700 and used > 20, f"{len(all_)} en el desplegable y {used} en la página"
+    return f"{len(all_)}, y {used} por página"
 
 
 def data():
@@ -180,8 +189,12 @@ for o in C["orders"]:
     check(f"lista «{o or 'populares'}»", lambda: rss("/".join(filter(None, ["games", o]))), "itch.json → orders; si falla en todas, itch/rust/web.rs (list_url y parse_rss)")
 for p in filter(None, C["prices"]):
     check(f"precio «{p}»", lambda: rss(f"games/{p}"), "itch.json → prices")
-for g in C["genres"]:
-    check(f"género «{g}»", lambda: rss("games", f"/tag-{g}"), "itch.json → genres")
+for name, where in C["platforms"][1:]:
+    check(f"plataforma «{name}»", lambda: rss("games", where=where), "itch.json → platforms")
+# Un género, uno que solo existe como etiqueta y dos a la vez (por orden).
+for g in ("action", "card-game", "local-multiplayer", "2d/tag-horror"):
+    check(f"género «{g}»", lambda: rss("games", f"/tag-{g}"), "itch/rust/web.rs (list_url)")
+check("todos los géneros", tags, "itch.json → marks → tags y tag, o parse_all_tags y parse_tag_page en itch/rust/web.rs. Mientras, valen los que trae la app (itch/etiquetas.json)")
 check("herramientas", lambda: rss("tools"), "itch/rust/web.rs (list_url)")
 check("data.json de un juego", data, "itch/rust/web.rs (parse_data)")
 check("página de un juego", page, "itch/rust/web.rs (parse_page). Sin esto la ficha sale sin descripción, pero se puede instalar")

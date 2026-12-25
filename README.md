@@ -56,6 +56,15 @@ npm run check                   # Svelte and TypeScript checks
 npx tauri build --no-bundle     # optimized program in src-tauri/target/release
 ```
 
+Tests that drive the real app in an invisible session, with a home folder of their own and fake servers:
+
+```bash
+python3 scripts/prueba-interfaz.py src-tauri/target/release/linux-store   # covers and wishlist
+python3 scripts/prueba-ventana.py src-tauri/target/release/linux-store    # window size on several screens
+python3 itch/pruebas/interfaz.py src-tauri/target/release/linux-store     # itch.io
+python3 curseforge/pruebas/interfaz.py src-tauri/target/release/linux-store   # CurseForge
+```
+
 Read-only tests against the real system (catalog, signatures and an install plan for GIMP):
 
 ```bash
@@ -122,6 +131,7 @@ scripts/benchmark.py path/to/linux-store
 - `~/.config/linux-store/settings.json`: preferences.
 - `~/.config/linux-store/curseforge.clave`: your CurseForge key, if you add one (mode 600).
 - `~/.local/share/linux-store/`: what was installed from GitHub, itch.io and CurseForge.
+- `~/.local/share/linux-store/deseados.json` and `deseados/`: your wishlist and its icons.
 - `~/.local/share/linux-store/odrs.json`: the random identifier that signs your reviews (mode 600).
 
 ## License

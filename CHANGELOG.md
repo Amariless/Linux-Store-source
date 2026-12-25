@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Wishlist: press the heart on any card or app page to keep it, from every store. The list is grouped by store, works offline and is saved only on your computer.
+- itch.io: paid games you don't own now say Buy, with the price, and open their page in your browser. If there is a demo, you can install it. Games that run in the browser say so.
+- itch.io: your profile, with your picture, your public page and your purchases, instead of just a sign-out button.
+- itch.io: choose platforms (only Linux by default), a price or a maximum price, and as many genres as you like out of more than 800, with a search box and sorted by use or by name. Filters add up, are remembered, and can be cleared in one click.
+- itch.io: searching by name found almost nothing, because its installer only looks through games it already knows. The search now shows the matching genre and your own games, and opens itch.io's own search for the rest.
+- Enlarge the icon or cover of anything, in every store. Escape now closes only the enlarged picture, not the page behind it.
+- Windows adapt to your screen: they fit on small, scaled and multiple screens, including the window for the itch.io site.
+- The GitHub filter and the CurseForge sort order are remembered.
+
 ## 1.4.0
 
 - New itch.io tab: browse games and game-making tools with a Linux version, filter by genre, price, order and tag, and install, play, update and uninstall them. Browsing needs no account; itch.io requires a free one to install. Games open in a sandbox that can't see your files, and still open if itch.io or its installer stop working. If itch.io changes, the tab reads it another way, picks up signed fixes on its own and, as a last resort, offers the itch.io site in a window of its own, where downloads can be installed too.
