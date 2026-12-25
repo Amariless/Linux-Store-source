@@ -15,6 +15,8 @@ probar.sh e interfaz.py lo hacen solos.
   GET /@control/romper       las listas y los data.json devuelven basura
   GET /@control/sin-rss      quita los RSS y los data.json, pero no las páginas
   GET /@control/arreglar     vuelve a la normalidad
+  GET /@control/comprar      «Juego de Pago» pasa a ser de la cuenta
+  GET /@control/peticiones   lo que se ha pedido hasta ahora
 """
 
 import http.server
@@ -46,13 +48,31 @@ def archive(version: str) -> bytes:
     return b.getvalue()
 
 
-STATE = {"version": 1, "broken": False, "web_only": False, "date": "2026-01-01T00:00:00Z"}
-FILES = {1: archive("1"), 2: archive("2")}
+STATE = {"version": 1, "broken": False, "web_only": False, "date": "2026-01-01T00:00:00Z", "owned": False}
+SEEN = []
+# 1 y 2: el gratis. 3: la demo del de pago. 4: el de pago entero.
+FILES = {1: archive("1"), 2: archive("2"), 3: archive("demo"), 4: archive("entero")}
+NAMES = {1: "juego-v1-linux.zip", 2: "juego-v2-linux.zip", 3: "pago-demo-linux.zip", 4: "pago-linux.zip"}
 GAMES = {
-    101: {"title": "Juego Gratis", "slug": "juego-gratis", "min_price": 0, "text": "Una prueba que se instala y se abre."},
-    102: {"title": "Juego de Pago", "slug": "juego-de-pago", "min_price": 499, "text": "Hay que comprarlo."},
-    103: {"title": "Solo Windows", "slug": "solo-windows", "min_price": 0, "text": "Sin versión de Linux."},
-}
+    101: {"title": "Juego Gratis", "text": "Una prueba que se instala y se abre.", "tags": ["2d", "action"]},
+    102: {"title": "Juego de Pago", "min_price": 499, "text": "Hay que comprarlo.", "tags": ["action", "horror"], "platforms": ["linux", "windows"]},
+    103: {"title": "Solo Windows", "text": "Sin versión de Linux.", "platforms": ["windows"], "tags": ["2d"]},
+    104: {"title": "Juego en Oferta", "min_price": 1000, "sale": 50, "text": "A mitad de precio.", "tags": ["horror", "puzzle"]},
+    105: {"title": "Juego en la Web", "text": "Se juega en el navegador.", "platforms": ["web"], "tags": ["puzzle"]},
+    106: {"title": "Precio Canadiense", "min_price": 3000, "currency": "CAD", "text": "En otra moneda.", "tags": ["action"]},
+    107: {"title": "Caro Solo Windows", "min_price": 2500, "text": "De pago y sin Linux.", "platforms": ["windows"], "tags": ["horror"]},
+} | {200 + i: {"title": f"Relleno {i}", "min_price": 1900 if i % 8 == 0 else 0, "text": "Para que haya varias páginas.", "tags": ["2d"]} for i in range(1, 81)}
+for g in GAMES.values():
+    g.setdefault("min_price", 0)
+    g.setdefault("sale", 0)
+    g.setdefault("currency", "USD")
+    g.setdefault("platforms", ["linux"])
+    g["slug"] = g["title"].lower().replace(" ", "-")
+    g["now"] = g["min_price"] * (100 - g["sale"]) // 100
+PLATFORMS = {"linux": ("linux", "icon-tux"), "windows": ("windows", "icon-windows8"), "osx": ("osx", "icon-apple"), "web": ("html", "web_flag"), "android": ("android", "icon-android")}
+PRICES = {"free": lambda g: g["now"] == 0, "on-sale": lambda g: g["sale"], "5-dollars-or-less": lambda g: 0 < g["now"] <= 500, "15-dollars-or-less": lambda g: 0 < g["now"] <= 1500}
+# (nombre, slug, cuántos): las de los juegos y muchas más, como las de verdad.
+TAGS = [("2D", "2d", 9000), ("Horror", "horror", 8000), ("Action", "action", 7000), ("Puzzle", "puzzle", 6000)] + [(f"Etiqueta {i:03}", f"etiqueta-{i:03}", 5000 - i) for i in range(1, 401)]
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -87,17 +107,15 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def game(self, i):
         g = GAMES[i]
-        linux = i != 103
         return {
-            "id": i, "url": f"{self.base}/autora/{g['slug']}", "title": g["title"], "short_text": g["text"], "type": "default",
-            "classification": "game", "min_price": g["min_price"], "can_be_bought": True, "platforms": {"linux": "all"} if linux else {"windows": "all"},
+            "id": i, "url": f"{self.base}/autora/{g['slug']}", "title": g["title"], "short_text": g["text"], "type": "html" if "web" in g["platforms"] else "default",
+            "classification": "game", "min_price": g["min_price"], "can_be_bought": True, "platforms": {p: "all" for p in g["platforms"] if p in ("linux", "windows")},
             "user": {"id": 9, "username": "autora", "display_name": "Autora", "url": self.base}, "user_id": 9,
-        }
+        } | ({"sale": {"id": 1, "rate": g["sale"], "start_date": "2026-01-01T00:00:00Z", "end_date": "2030-01-01T00:00:00Z"}} if g["sale"] else {})
 
-    def upload(self, i):
-        v = STATE["version"]
+    def upload(self, v):
         return {
-            "id": 1000 + v, "game_id": i, "filename": f"juego-v{v}-linux.zip", "display_name": "", "size": len(FILES[v]), "type": "default",
+            "id": 1000 + v, "game_id": 101 if v < 3 else 102, "filename": NAMES[v], "demo": v == 3, "display_name": "", "size": len(FILES[v]), "type": "default",
             "storage": "hosted", "platforms": {"linux": "all"}, "created_at": STATE["date"], "updated_at": STATE["date"],
         }
 
@@ -116,12 +134,30 @@ class H(http.server.BaseHTTPRequestHandler):
             if what == "actualizar":
                 # butler solo mira lo publicado después de haberlo instalado.
                 STATE.update(version=2, date=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5)))
+            elif what == "comprar":
+                STATE.update(owned=True)
+            elif what == "peticiones":
+                return self.send(200, SEEN)
             else:
                 STATE.update(broken=what == "romper", web_only=what == "sin-rss")
             return self.send(200, {"ok": True})
+        SEEN.append(self.path)
+        if path == "/tags":
+            n = int(urllib.parse.parse_qs(self.path.partition("?")[2]).get("page", ["1"])[0])
+            return self.send(200, self.tags(n), "text/html; charset=utf-8")
         if path.startswith("/@cdn/"):
             v = int(path.rsplit("/", 1)[1])
-            return self.send(200, FILES[v], "application/zip", f"juego-v{v}-linux.zip")
+            return self.send(200, FILES[v], "application/zip", NAMES[v])
+        if re.match(r"/(games|tools)(/[a-z]|\.xml|$)", path):
+            # Como itch.io: las etiquetas van por orden, y si no, redirige a la
+            # dirección buena y se pierde el número de página.
+            tags = [x for x in path.removesuffix(".xml").split("/") if x.startswith("tag-")]
+            if tags != sorted(tags):
+                self.send_response(301)
+                self.send_header("Location", self.base + path.split("/tag-")[0] + "".join(f"/{x}" for x in sorted(tags)) + (".xml" if path.endswith(".xml") else ""))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
         if path.startswith("/games") and path.endswith(".xml") or path.startswith("/tools"):
             if STATE["web_only"]:
                 return self.send(404, "<html>no está</html>", "text/html")
@@ -139,11 +175,11 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.send(404, {"errors": ["not found"]})
             if m[2]:
                 return self.send(200, {
-                    "id": i, "title": g["title"], "price": f"${g['min_price'] / 100:.2f}", "tags": ["prueba"], "screenshots": [],
+                    "id": i, "title": g["title"], "price": f"${g['now'] / 100:.2f}", "tags": g["tags"], **({"original_price": f"${g['min_price'] / 100:.2f}", "sale": {"rate": g["sale"]}} if g["sale"] else {}), "screenshots": [f"https://img.itch.zone/prueba/captura-{n}.png" for n in (1, 2)], "cover_image": f"https://img.itch.zone/prueba/{g['slug']}.png",
                     "authors": [{"name": "Autora", "url": self.base}], "links": {"self": f"{self.base}/autora/{g['slug']}"},
                 })
-            return self.send(200, f'''<html><head><meta charset="utf-8"><meta content="games/{i}" name="itch:path"/><title>{g["title"]} by Autora</title></head><body>
-<h1>{g["title"]}</h1><div class="formatted_description user_formatted"><p>{g["text"]}</p></div><div class="x"></div>
+            return self.send(200, f'''<html><head><meta charset="utf-8"><meta content="games/{i}" name="itch:path"/><meta property="og:image" content="https://img.itch.zone/prueba/original/{g['slug']}.png"/><title>{g["title"]} by Autora</title></head><body>
+<h1>{g["title"]}</h1><div class="formatted_description user_formatted"><p>{g["text"]}</p></div><div class="x"></div>{self.files(i, g)}
 <a id="bajar" style="display:block;font-size:40px" href="/@cdn/{STATE["version"]}">Download</a></body></html>''', "text/html; charset=utf-8")
         # Lo demás es la API: con clave.
         query = urllib.parse.parse_qs(self.path.partition("?")[2])
@@ -151,24 +187,25 @@ class H(http.server.BaseHTTPRequestHandler):
         if not key.startswith("prueba"):
             return self.send(403, {"errors": ["invalid key"]})
         if path == "/profile":
-            return self.send(200, {"user": {"id": 7, "username": "jugadora", "display_name": "Jugadora", "url": self.base}})
+            return self.send(200, {"user": {"id": 7, "username": "jugadora", "display_name": "Jugadora de Prueba", "url": f"{self.base}/jugadora", "cover_url": "https://img.itch.zone/prueba/foto.png", "gamer": True, "developer": False}})
         if path == "/profile/owned-keys":
-            return self.send(200, {"page": 1, "per_page": 50, "owned_keys": []})
+            return self.send(200, {"page": 1, "per_page": 50, "owned_keys": [{"id": 55, "game_id": 102, "game": self.game(102), "created_at": STATE["date"], "updated_at": STATE["date"], "downloads": 0, "owner_id": 7}] if STATE["owned"] and query.get("page", ["1"])[0] == "1" else []})
         if path == "/search/games":
-            return self.send(200, {"page": 1, "per_page": 50, "games": [self.game(i) for i in GAMES]})
+            return self.send(200, {"page": 1, "per_page": 50, "games": [self.game(i) for i in GAMES if i < 200]})
         if m := re.match(r"/games/(\d+)(/uploads|/download-sessions)?$", path):
             i = int(m[1])
             if i not in GAMES:
                 return self.send(404, {"errors": ["invalid game"]})
             if m[2] == "/uploads":
                 # Sin comprarlo, itch.io no enseña sus archivos.
-                return self.send(200, {"uploads": [self.upload(i)] if i == 101 else []})
+                have = [STATE["version"]] if i == 101 else [3] + [4] * ("download_key_id" in query) if i == 102 else []
+                return self.send(200, {"uploads": [self.upload(v) for v in have]})
             if m[2]:
                 return self.send(200, {"uuid": "00000000-0000-0000-0000-000000000001"})
             return self.send(200, {"game": self.game(i)})
         if m := re.match(r"/uploads/(\d+)(/download|/builds|/scanned-archive)?$", path):
             v = int(m[1]) - 1000
-            if v not in FILES or v != STATE["version"] and not m[2]:
+            if v not in FILES or v < 3 and v != STATE["version"] and not m[2]:
                 return self.send(404, {"errors": ["invalid upload"]})
             if m[2] == "/download":
                 self.send_response(302)
@@ -180,25 +217,48 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.send(200, {"builds": []})
             if m[2]:
                 return self.send(200, {"scanned_archive": {"object_type": "upload", "object_id": 1000 + v}})
-            return self.send(200, {"upload": self.upload(101)})
+            return self.send(200, {"upload": self.upload(v)})
         return self.send(404, {"errors": ["invalid api endpoint"]})
+
+    def chosen(self):
+        """Los juegos que pide la dirección, de 36 en 36."""
+        path, _, q = self.path.partition("?")
+        want = path.removesuffix(".xml").split("/")[2:]
+        out = [(i, g) for i, g in GAMES.items() if all(
+            x[9:] in g["platforms"] if x.startswith("platform-") else x[4:] in g["tags"] if x.startswith("tag-") else PRICES.get(x, lambda g: True)(g) for x in want)]
+        n = int(urllib.parse.parse_qs(q).get("page", ["1"])[0])
+        return [g for _, g in out[(n - 1) * 36 : n * 36]]
 
     def cells(self):
         return "<html><body>" + "".join(
             f'''<div class="game_cell has_cover"><a href="{self.base}/autora/{g['slug']}" class="thumb_link game_link"></a><a href="{self.base}/autora/{g['slug']}" class="title game_link">{g['title']}</a>
-<div class="game_text">{g['text']}</div><span class="icon {'icon-tux' if i != 103 else 'icon-windows8'}"></span></div>'''
-            for i, g in GAMES.items()
+{f'<div class="price_value">${g["now"] / 100:.2f}</div>' if g["now"] else ''}<div class="game_text">{g['text']}</div>{"".join(f'<span class="{PLATFORMS[p][1]}"></span>' for p in g["platforms"])}</div>'''
+            for g in self.chosen()
         ) + "</body></html>"
 
     def rss(self):
         items = "".join(
             f"<item><guid>{self.base}/autora/{g['slug']}</guid><title>{g['title']} [Linux]</title><plainTitle>{g['title']}</plainTitle>"
-            f"<price>${g['min_price'] / 100:.2f}</price><currency>USD</currency><link>{self.base}/autora/{g['slug']}</link>"
-            f"<description><![CDATA[{g['text']}]]></description><updateDate>Tue, 22 Dec 2026 13:13:27 GMT</updateDate>"
-            f"<platforms><{'linux' if i != 103 else 'windows'}>yes</{'linux' if i != 103 else 'windows'}></platforms></item>"
-            for i, g in GAMES.items()
+            f"<price>${g['now'] / 100:.2f}</price><currency>{g['currency']}</currency><link>{self.base}/autora/{g['slug']}</link>"
+            + (f"<fullPrice>${g['min_price'] / 100:.2f}</fullPrice><discountpercent>{g['sale']}</discountpercent>" if g["sale"] else "")
+            + f"<description><![CDATA[{g['text']}]]></description><updateDate>Tue, 22 Dec 2026 13:13:27 GMT</updateDate><imageurl>https://img.itch.zone/prueba/{g['slug']}.png</imageurl>"
+            f"<platforms>{''.join(f'<{PLATFORMS[p][0]}>yes</{PLATFORMS[p][0]}>' for p in g['platforms'])}</platforms></item>"
+            for g in self.chosen()
         )
         return f'<?xml version="1.0" encoding="UTF-8" ?><rss version="2.0"><channel><title>Top</title>{items}</channel></rss>'
+
+    def files(self, i, g):
+        """Los archivos de la ficha: en los de pago, la demo va en otra lista."""
+        row = lambda name, p: f'<div class="upload"><strong title="{name}" class="name">{name}</strong><span class="file_size"><span>1 MB</span></span><span class="{PLATFORMS[p][1]}"></span></div>'  # noqa: E731
+        if "web" in g["platforms"]:
+            return '<div id="html_embed_1" class="html_embed_widget base_widget"></div>'
+        out = '<div class="upload_list_widget">' + "".join(row(f"{g['slug']}-{p}.zip", p) for p in g["platforms"]) + "</div>"
+        return out + ('<div class="uploads for_demo"><div class="upload_list_widget">' + row(NAMES[3], "linux") + "</div></div>" if i == 102 else "")
+
+    def tags(self, n):
+        cells = "".join(f'<div class="tag_cell"><a class="tag_title" href="/games/tag-{s}">{t}</a><strong>{c} projects</strong></div>' for t, s, c in TAGS[(n - 1) * 40 : n * 40])
+        options = "".join(f'<option value="/games/tag-{s}">{t}</option>' for t, s, _ in sorted(TAGS))
+        return f'<html><body><select class="tag_selector">{options}</select>{cells}</body></html>'
 
 
 class Server(http.server.ThreadingHTTPServer):

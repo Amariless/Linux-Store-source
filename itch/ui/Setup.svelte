@@ -100,7 +100,7 @@
 </script>
 
 <Modal onclose={close} width={560}>
-  <h2>{page ? t("Instalar {name}", { name: page.title }) : t("Entrar en itch.io")}</h2>
+  <h2>{!page ? t("Entrar en itch.io") : offer?.buy ? page.title : t("Instalar {name}", { name: page.title })}</h2>
 
   {#if step === "wait"}
     <div class="skeleton" style="height:120px"></div>
@@ -141,7 +141,7 @@
       <div class="skeleton" style="height:140px"></div>
     {:else if offer}
       {#if offer.buy}
-        <p class="note"><Icon name="info" size={18} /><span>{t("Este juego cuesta {price} y no está en tu cuenta. Cómpralo en itch.io y vuelve a abrir esto.", { price: page?.price ?? "" })} <button class="link" onclick={() => page && store.openLink(page.url)}>{t("Ir a itch.io")}</button></span></p>
+        <p class="note"><Icon name="info" size={18} /><span>{t("Este juego cuesta {price} y no está en la cuenta de {name}. Se compra en itch.io, en tu navegador; después vuelve aquí.", { price: page?.price ?? "", name: s?.user?.name ?? "itch.io" })}{offer.uploads.length ? ` ${t("Mientras tanto puedes probar la demo.")}` : ""}</span></p>
       {/if}
       {#if !offer.uploads.length}
         {#if !offer.buy}<p class="note"><Icon name="info" size={18} />{t("Este juego no tiene ningún archivo que se pueda instalar en este equipo.")}</p>{/if}
@@ -171,7 +171,10 @@
   <div class="buttons">
     <button class="btn text" onclick={close}>{t("Cancelar")}</button>
     {#if step === "butler"}<button class="btn filled" disabled={busy} onclick={setup}><Icon name="download" />{t("Descargar y seguir")}</button>
-    {:else if step === "offer"}<button class="btn filled" disabled={busy || !up} onclick={install}><Icon name="download" />{t("Instalar")}</button>{/if}
+    {:else if step === "offer"}
+      {#if offer?.buy}<button class="btn {up ? 'tonal' : 'filled'}" onclick={() => page && (store.openLink(page.buy), close())}><Icon name="cart" />{t("Comprar por {price}", { price: page?.price ?? "" })}</button>{/if}
+      {#if !offer?.buy || up}<button class="btn filled" disabled={busy || !up} onclick={install}><Icon name="download" />{offer?.buy ? t("Instalar la demo") : t("Instalar")}</button>{/if}
+    {/if}
   </div>
 </Modal>
 

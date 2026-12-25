@@ -115,6 +115,12 @@ pub struct Item {
     pub cover: Option<String>,
     /// Como lo escribe itch.io («$4.99»); None si es gratis.
     pub price: Option<String>,
+    /// El mismo, en número y con su moneda, para comparar.
+    pub amount: f64,
+    pub currency: String,
+    /// Con rebaja: el precio de antes y el tanto por ciento.
+    pub full: Option<String>,
+    pub off: u32,
     pub updated: Option<String>,
     /// linux, windows, mac, android, web.
     pub platforms: Vec<String>,
@@ -196,6 +202,18 @@ fn image(u: &str) -> Option<String> {
     (u.len() < 1000 && crate::http::https_host(u).is_some_and(|h| h.ends_with("itch.zone") || h.ends_with("itch.io"))).then(|| u.to_string())
 }
 
+/// El número de un precio como lo escribe itch.io: «$4.99», «€4,99», «1,299.00».
+pub fn amount(v: &str) -> f64 {
+    let n: String = v.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).collect();
+    let n = n.trim_matches(['.', ',']);
+    // El último separador es el de los decimales si deja uno o dos detrás.
+    let (whole, cents) = match n.rfind(['.', ',']) {
+        Some(i) if n.len() - i <= 3 => (&n[..i], &n[i + 1..]),
+        _ => (n, ""),
+    };
+    format!("{}.{cents}0", whole.replace(['.', ','], "")).parse().unwrap_or(0.0)
+}
+
 /// None si eso no es una lista de itch.io, o no ha llegado entera.
 fn parse_rss(xml: &str) -> Option<Vec<Item>> {
     if !xml.contains("<rss") || !xml.contains("</rss>") {
@@ -232,6 +250,9 @@ fn parse_rss(xml: &str) -> Option<Vec<Item>> {
                     "link" => it.url = v,
                     "guid" if it.url.is_empty() => it.url = v,
                     "imageurl" => it.cover = image(&v),
+                    "currency" => it.currency = v.chars().filter(|c| c.is_ascii_uppercase()).take(3).collect(),
+                    "fullprice" => it.full = paid(&v),
+                    "discountpercent" => it.off = v.parse().unwrap_or(0),
                     "price" => it.price = (v.chars().any(|c| ('1'..='9').contains(&c))).then_some(v),
                     "description" => it.text = plain(&v),
                     "updatedate" => it.updated = Some(v).filter(|v| !v.is_empty()),
@@ -245,6 +266,14 @@ fn parse_rss(xml: &str) -> Option<Vec<Item>> {
                             it.title = full_title.split(" [").next().unwrap_or("").to_string();
                         }
                         it.author = author_of(&it.url);
+                        it.amount = it.price.as_deref().map_or(0.0, amount);
+                        // El dólar canadiense también se escribe «$».
+                        if !matches!(it.currency.as_str(), "" | "USD") {
+                            for p in [&mut it.price, &mut it.full].into_iter().flatten().filter(|p| p.contains('$')) {
+                                p.push_str(&format!(" {}", it.currency));
+                            }
+                        }
+                        tidy(&mut it.price, &mut it.full, &mut it.off);
                         if !it.title.is_empty() && is_page(&it.url) {
                             out.push(it);
                         }
@@ -302,15 +331,20 @@ fn parse_cells(html: &str) -> Option<Vec<Item>> {
         .skip(1)
         .filter_map(|c| {
             let url = page_url(&attr(c, "href")?)?;
+            let price = after(c, &m.cell_price).as_deref().and_then(paid);
             Some(Item {
                 title: after(c, &m.cell_title)?,
                 author: author_of(&url),
                 text: after(c, &m.cell_text).unwrap_or_default(),
                 cover: attr(c, "data-lazy_src").or_else(|| attr(c, " src")).as_deref().and_then(image),
-                price: after(c, &m.cell_price).as_deref().and_then(paid),
+                amount: price.as_deref().map_or(0.0, amount),
+                // La página no dice la moneda más que con su símbolo.
+                currency: if price.as_deref().is_none_or(|p| p.starts_with('$')) { "USD".into() } else { String::new() },
+                price,
                 updated: None,
                 platforms: [(m.linux.as_str(), "linux"), ("icon-windows", "windows"), ("icon-apple", "mac"), ("icon-android", "android"), ("web_flag", "web")].iter().filter(|p| c.contains(p.0)).map(|p| p.1.to_string()).collect(),
                 url,
+                ..Default::default()
             })
         })
         .collect();
@@ -325,6 +359,8 @@ pub struct File {
     /// Como lo escribe itch.io («891 MB»).
     pub size: String,
     pub linux: bool,
+    /// Se puede bajar sin comprar el juego.
+    pub demo: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -336,6 +372,13 @@ pub struct Page {
     pub author_url: Option<String>,
     pub cover: Option<String>,
     pub price: Option<String>,
+    /// Con rebaja: el precio de antes y el tanto por ciento.
+    pub full: Option<String>,
+    pub off: u32,
+    /// Dónde se compra.
+    pub buy: String,
+    /// Se juega en su página, en el navegador.
+    pub web: bool,
     /// Gratis, pero el autor acepta un pago voluntario.
     pub suggested: Option<String>,
     pub tags: Vec<String>,
@@ -355,19 +398,33 @@ fn paid(v: &str) -> Option<String> {
     v.chars().any(|c| ('1'..='9').contains(&c)).then(|| v.to_string())
 }
 
+/// La rebaja, solo si la hay y dice algo: gratis antes y ahora no es una rebaja.
+fn tidy(price: &mut Option<String>, full: &mut Option<String>, off: &mut u32) {
+    if !(1..=100).contains(off) || full.is_none() || full == price {
+        (*full, *off) = (None, 0);
+    }
+}
+
 fn parse_data(json: &str, url: &str) -> Option<Page> {
     let v: Value = serde_json::from_str(json).ok()?;
     let s = |v: &Value| v.as_str().map(clean).filter(|s| !s.is_empty());
     let author = &v["authors"][0];
     let shots: Vec<_> = v["screenshots"].as_array().into_iter().flatten().filter_map(|x| image(x.as_str()?)).take(30).map(|u| (u.clone(), u)).collect();
+    let mut price = s(&v["price"]).as_deref().and_then(paid);
+    let mut full = s(&v["original_price"]).as_deref().and_then(paid);
+    let mut off = v["sale"]["rate"].as_f64().filter(|r| (0.0..=100.0).contains(r)).unwrap_or(0.0) as u32;
+    tidy(&mut price, &mut full, &mut off);
     Some(Page {
+        full,
+        off,
+        buy: format!("{url}{}", config::get().purchase),
         id: v["id"].as_i64().filter(|i| *i > 0)?,
         url: url.into(),
         title: s(&v["title"])?,
         author: s(&author["name"]).unwrap_or_else(|| author_of(url)),
         author_url: s(&author["url"]).filter(|u| is_page(u) || is_page(&format!("{u}/"))),
         cover: v["cover_image"].as_str().and_then(image),
-        price: s(&v["price"]).as_deref().and_then(paid),
+        price,
         suggested: s(&v["suggested_price"]).as_deref().and_then(paid),
         tags: v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).filter(|t| slug(t)).map(String::from).take(30).collect(),
         shots,
@@ -421,6 +478,7 @@ fn parse_basic(html: &str, url: &str) -> Option<Page> {
     tags.truncate(30);
     Some(Page {
         id,
+        buy: format!("{url}{}", config::get().purchase),
         url: url.into(),
         title: title.rsplit_once(" by ").map_or(title.clone(), |t| t.0.to_string()),
         author: title.rsplit_once(" by ").map_or_else(|| author_of(url), |t| t.1.to_string()),
@@ -446,12 +504,16 @@ fn parse_page(html: &str, p: &mut Page) {
             }
         }
     }
-    if let Some(u) = inner(html, &m.files) {
+    p.web = html.contains(m.web.as_str());
+    // Los de comprar y, en otra lista más abajo, los de la demo.
+    let split = html.find(m.demo.as_str()).filter(|_| !m.demo.is_empty()).unwrap_or(html.len());
+    for (part, demo) in [(&html[..split], false), (&html[split..], true)] {
+        let Some(u) = inner(part, &m.files) else { continue };
         for row in u.split(m.file.as_str()).skip(1) {
             let name = row.split("title=\"").nth(1).and_then(|r| r.split('"').next()).map(readme::unescape).map(|s| clean(&s)).unwrap_or_default();
             let size = row.split(m.file_size.as_str()).nth(1).and_then(|r| r.split_once('>')).map(|r| plain(r.1.split("</span></span>").next().unwrap_or("").split("</span>").next().unwrap_or(""))).unwrap_or_default();
             if !name.is_empty() {
-                p.files.push(File { name, size, linux: row.contains(m.linux.as_str()) });
+                p.files.push(File { name, size, linux: row.contains(m.linux.as_str()), demo });
             }
         }
     }
@@ -549,6 +611,34 @@ mod tests {
         assert_eq!(v[1].price.as_deref(), Some("$4.99"));
         assert_eq!(v[2].title, "Sin título limpio", "si falta plainTitle, sale del otro");
         assert!(!v[0].text.contains('<'));
+    }
+
+    #[test]
+    fn precios() {
+        for (t, n) in [("$4.99", 4.99), ("€4,99", 4.99), ("$1,299.00", 1299.0), ("¥1200", 1200.0), ("1.299,50 €", 1299.5), ("$5", 5.0), ("", 0.0), ("Free", 0.0), ("$0.00", 0.0)] {
+            assert_eq!(amount(t), n, "{t}");
+        }
+        let item = |x: &str| parse_rss(&format!("<rss><item><plainTitle>a</plainTitle><link>https://a.itch.io/b</link>{x}</item></rss>")).unwrap().remove(0);
+        let i = item("<price>$5.00</price><currency>USD</currency><fullPrice>$10.00</fullPrice><discountpercent>50</discountpercent>");
+        assert_eq!((i.price.as_deref(), i.amount, i.full.as_deref(), i.off), (Some("$5.00"), 5.0, Some("$10.00"), 50));
+        let i = item("<price>$30.00</price><currency>CAD</currency>");
+        assert_eq!((i.price.as_deref(), i.amount, i.currency.as_str(), i.full, i.off), (Some("$30.00 CAD"), 30.0, "CAD", None, 0));
+        let i = item("<price>$0.00</price><currency>USD</currency><discountpercent>100</discountpercent>");
+        assert_eq!((i.price, i.off), (None, 0), "gratis");
+    }
+
+    /// En los de pago, la demo va en otra lista; los que se juegan en su página
+    /// no tienen archivos.
+    #[test]
+    fn de_pago() {
+        let row = |n: &str| format!("<div class=\"upload\"><strong title=\"{n}\" class=\"name\">{n}</strong><span class=\"icon icon-tux\"></span></div>");
+        let mut p = parse_data("{\"id\":1,\"title\":\"a\",\"price\":\"$5.00\",\"original_price\":\"$10.00\",\"sale\":{\"rate\":50}}", "https://a.itch.io/b").unwrap();
+        assert_eq!((p.price.as_deref(), p.full.as_deref(), p.off, p.buy.as_str()), (Some("$5.00"), Some("$10.00"), 50, "https://a.itch.io/b/purchase"));
+        parse_page(&format!("<div class=\"upload_list_widget\">{}</div><div class=\"uploads for_demo\"><div class=\"upload_list_widget\">{}</div></div>", row("todo.zip"), row("demo.zip")), &mut p);
+        assert_eq!(p.files.iter().map(|f| (f.name.as_str(), f.demo)).collect::<Vec<_>>(), [("todo.zip", false), ("demo.zip", true)]);
+        assert!(!p.web);
+        parse_page("<div class=\"html_embed_widget x\"></div>", &mut p);
+        assert!(p.web);
     }
 
     #[test]

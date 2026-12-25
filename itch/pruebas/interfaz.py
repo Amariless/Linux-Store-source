@@ -8,83 +8,36 @@ personal de prueba (las de scripts/benchmark.py): no toca nada tuyo.
 
 Baja butler (10 MB) de itch.io. Hace falta lo mismo que para benchmark.py.
 """
-import base64
 import json
 import os
 import pathlib
-import subprocess
 import sys
 import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from benchmark import App, Lab  # noqa: E402
-
-out = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else None
-if out:
-    out.mkdir(parents=True, exist_ok=True)
+from pasos import Lab, Steps, fake_browser, fake_itch  # noqa: E402
 
 lab = Lab(False)
 lab.new_home()
 home = pathlib.Path(lab.env["HOME"])
-fake = subprocess.Popen([sys.executable, ROOT / "itch/pruebas/itch_falso.py"], stdout=subprocess.PIPE, text=True)
-site = fake.stdout.readline().strip()
 conf = home / ".config/linux-store"
-(conf / "itch.json").write_text(json.dumps({"site": site}))
 (conf / "settings.json").write_text(json.dumps({"flatpak_scope": "user", "welcomed": True, "language": "es"}))
-app = None
-count = 0
-
-
-def shot(name):
-    global count
-    count += 1
-    if out:
-        with urllib.request.urlopen(f"{app.url}/{app.id}/screenshot") as r:
-            (out / f"{count:02}-{name}.png").write_bytes(base64.b64decode(json.load(r)["value"]))
-
-
-def text():
-    return app.js("return document.body.innerText;")
-
-
-def see(what, secs=20):
-    """Espera a que salga `what` en la página."""
-    end = time.time() + secs
-    while what not in text():
-        if time.time() > end:
-            shot("fallo")
-            sys.exit(f"MAL: no sale «{what}». En la página:\n{text()[-1500:]}")
-        time.sleep(0.1)
-    print("bien:", what.replace("\n", " "))
-
-
-def click(label, within="body", last=False):
-    ok = app.js(
-        """const all = [...document.querySelectorAll(arguments[1] + " button, " + arguments[1] + " .game")].filter((b) => b.offsetParent !== null && !b.disabled);
-        const hit = all.filter((b) => b.innerText.trim() === arguments[0] || b.getAttribute("aria-label") === arguments[0]);
-        const some = hit.length ? hit : all.filter((b) => b.innerText.includes(arguments[0]));
-        const b = arguments[2] ? some.at(-1) : some[0];
-        if (b) b.click();
-        await new Promise((r) => setTimeout(r, 350));
-        return !!b;""",
-        label, within, last,
-    )
-    if not ok:
-        shot("fallo")
-        sys.exit(f"MAL: no hay ningún botón «{label}». En la página:\n{text()[-1500:]}")
+fake, site = fake_itch(conf)
+opened = fake_browser(lab)
+s = Steps(lab, os.path.abspath(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else None)
+shot, text, see, gone, click = s.shot, s.text, s.see, s.gone, s.click
 
 
 def control(what):
-    urllib.request.urlopen(f"{site}/@control/{what}").read()
+    return urllib.request.urlopen(f"{site}/@control/{what}").read()
 
 
 ITCH = ".view.active"
 try:
-    app = App(lab, os.path.abspath(sys.argv[1]))
-    see("Instaladas", 30)
-    app.js("await until(() => !document.querySelector('#splash:not(.out)')); return 1;")
+    s.open()
+    app = s.app
     click("itch.io", ".tabs")
     see("Juego Gratis")
     see("cualquiera puede subir uno")
@@ -92,11 +45,27 @@ try:
     click("Todos", ITCH)
     see("Todos los juegos")
     shot("lista")
-    click("Juego Gratis", ITCH)
-    see("Sin firma")
-    see("Una prueba que se instala y se abre.")
-    shot("ficha")
-    click("Instalar", ".detail")
+
+    # De pago: se compra en el navegador. Sin sesión no se sabe si ya es suyo.
+    click("Juego de Pago", ITCH)
+    see("Comprar por $4.99")
+    see("Probar la demo")
+    see("Ya lo tengo: iniciar sesión")
+    assert s.js("return [...document.querySelectorAll('.detail .acts button')].every((b) => b.innerText.trim() !== 'Instalar');"), "ofrece instalar uno de pago"
+    shot("comprar")
+    click("Comprar por $4.99", ".detail")
+    opened("/autora/juego-de-pago/purchase")
+    click("Volver", ".detail")
+    click("Juego en Oferta", ITCH)
+    see("Comprar por $5.00")
+    see("−50 %")
+    see("$10.00")
+    shot("oferta")
+    click("Volver", ".detail")
+
+    # «Ya lo tengo» lleva a entrar; si no estaba, dice cómo comprarlo.
+    click("Juego de Pago", ITCH)
+    click("Ya lo tengo: iniciar sesión", ".detail")
     see("butler, su instalador oficial")
     shot("butler")
     click("Descargar y seguir", ".dialog")
@@ -107,6 +76,29 @@ try:
     see("itch.io no acepta esa clave")
     shot("clave-mala")
     app.js(key, "prueba-1")
+    see("no está en la cuenta de Jugadora de Prueba")
+    see("Mientras tanto puedes probar la demo.")
+    see("Instalar la demo")
+    shot("no-es-suyo")
+    click("Cancelar", ".dialog")
+    see("Comprar por $4.99")
+    gone("Ya lo tengo")
+    # Lo compra en el navegador y vuelve: ya se puede instalar.
+    control("comprar")
+    time.sleep(4.2)
+    s.js("window.dispatchEvent(new Event('focus')); return 1;")
+    see("Ya es tuyo")
+    gone("Comprar por")
+    shot("ya-es-suyo")
+    click("Instalar", ".detail")
+    see("pago-linux.zip")
+    click("Cancelar", ".dialog")
+    click("Volver", ".detail")
+    click("Juego Gratis", ITCH)
+    see("Sin firma")
+    see("Una prueba que se instala y se abre.")
+    shot("ficha")
+    click("Instalar", ".detail")
     see("juego-v1-linux.zip")
     see("Se abrirá aislado")
     shot("instalar")
@@ -191,6 +183,5 @@ try:
     print("TODO BIEN")
 finally:
     fake.terminate()
-    if app:
-        app.close()
+    s.close()
     lab.close()

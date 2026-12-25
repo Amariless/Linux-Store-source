@@ -60,13 +60,27 @@ pub struct Status {
 pub struct User {
     id: i64,
     name: String,
+    /// El de su dirección (nombre.itch.io).
+    username: String,
     url: String,
+    /// Su foto.
+    cover: Option<String>,
+    /// Publica juegos.
+    developer: bool,
 }
 
 fn user_from(p: &Value) -> Option<User> {
     let u = &p["user"];
     let name = [&u["displayName"], &u["username"]].into_iter().filter_map(|v| v.as_str()).find(|s| !s.is_empty())?;
-    Some(User { id: p["id"].as_i64()?, name: name.into(), url: u["url"].as_str().unwrap_or("").into() })
+    let s = |k: &str| u[k].as_str().filter(|s| !s.is_empty()).map(String::from);
+    Some(User {
+        id: p["id"].as_i64()?,
+        name: name.into(),
+        username: s("username").unwrap_or_default(),
+        url: s("url").filter(|u| web::is_page(&format!("{u}/"))).unwrap_or_default(),
+        cover: s("stillCoverUrl").or_else(|| s("coverUrl")).filter(|u| crate::http::https_host(u).is_some()),
+        developer: u["developer"].as_bool().unwrap_or(false),
+    })
 }
 
 /// Quién ha entrado. No pregunta a itch.io: lo tiene guardado butler.
@@ -95,19 +109,22 @@ fn profile() -> R<i64> {
 }
 
 #[tauri::command]
-pub async fn itch_status() -> R<Status> {
+pub async fn itch_status(state: St<'_>) -> R<Status> {
+    let st = state.inner().clone();
     // Por si hay un arreglo publicado: sin esperarlo.
     std::thread::spawn(|| config::refresh(Duration::from_secs(24 * 3600)));
-    run(|| {
+    run(move || {
         let c = config::get();
+        let user = user().unwrap_or_else(|e| {
+            eprintln!("[itch] {e}");
+            None
+        });
+        allow(&st, user.iter().filter_map(|u| u.cover.clone()));
         Ok(Status {
             butler: butler::installed(),
             tested: c.butler.version.clone(),
             supported: butler::channel().is_some(),
-            user: user().unwrap_or_else(|e| {
-                eprintln!("[itch] {e}");
-                None
-            }),
+            user,
             browser: !c.oauth.client_id.is_empty(),
             keys_page: c.keys_page.clone(),
             register_page: c.register_page.clone(),
@@ -256,15 +273,25 @@ fn item_from(g: &Value) -> Option<web::Item> {
     let s = |k: &str| g[k].as_str().filter(|s| !s.is_empty()).map(String::from);
     let url = s("url").filter(|u| web::is_page(u))?;
     let author = crate::http::https_host(&url).and_then(|h| h.split('.').next().map(String::from)).unwrap_or_default();
-    let cents = g["minPrice"].as_i64().unwrap_or(0);
+    let was = g["minPrice"].as_i64().unwrap_or(0).max(0);
+    let rate = g["sale"]["rate"].as_f64().filter(|r| (0.0..=100.0).contains(r)).unwrap_or(0.0);
+    let cents = (was as f64 * (1.0 - rate / 100.0)).round() as i64;
+    let money = |c: i64| (c > 0).then(|| format!("${}.{:02}", c / 100, c % 100));
+    // Los que se juegan en su página van por su tipo, no como plataforma.
+    let web = matches!(g["type"].as_str(), Some("html" | "flash" | "unity" | "java"));
     let on = |k: &str| g["platforms"][k].as_str().is_some_and(|v| !v.is_empty());
     Some(web::Item {
         title: s("title")?,
         text: s("shortText").unwrap_or_default(),
         cover: s("stillCoverUrl").or_else(|| s("coverUrl")).filter(|u| crate::http::https_host(u).is_some()),
-        price: (cents > 0).then(|| format!("${}.{:02}", cents / 100, cents % 100)),
+        price: money(cents),
+        amount: cents as f64 / 100.0,
+        // butler lo da siempre en centavos de dólar.
+        currency: "USD".into(),
+        full: money(was).filter(|_| cents < was),
+        off: if cents < was { rate as u32 } else { 0 },
         updated: None,
-        platforms: [("linux", "linux"), ("windows", "windows"), ("osx", "mac")].iter().filter(|p| on(p.0)).map(|p| p.1.to_string()).collect(),
+        platforms: [("linux", "linux"), ("windows", "windows"), ("osx", "mac")].iter().filter(|p| on(p.0)).map(|p| p.1.to_string()).chain(web.then(|| "web".to_string())).collect(),
         author,
         url,
     })
@@ -284,26 +311,52 @@ pub async fn itch_search(state: St<'_>, query: String) -> R<Vec<web::Item>> {
     .await
 }
 
+/// Los juegos de la cuenta: comprados o reclamados.
+fn keys() -> R<Vec<Value>> {
+    let id = profile()?;
+    let (mut out, mut cursor) = (vec![], Value::Null);
+    for _ in 0..20 {
+        let mut p = json!({ "profileId": id, "limit": 100, "fresh": cursor.is_null() });
+        if !cursor.is_null() {
+            p["cursor"] = cursor;
+        }
+        let mut v = butler::call("Fetch.ProfileOwnedKeys", p)?;
+        let items = v["items"].as_array_mut().ok_or_else(|| Problem::butler("Fetch.ProfileOwnedKeys"))?;
+        out.extend(items.iter_mut().map(|k| k["game"].take()));
+        cursor = v["nextCursor"].clone();
+        if cursor.as_str().is_none_or(str::is_empty) {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// ¿Es suyo este juego de pago?
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Own {
+    owned: bool,
+    /// Hay algo que instalar sin comprarlo.
+    demo: bool,
+}
+
+fn own(game: i64) -> R<Own> {
+    let ups = get_uploads(game)?.1;
+    // Quien no lo tiene solo ve las demos.
+    let owned = ups.iter().any(|u| !u.0.demo) || keys()?.iter().any(|g| g["id"] == game);
+    Ok(Own { owned, demo: ups.iter().any(|u| u.0.demo) })
+}
+
+#[tauri::command]
+pub async fn itch_own(game: i64) -> R<Own> {
+    run(move || own(game)).await
+}
+
 /// Lo que ha comprado o reclamado con su cuenta, lo más nuevo arriba.
 #[tauri::command]
 pub async fn itch_library(state: St<'_>) -> R<Vec<web::Item>> {
     let st = state.inner().clone();
     run(move || {
-        let id = profile()?;
-        let (mut out, mut cursor) = (vec![], Value::Null);
-        for _ in 0..20 {
-            let mut p = json!({ "profileId": id, "limit": 100, "fresh": cursor.is_null() });
-            if !cursor.is_null() {
-                p["cursor"] = cursor;
-            }
-            let v = butler::call("Fetch.ProfileOwnedKeys", p)?;
-            let items = v["items"].as_array().ok_or_else(|| Problem::butler("Fetch.ProfileOwnedKeys"))?;
-            out.extend(items.iter().filter_map(|k| item_from(&k["game"])));
-            cursor = v["nextCursor"].clone();
-            if cursor.as_str().is_none_or(str::is_empty) {
-                break;
-            }
-        }
+        let out: Vec<web::Item> = keys()?.iter().filter_map(item_from).collect();
         allow(&st, out.iter().filter_map(|i| i.cover.clone()));
         Ok(out)
     })
@@ -398,7 +451,8 @@ pub async fn itch_offer(game: i64) -> R<Offer> {
     run(move || {
         let (g, u) = get_uploads(game)?;
         let price = g["minPrice"].as_i64().unwrap_or(0) > 0;
-        Ok(Offer { buy: price && u.iter().all(|u| u.0.demo), uploads: u.into_iter().map(|u| u.0).collect(), free_space: free_space() })
+        let buy = price && u.iter().all(|u| u.0.demo) && !keys()?.iter().any(|g| g["id"] == game);
+        Ok(Offer { buy, uploads: u.into_iter().map(|u| u.0).collect(), free_space: free_space() })
     })
     .await
 }

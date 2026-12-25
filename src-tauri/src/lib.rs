@@ -364,6 +364,7 @@ pub fn run() {
             itch::itch_library,
             itch::itch_page,
             itch::itch_offer,
+            itch::itch_own,
             itch::itch_install,
             itch::itch_installed,
             itch::itch_play,

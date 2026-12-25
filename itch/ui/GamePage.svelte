@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { i18n, t, tn } from "../../src/lib/i18n.svelte";
   import { mediaUrl, type GhLink } from "../../src/lib/api";
@@ -52,6 +53,35 @@
   /** La página se ha leído entera y no hay nada para Linux. */
   const none = $derived(!!p && !p.partial && p.files.length > 0 && !p.files.some((f) => f.linux));
   const supported = $derived(itch.status?.supported !== false);
+  const user = $derived(itch.status?.user ?? null);
+
+  // ---------- De pago ----------
+  /** De quién es, si cuesta dinero: null = no se sabe (sin sesión, o itch.io no
+   *  ha contestado). */
+  let own = $state.raw<{ owned: boolean; demo: boolean } | null>(null);
+  let asking = $state(false);
+  let asked = 0;
+  async function askOwn() {
+    if (!p?.price || !user || !supported || game || asking) return;
+    asking = true;
+    asked = Date.now();
+    own = await itchApi.own(p.id).catch(() => null);
+    asking = false;
+  }
+  $effect(() => {
+    p;
+    user?.id;
+    untrack(() => {
+      own = null;
+      askOwn();
+    });
+  });
+  /** Al volver del navegador, por si lo acaba de comprar. */
+  function back() {
+    if (store.tab === "itch" && p?.price && !own?.owned && Date.now() - asked > 4000) askOwn();
+  }
+  const sells = $derived(!!p?.price && !own?.owned);
+  const demo = $derived(own?.demo || !!p?.files.some((f) => f.demo && f.linux));
 
   function follow(l: GhLink) {
     // Otro juego de itch.io se abre aquí.
@@ -72,7 +102,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onfocus={back} />
 
 <div class="detail" in:fly={{ x: 18, duration: 220, opacity: 0 }} out:fade={{ duration: 130 }}>
   <div class="scroll">
@@ -103,7 +133,8 @@
           <p class="muted">{t("de {owner}", { owner: p.author })}</p>
           <div class="stats selectable">
             {#if p.rating}<span class="stat" title={tn(p.rating[1], "{n} valoración en itch.io", "{n} valoraciones en itch.io")}><Icon name="star" size={16} />{p.rating[0].toLocaleString(i18n.locale, { maximumFractionDigits: 1 })}</span>{/if}
-            <span class="stat">{p.price ?? t("Gratis")}</span>
+            <span class="stat">{p.price ?? t("Gratis")}{#if p.off}<s class="was">{p.full}</s><span class="badge ok">−{p.off} %</span>{/if}</span>
+            {#if own?.owned}<span class="stat plain"><Icon name="check" size={16} />{t("Ya es tuyo")}</span>{/if}
             {#if game}<span class="stat plain">{t("Instalado")}: {game.version || game.file} · {bytes(game.size)}</span>{/if}
           </div>
         </div>
@@ -115,10 +146,18 @@
             {#if upd}<button class="btn tonal" title="{upd.current} → {upd.new}" onclick={update}><Icon name="download" />{t("Actualizar")}</button>{/if}
             <button class="icon-btn" title={t("Opciones")} aria-label={t("Opciones de {name}", { name: game.title })} onclick={() => (itch.options = game ?? null)}><Icon name="cog" size={20} /></button>
             <button class="icon-btn" title={t("Desinstalar")} aria-label={t("Desinstalar {name}", { name: game.title })} onclick={() => (itch.removing = game ?? null)}><Icon name="trash" size={20} /></button>
+          {:else if sells && asking && !own}
+            <span class="muted" role="status">{t("Mirando si ya es tuyo…")}</span>
+          {:else if sells}
+            <button class="btn {none ? 'outlined' : 'filled'}" title={t("Se paga en itch.io, en tu navegador")} onclick={() => p && store.openLink(p.buy)}><Icon name="cart" />{t("Comprar por {price}", { price: p.price ?? "" })}</button>
+            {#if demo && supported}<button class="btn tonal" onclick={() => (itch.setup = { page: p })}><Icon name="download" />{t("Probar la demo")}</button>{/if}
+            {#if !own && supported && !none}<button class="btn text" onclick={() => (itch.setup = { page: p })}>{user ? t("Ya lo tengo: instalar") : t("Ya lo tengo: iniciar sesión")}</button>{/if}
+          {:else if p.web && !p.files.length}
+            <button class="btn filled" onclick={() => p && store.openLink(p.url)}><Icon name="game" />{t("Jugar en el navegador")}</button>
           {:else if supported}
             <button class="btn filled" disabled={none} onclick={() => (itch.setup = { page: p })}><Icon name="download" />{t("Instalar")}</button>
           {/if}
-          <button class="btn outlined" onclick={() => p && store.openLink(p.url)}><Icon name="external" />{t("Ver en itch.io")}</button>
+          <button class="btn {sells ? 'text' : 'outlined'}" onclick={() => p && store.openLink(p.url)}><Icon name="external" />{t("Ver en itch.io")}</button>
           <Heart what={{ store: "itch", id: p.url, name: p.title, by: p.author, icon: p.cover, price: p.price }} />
         </div>
       </div>
@@ -157,7 +196,7 @@
           {#if p.files.length}
             <h2>{t("Archivos")}</h2>
             <ul>
-              {#each p.files as f}<li class:off={!f.linux}><span>{f.name}</span><span class="muted">{f.linux ? "Linux" : t("No es para Linux")}{f.size ? ` · ${f.size}` : ""}</span></li>{/each}
+              {#each p.files as f}<li class:off={!f.linux}><span>{f.name}{#if f.demo}{" "}<span class="badge">{t("Demo")}</span>{/if}</span><span class="muted">{f.linux ? "Linux" : t("No es para Linux")}{f.size ? ` · ${f.size}` : ""}</span></li>{/each}
             </ul>
           {/if}
           {#if p.facts.length}
@@ -233,6 +272,10 @@
     gap: 5px;
     align-items: center;
     font-weight: 600;
+  }
+  .was {
+    font-weight: 400;
+    color: var(--on-surface-variant);
   }
   .stat.plain {
     font-weight: 400;

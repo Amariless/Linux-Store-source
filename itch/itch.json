@@ -32,10 +32,13 @@
     "file": "class=\"upload\"",
     "file_size": "class=\"file_size\"",
     "linux": "icon-tux",
+    "demo": "for_demo",
+    "web": "html_embed_widget",
     "info": "class=\"game_info_panel_widget",
     "shot": "data-image_lightbox=\"true\"",
     "id": "content=\"games/"
   },
+  "purchase": "/purchase",
   "keys_page": "https://itch.io/user/settings/api-keys",
   "register_page": "https://itch.io/register",
   "orders": ["", "new-and-popular", "top-rated", "top-sellers", "newest"],

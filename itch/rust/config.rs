@@ -26,6 +26,8 @@ pub struct Config {
     pub site: String,
     pub butler: Butler,
     pub oauth: OAuth,
+    /// Lo que se añade a la página de un juego para comprarlo.
+    pub purchase: String,
     pub keys_page: String,
     pub register_page: String,
     pub orders: Vec<String>,
@@ -44,6 +46,10 @@ pub struct Marks {
     pub file: String,
     pub file_size: String,
     pub linux: String,
+    /// Los archivos de prueba de un juego de pago.
+    pub demo: String,
+    /// Se juega en la propia página.
+    pub web: String,
     pub info: String,
     pub shot: String,
     pub id: String,

@@ -22,7 +22,8 @@
     {#if i.text}<span class="about">{i.text}</span>{/if}
     <span class="tags">
       {#if have}<span class="badge ok"><Icon name="check" size={12} />{t("Instalado")}</span>{/if}
-      <span class="badge">{i.price ?? t("Gratis")}</span>
+      <span class="badge">{i.price ?? t("Gratis")}{#if i.off}<s>{i.full}</s>{/if}</span>
+      {#if i.off}<span class="badge ok">−{i.off} %</span>{/if}
     </span>
   </span>
 </button>

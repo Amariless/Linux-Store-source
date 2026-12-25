@@ -17,7 +17,7 @@ export interface Status {
   butler: string | null;
   tested: string;
   supported: boolean;
-  user: { id: number; name: string; url: string } | null;
+  user: User | null;
   browser: boolean;
   keys_page: string;
   register_page: string;
@@ -25,6 +25,14 @@ export interface Status {
   orders: string[];
   prices: string[];
   genres: string[];
+}
+export interface User {
+  id: number;
+  name: string;
+  username: string;
+  url: string;
+  cover: string | null;
+  developer: boolean;
 }
 export interface Filter {
   tools: boolean;
@@ -40,6 +48,12 @@ export interface Item {
   text: string;
   cover: string | null;
   price: string | null;
+  /** El precio en número, con su moneda («USD»; vacía si no se sabe). */
+  amount: number;
+  currency: string;
+  /** Con rebaja: el precio de antes y el tanto por ciento. */
+  full: string | null;
+  off: number;
   updated: string | null;
   platforms: string[];
 }
@@ -56,11 +70,17 @@ export interface Page {
   author_url: string | null;
   cover: string | null;
   price: string | null;
+  full: string | null;
+  off: number;
+  /** Dónde se compra. */
+  buy: string;
+  /** Se juega en el navegador. */
+  web: boolean;
   suggested: string | null;
   tags: string[];
   shots: [string, string][];
   description: GhBlock[];
-  files: { name: string; size: string; linux: boolean }[];
+  files: { name: string; size: string; linux: boolean; demo: boolean }[];
   rating: [number, number] | null;
   facts: [string, string][];
   partial: boolean;
@@ -127,6 +147,8 @@ export const itchApi = {
   search: (query: string) => invoke<Item[]>("itch_search", { query }),
   library: () => invoke<Item[]>("itch_library"),
   page: (url: string) => invoke<Page>("itch_page", { url }),
+  /** ¿Es suyo este juego de pago? Hace falta haber entrado. */
+  own: (game: number) => invoke<{ owned: boolean; demo: boolean }>("itch_own", { game }),
   offer: (game: number) => invoke<Offer>("itch_offer", { game }),
   install: (game: number, upload: number, name: string, cover: string | null) => invoke<number>("itch_install", { game, upload, name, cover }),
   installed: () => invoke<Game[]>("itch_installed"),

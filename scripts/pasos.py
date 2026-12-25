@@ -87,6 +87,26 @@ class Steps:
         self.js("""const i = document.querySelector(arguments[0]); i.focus(); i.value = arguments[1]; for (const e of ["input", "change"]) i.dispatchEvent(new Event(e, { bubbles: true })); await new Promise((r) => setTimeout(r, 350)); return 1;""", selector, value)
 
 
+def fake_browser(lab):
+    """Un navegador de mentira en la carpeta de prueba: apunta lo que se abre."""
+    home = pathlib.Path(lab.env["HOME"])
+    log = home / "abierto.txt"
+    prog = home / "navegador.sh"
+    prog.write_text(f'#!/bin/sh\necho "$1" >> "{log}"\n')
+    prog.chmod(0o755)
+    apps = home / ".local/share/applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    (apps / "navegador-de-prueba.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=Navegador de prueba\nExec={prog} %u\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n")
+    (home / ".config/mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/http=navegador-de-prueba.desktop\nx-scheme-handler/https=navegador-de-prueba.desktop\n")
+    lab.env["BROWSER"] = str(prog)
+
+    def opened(what, secs=10):
+        lab.wait(lambda: log.exists() and what in log.read_text(), f"que se abra «{what}» en el navegador", secs)
+        print("bien: abre", what)
+
+    return opened
+
+
 def fake_itch(conf):
     """El itch.io de mentira, y la app apuntando a él."""
     p = subprocess.Popen([sys.executable, ROOT / "itch/pruebas/itch_falso.py"], stdout=subprocess.PIPE, text=True)
