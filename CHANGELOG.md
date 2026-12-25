@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.1
 
 - Updates: "Update all" turns off once everything in that group is already queued, and while it runs you can't queue the same apps again one by one. It used to start an extra process with nothing left to do.
 - Updates: apps waiting their turn say "Queued" instead of "0 %", and an updated app leaves the list right away.
