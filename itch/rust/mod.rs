@@ -354,15 +354,16 @@ pub async fn itch_search(state: St<'_>, query: String, page: u32) -> R<web::List
     let st = state.inner().clone();
     run(move || {
         let id = profile()?;
-        let found = butler::session_key(id).ok_or_else(Problem::login).and_then(|k| web::search(&query, page, &k));
+        let found = butler::session_key(id).ok_or_else(Problem::login).and_then(|k| web::search(&query, page, &k)).and_then(|v| {
+            // Contesta, pero ya no se entiende nada de lo que trae.
+            let g = v["games"].as_array().into_iter().flatten();
+            if g.clone().next().is_some() && g.clone().all(|x| item_from(x).is_none()) { Err(Problem::format("search/games")) } else { Ok(v) }
+        });
         let read = |v: &Value| v["games"].as_array().into_iter().flatten().filter_map(item_from).collect::<Vec<_>>();
         let mut l = match found {
             Ok(v) => {
                 let n = v["games"].as_array().map_or(0, Vec::len);
                 let items = read(&v);
-                if items.is_empty() && n > 0 {
-                    return Err(Problem::format("search/games"));
-                }
                 let full = v["per_page"].as_u64().map_or(n >= 10, |p| n as u64 >= p);
                 web::List { more: full, items, stale: None }
             }

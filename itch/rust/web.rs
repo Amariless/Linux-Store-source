@@ -28,6 +28,8 @@ pub fn agent() -> &'static ureq::Agent {
         ureq::AgentBuilder::new()
             .https_only(!config::local(&config::get().site))
             .redirects(5)
+            // La clave no se manda a donde redirijan, sea donde sea.
+            .redirect_auth_headers(ureq::RedirectAuthHeaders::Never)
             .timeout_connect(Duration::from_secs(10))
             .timeout_read(Duration::from_secs(30))
             .user_agent(concat!("LinuxStore/", env!("CARGO_PKG_VERSION")))
@@ -46,17 +48,21 @@ pub fn is_page(url: &str) -> bool {
     clean && !own.is_empty() && crate::http::https_host(url).is_some_and(|h| h == own || h.ends_with(&format!(".{own}")))
 }
 
-fn get(url: &str) -> Result<String, Problem> {
-    // Un tropiezo suyo (5xx, o que pida ir más despacio) suele durar un momento.
-    let mut r = ask(url, None);
+/// Un tropiezo suyo (5xx, o que pida ir más despacio) suele durar un momento.
+fn patient(url: &str, key: Option<&str>) -> Result<ureq::Response, Problem> {
+    let mut r = ask(url, key);
     for wait in [1200, 3000] {
         if !matches!(&r, Err(e) if e.kind == Kind::Server) {
             break;
         }
         std::thread::sleep(Duration::from_millis(wait));
-        r = ask(url, None);
+        r = ask(url, key);
     }
-    let r = r?;
+    r
+}
+
+fn get(url: &str) -> Result<String, Problem> {
+    let r = patient(url, None)?;
     // Algunos géneros tienen otra dirección («genre-» en vez de «tag-») e itch.io
     // redirige a ella sin el número de página: siempre saldría la primera.
     let to = r.get_url().to_string();
@@ -89,7 +95,6 @@ fn ask_once(url: &str, key: Option<&str>) -> Result<ureq::Response, Problem> {
     // nunca.
     let mut q = agent().get(url).timeout(Duration::from_secs(45));
     if let Some(k) = key {
-        // ureq no la manda si le redirigen a otro servidor.
         q = q.set("Authorization", &format!("Bearer {k}"));
     }
     match q.call() {
@@ -557,7 +562,7 @@ pub fn search(query: &str, page: u32, key: &str) -> Result<Value, Problem> {
     }
     let q: String = query.trim().chars().take(100).collect();
     let url = format!("{base}/search/games?query={}&page={}", encode(&q), page.clamp(1, 50));
-    let v: Value = serde_json::from_str(&read_all(ask(&url, Some(key))?, base)?).map_err(|_| Problem::format(base))?;
+    let v: Value = serde_json::from_str(&read_all(patient(&url, Some(key))?, base)?).map_err(|_| Problem::format(base))?;
     v["games"].is_array().then_some(v).ok_or_else(|| Problem::format(base))
 }
 

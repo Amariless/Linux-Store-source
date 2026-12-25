@@ -98,7 +98,14 @@
         // Con cuenta se busca por nombre; lo del género, detrás y solo si existe.
         const none: List = { items: [], more: false, stale: null };
         const byName = itch.query && user ? itchApi.search(itch.query, 1).catch((e): List => ({ ...none, stale: problem(e) })) : null;
-        const [l, near] = await Promise.all([byName && !genre ? none : itchApi.list(ask, itch.platforms, 1), byName ?? none]);
+        // Si una de las dos falla, vale la otra.
+        const byGenre = () => itchApi.list(ask, itch.platforms, 1);
+        const soft = (e: unknown): List => ({ ...none, stale: problem(e) });
+        const also = !byName ? byGenre() : genre ? byGenre().catch(soft) : null;
+        const [near, found] = await Promise.all([byName ?? none, also]);
+        if (my !== seq) return;
+        // No se ha podido buscar por nombre: como sin cuenta, por género.
+        const l = found ?? (near.stale && asTag ? await byGenre().catch(soft) : none);
         if (my !== seq) return;
         if (byName && !near.stale) names = { page: 1, more: near.more };
         const have = new Set(near.items.map((i) => i.url));
@@ -173,7 +180,9 @@
       }
     } catch (e) {
       if (my === seq) {
-        more = false;
+        // Sin más por nombre, aún queda lo del género.
+        more = !!names?.more && genre;
+        if (names) names = { ...names, more: false };
         store.showToast(problem(e).text, "error");
       }
     }
