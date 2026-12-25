@@ -786,7 +786,10 @@ pub async fn itch_installed() -> R<Vec<Installed>> {
     run(|| {
         // Lo que quedara de una instalación cortada (un apagón, un cierre).
         static TIDY: std::sync::Once = std::sync::Once::new();
-        TIDY.call_once(|| drop(std::thread::spawn(juegos::tidy)));
+        TIDY.call_once(|| {
+            juegos::tidy(true);
+            std::thread::spawn(|| juegos::tidy(false));
+        });
         let v: Vec<Game> = juegos::all();
         crate::media::allow_files(v.iter().filter_map(|g| g.cover.clone()));
         Ok(v.into_iter().map(|game| Installed { running: juegos::running(game.id), half: juegos::half(game.id), data: juegos::folder_size(&juegos::data_dir(game.id)), game }).collect())
@@ -1080,16 +1083,16 @@ mod tests {
             m
         };
         let busy = mark(999, &junk);
-        juegos::tidy();
+        (juegos::tidy(true), juegos::tidy(false));
         assert!(junk.exists() && staging.exists() && !juegos::half(999), "aún se está instalando");
         drop(busy);
-        juegos::tidy();
+        (juegos::tidy(true), juegos::tidy(false));
         assert!(!junk.exists() && !staging.exists());
         drop(mark(101, Path::new(&g.folder)));
-        juegos::tidy();
+        (juegos::tidy(true), juegos::tidy(false));
         assert!(juegos::half(101) && Path::new(&g.targets[0].program).is_file());
         drop(juegos::Mark::start(101, Path::new(&g.folder), &staging, "").unwrap());
-        juegos::tidy();
+        (juegos::tidy(true), juegos::tidy(false));
         assert!(!juegos::half(101), "no se había tocado nada");
         // Hay juegos con carpetas de solo lectura: también se quitan.
         std::fs::create_dir_all(Path::new(&g.folder).join("fijo/dentro")).unwrap();

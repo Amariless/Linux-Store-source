@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 - Faster: the home page opens about 15% sooner than in 1.5.0, opening the GitHub tab no longer freezes the window for a moment, and the itch.io tab shows what it already had at once and updates it in the background.
 - itch.io: with your account, search finds games by name, not just by genre.

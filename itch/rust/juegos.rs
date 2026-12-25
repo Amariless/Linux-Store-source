@@ -179,10 +179,16 @@ pub fn half(id: i64) -> bool {
 
 /// Quita lo que dejaron las instalaciones que se cortaron. De un juego que ya
 /// estaba no se toca nada más que lo descargado: se arregla actualizándolo.
-pub fn tidy() {
+/// `known`: solo los que ya estaban, o solo los demás. Los primeros van antes de
+/// hacer la lista: mientras se miran, `half` los daría por ocupados.
+pub fn tidy(known: bool) {
     for e in std::fs::read_dir(marks()).into_iter().flatten().flatten() {
         let path = e.path();
-        let (Some(id), Ok(f)) = (e.file_name().to_str().and_then(|n| n.parse::<i64>().ok()), std::fs::File::open(&path)) else { continue };
+        let Some(id) = e.file_name().to_str().and_then(|n| n.parse::<i64>().ok()) else { continue };
+        if all().iter().any(|g| g.id == id) != known {
+            continue;
+        }
+        let Ok(f) = std::fs::File::open(&path) else { continue };
         if !hold(&f, false) {
             continue;
         }
