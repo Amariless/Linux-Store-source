@@ -102,7 +102,7 @@ return { gaps, cards: page.querySelectorAll(".content .app-card").length, px: pa
 class Lab:
     """Invisible screen, private D-Bus and temporary home folder."""
 
-    def __init__(self, software):
+    def __init__(self, software, size=SIZE, scales=(1,)):
         self.dir = tempfile.mkdtemp(prefix="linux-store-bench-")
         self.procs = []
         atexit.register(self.close)
@@ -122,9 +122,14 @@ class Lab:
         self.env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().decode().strip()
         if shutil.which("kwin_wayland"):
             self.screen = "kwin_wayland --virtual"
-            self.start(["kwin_wayland", "--virtual", "--width", str(SIZE[0]), "--height", str(SIZE[1]), "--socket", "bench", "--no-lockscreen", "--no-global-shortcuts"])
+            self.start(["kwin_wayland", "--virtual", "--width", str(size[0]), "--height", str(size[1]), "--output-count", str(len(scales)), "--socket", "bench", "--no-lockscreen", "--no-global-shortcuts"])
             self.wait(lambda: os.path.exists(os.path.join(run, "bench")), "the invisible screen")
             self.env.update(WAYLAND_DISPLAY="bench", GDK_BACKEND="wayland")
+            # KWin's own --scale makes a bigger screen, not a scaled one.
+            if any(s != 1 for s in scales):
+                subprocess.run(["kscreen-doctor"] + [f"output.{i + 1}.scale.{s}" for i, s in enumerate(scales)], env={**self.env, "QT_QPA_PLATFORM": "wayland"}, check=True, timeout=30,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1)
         elif shutil.which("Xvfb"):
             self.screen = "Xvfb"
             r, w = os.pipe()

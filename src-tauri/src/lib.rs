@@ -213,7 +213,11 @@ pub fn run() {
             let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &conf)?.transparent(!opaque);
             if let Some(work) = screen.work {
                 let (w, h) = window::initial_size(work);
-                builder = builder.inner_size(w, h).min_inner_size(conf.min_width.unwrap_or(760.0).min(w), conf.min_height.unwrap_or(520.0).min(h)).center();
+                builder = builder.inner_size(w, h).center();
+            }
+            if let Some(least) = screen.least {
+                let (w, h) = window::min_size((conf.min_width.unwrap_or(760.0), conf.min_height.unwrap_or(520.0)), least);
+                builder = builder.min_inner_size(w, h);
             }
             // Las dos clases, antes del primer fotograma.
             let classes: Vec<&str> = [(opaque, "opaque"), (light, "lite")].iter().filter(|c| c.0).map(|c| c.1).collect();
@@ -354,12 +358,15 @@ pub fn run() {
             itch::itch_newer,
             itch::itch_heal,
             itch::itch_web,
+            itch::itch_web_search,
             itch::itch_reset,
             itch::itch_login_browser,
             itch::itch_login_cancel,
             itch::itch_login_key,
+            itch::itch_me,
             itch::itch_logout,
             itch::itch_list,
+            itch::itch_tags,
             itch::itch_search,
             itch::itch_library,
             itch::itch_page,

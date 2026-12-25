@@ -99,7 +99,8 @@ fn build(app: &AppHandle) -> (gtk::Window, WebView) {
     }
 
     let win = gtk::Window::new(gtk::WindowType::Toplevel);
-    win.set_default_size(1160, 780);
+    let (w, h) = crate::window::screen().work.map_or((1160.0, 780.0), crate::window::initial_size);
+    win.set_default_size(w as i32, h as i32);
     win.set_icon_name(Some("linux-store"));
     let bar = gtk::HeaderBar::new();
     bar.set_show_close_button(true);
