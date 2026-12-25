@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { i18n, t, tn } from "../lib/i18n.svelte";
+  import { num, t, tn } from "../lib/i18n.svelte";
   import { api, type GhPage, type GhRepo, type GhSort } from "../lib/api";
   import { CATEGORIES, categoryLabel, date } from "../lib/format";
   import { loadColors, ORDERS, type GhList, type GhOrder } from "../lib/github.svelte";
@@ -170,13 +170,13 @@
 </script>
 
 <div class="page" bind:this={page} onscroll={onScroll}>
-  <p class="caution" role="note">
+  {#if !(list?.signed && !searching)}<p class="caution" role="note">
     <Icon name="warn" size={20} />
     <span>
       <strong>{t("Casi ningún proyecto de GitHub firma sus archivos: podrías descargar algo malicioso.")}</strong>
       {t("Asegúrate de que confías en el autor antes de instalar nada. Tener muchas estrellas no significa que sea seguro.")}
     </span>
-  </p>
+  </p>{/if}
 
   {#if !store.isHidden("appimagehub")}
     <div class="seg" role="group" aria-label={t("Lista")}>
@@ -197,7 +197,7 @@
     <div class="head">
       <div>
         <h1 class="page-title">{topic ? t("Tema: {name}", { name: topic }) : t("Resultados en GitHub")}</h1>
-        <p class="muted">{#if repos}{tn(total, "{n} proyecto", "{n} proyectos", { n: total.toLocaleString(i18n.locale) })}{topic ? "" : ` · «${store.ghQuery}»`}{:else}{t("Buscando en GitHub…")}{/if}</p>
+        <p class="muted">{#if repos}{tn(total, "{n} proyecto", "{n} proyectos", { n: num(total) })}{topic ? "" : ` · «${store.ghQuery}»`}{:else}{t("Buscando en GitHub…")}{/if}</p>
         <p class="muted">{t("GitHub no dice para qué sistema es cada proyecto: al abrirlo se ve si trae algo para Linux.")}</p>
       </div>
       <div class="tools">
@@ -213,13 +213,13 @@
     <div class="head">
       <div>
         <h1 class="page-title">{list.category ? categoryLabel(list.category) : hub ? "AppImageHub" : t("Todos los proyectos")}</h1>
-        <p class="muted">{#if repos}{tn(total, "{n} proyecto que se puede instalar aquí", "{n} proyectos que se pueden instalar aquí", { n: total.toLocaleString(i18n.locale) })}{:else}&nbsp;{/if}</p>
+        <p class="muted">{#if repos}{tn(total, "{n} proyecto que se puede instalar aquí", "{n} proyectos que se pueden instalar aquí", { n: num(total) })}{:else}&nbsp;{/if}</p>
       </div>
       <div class="tools">
         {#if hub}
           <div class="seg" role="group" aria-label={t("Mantenimiento")}>
-            <button class:on={list.state === "active"} aria-pressed={list.state === "active"} onclick={() => set({ state: "active", language: null })}>{t("Con mantenimiento")}{#if repos}<span class="n">{counts.active.toLocaleString(i18n.locale)}</span>{/if}</button>
-            <button class:on={list.state === "abandoned"} aria-pressed={list.state === "abandoned"} onclick={() => set({ state: "abandoned", language: null })}>{t("Abandonados")}{#if repos}<span class="n">{counts.abandoned.toLocaleString(i18n.locale)}</span>{/if}</button>
+            <button class:on={list.state === "active"} aria-pressed={list.state === "active"} onclick={() => set({ state: "active", language: null })}>{t("Con mantenimiento")}{#if repos}<span class="n">{num(counts.active)}</span>{/if}</button>
+            <button class:on={list.state === "abandoned"} aria-pressed={list.state === "abandoned"} onclick={() => set({ state: "abandoned", language: null })}>{t("Abandonados")}{#if repos}<span class="n">{num(counts.abandoned)}</span>{/if}</button>
           </div>
         {/if}
         {#if sign || list.language}<button class="btn small text" onclick={unfilter}>{t("Quitar filtros")}</button>{/if}
