@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "{n} élément enregistré sur cet ordinateur",
  "{n} guardados en este equipo": "{n} éléments enregistrés sur cet ordinateur",
  "No se puede guardar en la lista de deseados.": "Impossible d'enregistrer la liste de souhaits.",
- "La lista de deseados está llena.": "La liste de souhaits est pleine."
+ "La lista de deseados está llena.": "La liste de souhaits est pleine.",
+ "De plataformas": "Jeu de plateforme",
+ "Cualquiera": "Toutes"
 }

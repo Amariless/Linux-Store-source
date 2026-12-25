@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "이 컴퓨터에 {n}개 저장됨",
  "{n} guardados en este equipo": "이 컴퓨터에 {n}개 저장됨",
  "No se puede guardar en la lista de deseados.": "위시리스트를 저장할 수 없습니다.",
- "La lista de deseados está llena.": "위시리스트가 가득 찼습니다."
+ "La lista de deseados está llena.": "위시리스트가 가득 찼습니다.",
+ "De plataformas": "플랫포머",
+ "Cualquiera": "전체"
 }

@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
 """Prueba en la app de verdad lo que es común a todas las tiendas: la lista de
-deseados (con cada tienda, sin conexión y tras cerrar la app) y ampliar la
-portada. Pantalla invisible, carpeta personal de prueba y un itch.io de mentira:
-no toca nada tuyo. Usa el catálogo de Flathub de verdad.
+deseados (con cada tienda, sin conexión y tras cerrar la app), ampliar la
+portada, que los filtros se recuerden y que la barra de arriba quepa con todas
+las tiendas en los idiomas largos. Pantalla invisible, carpeta personal de prueba
+y un itch.io y un CurseForge de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|deseados]]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|barra|deseados]]
 """
 import json
 import os
 import pathlib
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from pasos import Lab, Steps, fake_itch, keep_pictures  # noqa: E402
+from pasos import ROOT, Lab, Steps, fake_itch, keep_pictures  # noqa: E402
 
 lab = Lab(False)
 lab.new_home()
 home = pathlib.Path(lab.env["HOME"])
 conf = home / ".config/linux-store"
-(conf / "settings.json").write_text(json.dumps({"flatpak_scope": "user", "welcomed": True, "language": "es"}))
+SETTINGS = json.dumps({"flatpak_scope": "user", "welcomed": True, "language": "es"})
+(conf / "settings.json").write_text(SETTINGS)
 fake, site = fake_itch(conf)
 s = Steps(lab, os.path.abspath(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else None)
 WISHES = home / ".local/share/linux-store/deseados.json"
@@ -31,6 +35,11 @@ c.dispatchEvent(new MouseEvent("mouseenter")); await frame(); await frame(); con
 
 def wishes():
     # --- Deseados: guardar desde tarjeta y desde ficha, en cada tienda.
+    if cf:  # Aquí CurseForge tiene que estar apagada, como viene.
+        s.close()
+        (conf / "curseforge.clave").unlink()
+        (conf / "settings.json").write_text(SETTINGS)
+        s.open()
     s.click("Explorar", ".tabs")
     s.js("await until(() => document.querySelector('.home .app-card')); return 1;")
     name = s.js("return document.querySelector('.home .app-card .name').innerText;")
@@ -151,8 +160,89 @@ def covers():
     s.click("Volver", ".detail")
 
 
-PARTS = {"portadas": covers, "deseados": wishes}
-keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600)})
+def pick(label, value):
+    """Elige en un desplegable de la pestaña que se ve."""
+    ok = s.js("""const e = [...document.querySelectorAll(".view.active select")].find((x) => (x.getAttribute("aria-label") ?? x.closest("label")?.innerText ?? "").startsWith(arguments[0]) && x.offsetParent);
+    if (!e) return false; e.selectedIndex = arguments[1]; e.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((r) => setTimeout(r, 500)); return true;""", label, value)
+    assert ok, f"no hay desplegable «{label}»"
+
+
+def picked(label):
+    return s.js("""const e = [...document.querySelectorAll(".view.active select")].find((x) => (x.getAttribute("aria-label") ?? x.closest("label")?.innerText ?? "").startsWith(arguments[0]) && x.offsetParent); return e ? e.selectedIndex : null;""", label)
+
+
+def curseforge():
+    """La pestaña de CurseForge, con el de mentira y una clave de prueba."""
+    s.close()
+    p = subprocess.Popen([sys.executable, ROOT / "curseforge/pruebas/cf_falso.py"], stdout=subprocess.PIPE, text=True, env={**os.environ, "CF_LOGO": CF_LOGO})
+    (conf / "curseforge.json").write_text(json.dumps({"api": p.stdout.readline().strip()}))
+    s.open()
+    s.click("Menú y ajustes")
+    s.see("Provisional")
+    s.js("""const i = document.querySelector(".dialog input[type=password]"); i.value = "clave-de-prueba-1234567890-1234567890"; i.dispatchEvent(new Event("input", { bubbles: true })); await frame(); i.form.querySelector("button").click(); return 1;""")
+    s.see("Cambiar la clave")
+    s.click("Listo", ".dialog")
+    return p
+
+
+def filters():
+    """Lo elegido en GitHub y en CurseForge sigue ahí al volver a abrir."""
+    global cf
+    cf = cf or curseforge()
+    s.click("CurseForge", ".tabs")
+    s.see("Mod de prueba")
+    s.click("Mod de prueba", ".view.active")
+    s.see("Sin firma")
+    s.click("Ampliar el icono", ".detail")
+    viewer("Mod de prueba", 400, 1)
+    closed()
+    s.click("Volver", ".detail")
+    pick("Ordenar", 2)
+    s.click("GitHub", ".tabs")
+    s.click("Todos", ".view.active")
+    s.js("await until(() => document.querySelector('.view.active .repo')); return 1;")
+    pick("Lenguaje", 2)
+    pick("Ordenar", 1)
+    lang = picked("Lenguaje")
+    assert lang == 2 and picked("Ordenar") == 1
+    s.shot("github-filtrado")
+    time.sleep(2)  # WebKit tarda un poco en guardar.
+    s.close()
+    s.open()
+    s.click("GitHub", ".tabs")
+    s.click("Todos", ".view.active")
+    s.js("await until(() => document.querySelector('.view.active .repo')); return 1;")
+    assert (picked("Lenguaje"), picked("Ordenar")) == (2, 1), (picked("Lenguaje"), picked("Ordenar"))
+    s.click("Quitar filtros", ".view.active")
+    assert (picked("Lenguaje"), picked("Ordenar")) == (0, 1), (picked("Lenguaje"), picked("Ordenar"))
+    s.click("CurseForge", ".tabs")
+    s.see("Mod de prueba")
+    assert picked("Ordenar") == 2, picked("Ordenar")
+    print("bien: los filtros de GitHub y CurseForge se recuerdan")
+
+
+def bar():
+    """Con todas las tiendas y en idiomas largos, la barra no se sale ni se pisa."""
+    global cf
+    cf = cf or curseforge()
+    for lang in ("de", "ru", "fr", "ja", "es"):
+        s.close()
+        v = json.loads((conf / "settings.json").read_text())
+        (conf / "settings.json").write_text(json.dumps({**v, "language": lang}))
+        s.open()
+        s.js("[...document.querySelectorAll('.tabs button')].find((b) => b.innerText.includes('itch.io')).click(); await until(() => document.querySelector('.view.active .game')); await new Promise((r) => setTimeout(r, 500)); return 1;")
+        m = s.js("""const box = (e) => e.getBoundingClientRect(); const parts = [...document.querySelectorAll(".titlebar button, .titlebar input")].filter((e) => e.offsetParent);
+        const over = []; for (const a of parts) for (const b of parts) { if (a === b || a.contains(b) || b.contains(a)) continue; const x = box(a), y = box(b); if (Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1 && !a.closest(".search") && !b.closest(".search")) over.push(a.innerText + "|" + b.innerText); }
+        return { tabs: document.querySelectorAll(".tabs button").length, right: Math.round(Math.max(...parts.map((e) => box(e).right))), vw: innerWidth, wide: document.documentElement.scrollWidth, over };""")
+        s.shot(f"barra-{lang}")
+        assert m["tabs"] >= 7 and m["right"] <= m["vw"] and m["wide"] <= m["vw"] and not m["over"], (lang, m)
+        print("bien: la barra en", lang, m)
+
+
+cf = None
+CF_LOGO = "https://media.forgecdn.net/prueba/mod.png"
+PARTS = {"portadas": covers, "filtros": filters, "barra": bar, "deseados": wishes}
+keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600), CF_LOGO: (400, 400)})
 try:
     s.open()
     for k in sys.argv[3:] or PARTS:
@@ -160,5 +250,7 @@ try:
     print("TODO BIEN")
 finally:
     fake.terminate()
+    if cf:
+        cf.terminate()
     s.close()
     lab.close()

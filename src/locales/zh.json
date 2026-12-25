@@ -961,7 +961,7 @@
  "Educativo": "教育",
  "Lucha": "格斗",
  "Ficción interactiva": "互动小说",
- "Plataformas": "平台跳跃",
+ "Plataformas": "平台",
  "Puzles": "解谜",
  "Carreras": "竞速",
  "Ritmo": "节奏",
@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "此电脑上已保存 {n} 项",
  "{n} guardados en este equipo": "此电脑上已保存 {n} 项",
  "No se puede guardar en la lista de deseados.": "无法保存愿望单。",
- "La lista de deseados está llena.": "愿望单已满。"
+ "La lista de deseados está llena.": "愿望单已满。",
+ "De plataformas": "平台跳跃",
+ "Cualquiera": "全部"
 }

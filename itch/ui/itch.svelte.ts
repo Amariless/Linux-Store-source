@@ -346,7 +346,7 @@ const GENRES: Record<string, string> = {
   educational: tk("Educativo"),
   fighting: tk("Lucha"),
   "interactive-fiction": tk("Ficción interactiva"),
-  platformer: tk("Plataformas"),
+  platformer: tk("De plataformas"),
   puzzle: tk("Puzles"),
   racing: tk("Carreras"),
   rhythm: tk("Ritmo"),

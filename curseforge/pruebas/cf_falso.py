@@ -22,6 +22,7 @@ GET /@control/cuenta             cuántas consultas ha recibido
 import hashlib
 import http.server
 import json
+import os
 import sys
 import threading
 import time
@@ -32,6 +33,10 @@ MODE = {"how": "arreglar", "hits": 0}
 
 def content(i):
     return (f"archivo {i}\n" * 40000).encode()
+
+
+# El icono del primer mod, para probar que se amplía.
+LOGO = os.environ.get("CF_LOGO")
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -65,7 +70,7 @@ class H(http.server.BaseHTTPRequestHandler):
         return {
             "id": i, "gameId": 432, "classId": 6, "name": name, "slug": f"mod-{i}", "summary": f"Resumen del mod {i}.", "downloadCount": 1000 * i,
             "links": {"websiteUrl": f"https://www.curseforge.com/minecraft/mc-mods/mod-{i}"}, "categories": [{"id": 1, "name": "Tecnología"}],
-            "authors": [{"id": 1, "name": "Autora"}], "logo": None, "screenshots": [], "latestFiles": self.files(i)[-1:],
+            "authors": [{"id": 1, "name": "Autora"}], "logo": {"url": LOGO, "thumbnailUrl": LOGO} if LOGO and i == 1 else None, "screenshots": [], "latestFiles": self.files(i)[-1:],
             "dateModified": "2026-02-01T00:00:00Z", "allowModDistribution": i != 2,
         }
 

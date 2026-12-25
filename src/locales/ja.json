@@ -961,7 +961,7 @@
  "Educativo": "教育",
  "Lucha": "格闘",
  "Ficción interactiva": "インタラクティブフィクション",
- "Plataformas": "プラットフォーマー",
+ "Plataformas": "プラットフォーム",
  "Puzles": "パズル",
  "Carreras": "レース",
  "Ritmo": "リズム",
@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "このコンピューターに {n} 件保存済み",
  "{n} guardados en este equipo": "このコンピューターに {n} 件保存済み",
  "No se puede guardar en la lista de deseados.": "ほしいものリストを保存できませんでした。",
- "La lista de deseados está llena.": "ほしいものリストがいっぱいです。"
+ "La lista de deseados está llena.": "ほしいものリストがいっぱいです。",
+ "De plataformas": "プラットフォーマー",
+ "Cualquiera": "すべて"
 }

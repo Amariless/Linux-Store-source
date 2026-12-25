@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "{n} salvato su questo computer",
  "{n} guardados en este equipo": "{n} salvati su questo computer",
  "No se puede guardar en la lista de deseados.": "Impossibile salvare la lista dei desideri.",
- "La lista de deseados está llena.": "La lista dei desideri è piena."
+ "La lista de deseados está llena.": "La lista dei desideri è piena.",
+ "De plataformas": "Platform",
+ "Cualquiera": "Tutte"
 }

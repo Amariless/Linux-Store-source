@@ -961,7 +961,7 @@
  "Educativo": "Educational",
  "Lucha": "Fighting",
  "Ficción interactiva": "Interactive fiction",
- "Plataformas": "Platformer",
+ "Plataformas": "Platforms",
  "Puzles": "Puzzle",
  "Carreras": "Racing",
  "Ritmo": "Rhythm",
@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "{n} saved on this computer",
  "{n} guardados en este equipo": "{n} saved on this computer",
  "No se puede guardar en la lista de deseados.": "Couldn't save the wishlist.",
- "La lista de deseados está llena.": "The wishlist is full."
+ "La lista de deseados está llena.": "The wishlist is full.",
+ "De plataformas": "Platformer",
+ "Cualquiera": "Any"
 }

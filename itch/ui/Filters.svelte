@@ -35,9 +35,9 @@
 
 {#if s}
   <div class="filters">
-    <Popover label={t("Plataformas")} value={some.length ? some.map(platformName).join(", ") : t("Todas")} on={!usual} width={240}>
+    <Popover label={t("Plataformas")} value={some.length ? some.map(platformName).join(", ") : t("Cualquiera")} on={!usual} width={240}>
       {#snippet children()}
-        <label class="opt"><input type="checkbox" checked={!some.length} onchange={(e) => (itch.setPlatforms(some.length ? [] : LINUX), (e.currentTarget.checked = !itch.platforms.length))} />{t("Todas")}</label>
+        <label class="opt"><input type="checkbox" checked={!some.length} onchange={(e) => (itch.setPlatforms(some.length ? [] : LINUX), (e.currentTarget.checked = !itch.platforms.length))} />{t("Cualquiera")}</label>
         <hr />
         {#each all as p}<label class="opt"><input type="checkbox" checked={some.includes(p)} onchange={() => platform(p)} />{platformName(p)}</label>{/each}
       {/snippet}

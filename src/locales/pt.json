@@ -961,7 +961,7 @@
  "Educativo": "Educativo",
  "Lucha": "Luta",
  "Ficción interactiva": "Ficção interativa",
- "Plataformas": "Plataforma",
+ "Plataformas": "Plataformas",
  "Puzles": "Quebra-cabeça",
  "Carreras": "Corrida",
  "Ritmo": "Ritmo",
@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "{n} salvo neste computador",
  "{n} guardados en este equipo": "{n} salvos neste computador",
  "No se puede guardar en la lista de deseados.": "Não foi possível salvar a lista de desejos.",
- "La lista de deseados está llena.": "A lista de desejos está cheia."
+ "La lista de deseados está llena.": "A lista de desejos está cheia.",
+ "De plataformas": "Plataforma",
+ "Cualquiera": "Qualquer uma"
 }

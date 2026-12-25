@@ -961,7 +961,7 @@
  "Educativo": "Eğitici",
  "Lucha": "Dövüş",
  "Ficción interactiva": "Etkileşimli kurgu",
- "Plataformas": "Platform",
+ "Plataformas": "Platformlar",
  "Puzles": "Bulmaca",
  "Carreras": "Yarış",
  "Ritmo": "Ritim",
@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "Bu bilgisayarda {n} kayıt",
  "{n} guardados en este equipo": "Bu bilgisayarda {n} kayıt",
  "No se puede guardar en la lista de deseados.": "İstek listesi kaydedilemedi.",
- "La lista de deseados está llena.": "İstek listesi dolu."
+ "La lista de deseados está llena.": "İstek listesi dolu.",
+ "De plataformas": "Platform oyunu",
+ "Cualquiera": "Tümü"
 }

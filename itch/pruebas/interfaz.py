@@ -73,7 +73,7 @@ def filtering():
     asked = json.loads(control("peticiones"))
     assert any("/games/platform-windows.xml" in x for x in asked) and not any("platform-linux/platform" in x for x in asked), asked
     filters("Plataformas")
-    click("Todas", ".popover")
+    click("Cualquiera", ".popover")
     s.key("Escape")
     assert "Juego en la Web" in cards()
     click("Quitar filtros", ITCH)

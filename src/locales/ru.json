@@ -1041,7 +1041,7 @@
  "Educativo": "Обучающие",
  "Lucha": "Файтинги",
  "Ficción interactiva": "Интерактивная литература",
- "Plataformas": "Платформеры",
+ "Plataformas": "Платформы",
  "Puzles": "Головоломки",
  "Carreras": "Гонки",
  "Ritmo": "Ритм-игры",
@@ -1332,5 +1332,7 @@
  },
  "{n} guardado en este equipo": "На этом компьютере сохранён {n} элемент",
  "No se puede guardar en la lista de deseados.": "Не удалось сохранить список желаемого.",
- "La lista de deseados está llena.": "Список желаемого заполнен."
+ "La lista de deseados está llena.": "Список желаемого заполнен.",
+ "De plataformas": "Платформеры",
+ "Cualquiera": "Все"
 }

@@ -50,11 +50,12 @@
   let more = $state(false);
   let moreBusy = $state(false);
   let pageNo = 1;
-  /** Lo buscado, como género: por su nombre de aquí o por el de itch.io. */
+  /** Lo buscado, como género: por su nombre de aquí («plataformas» vale por «De
+   *  plataformas») o por el de itch.io. */
   const asTag = $derived.by(() => {
-    const q = plain(itch.query);
+    const q = plain(itch.query).replace(/^de /, "");
     if (!q) return "";
-    return itch.tags.find((x) => plain(tagName(x.slug)) === q || plain(x.name) === q)?.slug ?? q.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    return itch.tags.find((x) => plain(tagName(x.slug)).replace(/^de /, "") === q || plain(x.name) === q)?.slug ?? q.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   });
   const listing = $derived(itch.library || !!itch.query || !!itch.filter);
 

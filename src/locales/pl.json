@@ -1041,7 +1041,7 @@
  "Educativo": "Edukacyjne",
  "Lucha": "Bijatyki",
  "Ficción interactiva": "Fikcja interaktywna",
- "Plataformas": "Platformowe",
+ "Plataformas": "Platformy",
  "Puzles": "Logiczne",
  "Carreras": "Wyścigi",
  "Ritmo": "Rytmiczne",
@@ -1332,5 +1332,7 @@
  },
  "{n} guardado en este equipo": "{n} zapisana pozycja na tym komputerze",
  "No se puede guardar en la lista de deseados.": "Nie udało się zapisać listy życzeń.",
- "La lista de deseados está llena.": "Lista życzeń jest pełna."
+ "La lista de deseados está llena.": "Lista życzeń jest pełna.",
+ "De plataformas": "Platformowe",
+ "Cualquiera": "Wszystkie"
 }

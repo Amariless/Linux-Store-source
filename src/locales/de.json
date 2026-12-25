@@ -961,7 +961,7 @@
  "Educativo": "Lernspiele",
  "Lucha": "Kampf",
  "Ficción interactiva": "Interaktive Literatur",
- "Plataformas": "Plattformer",
+ "Plataformas": "Plattformen",
  "Puzles": "Rätsel",
  "Carreras": "Rennen",
  "Ritmo": "Rhythmus",
@@ -1227,5 +1227,7 @@
  "{n} guardado en este equipo": "{n} auf diesem Computer gespeichert",
  "{n} guardados en este equipo": "{n} auf diesem Computer gespeichert",
  "No se puede guardar en la lista de deseados.": "Die Wunschliste konnte nicht gespeichert werden.",
- "La lista de deseados está llena.": "Die Wunschliste ist voll."
+ "La lista de deseados está llena.": "Die Wunschliste ist voll.",
+ "De plataformas": "Plattformer",
+ "Cualquiera": "Alle"
 }

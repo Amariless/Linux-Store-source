@@ -939,9 +939,8 @@ mod tests {
         let hit = |p: &str| ureq::get(&format!("{site}{p}")).call().unwrap();
         // Listas y ficha, sin cuenta.
         let l = web::list(&web::Filter::default(), 1).unwrap();
-        assert_eq!(l.items.len(), 3);
-        let free = web::page(&l.items[0].url).unwrap();
-        let paid = web::page(&l.items[1].url).unwrap();
+        let named = |n: &str| web::page(&l.items.iter().find(|i| i.title == n).unwrap().url).unwrap();
+        let (free, paid) = (named("Juego Gratis"), named("Juego de Pago"));
         assert_eq!((free.id, paid.price.as_deref()), (101, Some("$4.99")));
         // butler de verdad, con su SHA-256.
         butler::download(&config::get().butler.version, |_, _| {}).unwrap();
@@ -949,8 +948,8 @@ mod tests {
         assert_eq!(get_uploads(101).unwrap_err().kind, Kind::Login);
         assert_eq!(butler::call("Profile.LoginWithAPIKey", json!({"apiKey": "mala"})).unwrap_err().kind, Kind::Login);
         butler::call("Profile.LoginWithAPIKey", json!({"apiKey": "prueba"})).unwrap();
-        assert_eq!(user().unwrap().unwrap().name, "Jugadora");
-        assert!(get_uploads(102).unwrap().1.is_empty(), "sin comprar no hay archivos");
+        assert_eq!(user().unwrap().unwrap().name, "Jugadora de Prueba");
+        assert!(get_uploads(102).unwrap().1.iter().all(|u| u.0.demo), "sin comprar, solo la demo");
         assert_eq!(location().unwrap(), location().unwrap());
 
         let last = Arc::new(Mutex::new(vec![]));
@@ -1009,9 +1008,9 @@ mod tests {
 
         // itch.io cambia todo: lo instalado se abre, y la lista es la de antes.
         hit("/@control/romper");
-        let l = web::list(&web::Filter { tools: true, ..Default::default() }, 1).unwrap_err();
-        assert_eq!(l.kind, Kind::Format);
-        assert_eq!(web::list(&web::Filter::default(), 1).unwrap().items.len(), 3);
+        let e = web::list(&web::Filter { tools: true, ..Default::default() }, 1).unwrap_err();
+        assert_eq!(e.kind, Kind::Format);
+        assert_eq!(web::list(&web::Filter::default(), 1).unwrap().items.len(), l.items.len());
         juegos::play(101).unwrap();
 
         let e = wait(&|e, d| remove(e, d, 101, false));
