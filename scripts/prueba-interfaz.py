@@ -2,10 +2,10 @@
 """Prueba en la app de verdad lo que es común a todas las tiendas: la lista de
 deseados (con cada tienda, sin conexión y tras cerrar la app), ampliar la
 portada, que los filtros se recuerden y que la barra de arriba quepa con todas
-las tiendas en los idiomas largos. Pantalla invisible, carpeta personal de prueba
-y un itch.io y un CurseForge de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
+las tiendas en los idiomas largos, y que la cola no repita actualizaciones. Pantalla invisible, carpeta personal de prueba
+y un itch.io, un CurseForge y un flatpak de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados]]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados|cola]]
 """
 import json
 import os
@@ -15,7 +15,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from pasos import ROOT, Lab, Steps, fake_itch, keep_pictures  # noqa: E402
+from pasos import ROOT, Lab, Steps, fake_flatpak, fake_itch, keep_pictures  # noqa: E402
 
 lab = Lab(False)
 lab.new_home()
@@ -321,9 +321,50 @@ def bar():
         print("bien: la barra en", lang, m)
 
 
+def updates():
+    """Lo que ya está en la cola no se vuelve a pedir: ni «Actualizar todo»
+    después de pedirlas una a una, ni al revés."""
+    apps = {"org.prueba.Uno": "Uno", "org.prueba.Dos": "Dos", "org.prueba.Tres": "Tres"}
+    real = s.binary
+    s.close()
+    s.binary, done = fake_flatpak(lab, real, apps)
+    group = """const g = [...document.querySelectorAll(".view.active section.group")].find((x) => x.querySelector(".badge.flatpak"));"""
+    state = lambda: s.js(group + """return g && { all: !g.querySelector(".ghead .btn.filled").disabled, free: g.querySelectorAll(":is(.app, .row) .btn").length, rows: [...g.querySelectorAll(".app, .row")].map((x) => x.innerText.replace(/\\s+/g, " ").trim()) };""")  # noqa: E731
+    press = lambda i: s.js(group + """[...g.querySelectorAll(":is(.app, .row) .btn")][arguments[0]].click(); await new Promise((r) => setTimeout(r, 250)); return 1;""", i)  # noqa: E731
+    everything = lambda: s.js(group + """g.querySelector(".ghead .btn.filled").click(); await new Promise((r) => setTimeout(r, 250)); return 1;""")  # noqa: E731
+    try:
+        s.open()
+        s.click("Actualizaciones", ".tabs")
+        lab.wait(lambda: (state() or {}).get("free") == 3, "las tres actualizaciones de mentira", 60)
+        press(0)
+        press(0)
+        assert state()["all"], ("aún queda una por pedir", state())
+        press(0)
+        s.shot("en-cola")
+        now = state()
+        assert not now["all"] and not now["free"], ("ya están todas en la cola", now)
+        print("bien: con todas en la cola no se puede pedir «Actualizar todo»")
+        # Se quita la última de la cola: se nota ya, sin esperar a la que está en marcha.
+        s.click("Quitar org.prueba.Tres de la cola", ".panel")
+        now = state()
+        assert now["all"] and now["free"] == 1, ("vuelve a estar libre", now)
+        print("bien: quitar una de la cola la deja libre al momento")
+        everything()
+        now = state()
+        assert not now["all"] and not now["free"], ("«Actualizar todo» ya las incluye", now)
+        s.shot("todo-en-cola")
+        lab.wait(lambda: state() is None, "que termine todo", 60)
+        assert [x.split(" -- ")[1:] for x in done()] == [["org.prueba.Uno"], ["org.prueba.Dos"], []], done()
+        print("bien: tres procesos, y ninguno de más")
+    finally:
+        s.close()
+        s.binary = real
+        s.open()
+
+
 cf = None
 CF_LOGO = "https://media.forgecdn.net/prueba/mod.png"
-PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes}
+PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes, "cola": updates}
 keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600), CF_LOGO: (400, 400)})
 try:
     s.open()

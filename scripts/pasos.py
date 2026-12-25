@@ -130,3 +130,39 @@ def fake_itch(conf):
     site = p.stdout.readline().strip()
     (conf / "itch.json").write_text(json.dumps({"site": site}))
     return p, site
+
+
+def fake_flatpak(lab, binary, apps, secs=3):
+    """La app con un flatpak de mentira en el sitio del de verdad, para poder
+    pulsar «Actualizar» sin cambiar nada del equipo. `apps` es {id: nombre}.
+    Devuelve el programa que hay que abrir y una función con lo que se ha
+    actualizado: una lista de argumentos por proceso. pkexec tampoco está."""
+    d = pathlib.Path(lab.env["HOME"]) / "flatpak-de-mentira"
+    d.mkdir()
+    (d / "pendientes").write_text("".join(f"{i}\t{n}\n" for i, n in apps.items()))
+    (d / "hecho").write_text("")
+    prog = d / "flatpak"
+    prog.write_text(f"""#!{sys.executable}
+import pathlib, sys, time
+d, a = pathlib.Path({str(d)!r}), sys.argv[1:]
+apps = dict(l.split("\\t") for l in (d / "pendientes").read_text().splitlines())
+row = lambda c, i, n: {{"application": i, "name": n, "version": "1.0", "installation": "user", "origin": "flathub", "size": "10 MB", "download-size": "1 MB"}}.get(c, "")
+cols = next((x.split("=")[1].split(",") for x in a if x.startswith("--columns=")), [])
+if a[:1] == ["list"] and "--app" in a:
+    print("\\n".join("\\t".join(row(c, i, n) for c in cols) for i, n in {apps!r}.items()))
+elif a[:1] == ["remote-ls"] and "--user" in a and a[-1] == "flathub":
+    print("\\n".join("\\t".join("2.0" if c == "version" else row(c, i, n) for c in cols) for i, n in apps.items()))
+elif a[:1] == ["update"]:
+    with open(d / "hecho", "a") as f:
+        f.write(" ".join(a) + "\\n")
+    time.sleep({secs})
+    names = a[a.index("--") + 1 :] if "--" in a else list(apps)
+    (d / "pendientes").write_text("".join(f"{{i}}\\t{{n}}\\n" for i, n in apps.items() if i not in names))
+""")
+    prog.chmod(0o755)
+    run = d / "linux-store"
+    run.write_text(f"""#!/bin/sh
+exec bwrap --dev-bind / / --ro-bind "{prog}" /usr/bin/flatpak --ro-bind /usr/bin/false /usr/bin/pkexec -- "{binary}" "$@"
+""")
+    run.chmod(0o755)
+    return str(run), lambda: (d / "hecho").read_text().splitlines()

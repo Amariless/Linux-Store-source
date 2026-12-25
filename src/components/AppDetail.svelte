@@ -166,10 +166,12 @@
               <button class="btn filled install" onclick={() => d && store.launch(d.entry)}><Icon name="external" />{t("Abrir")}</button>
             {/if}
             {#if upd}
+              {@const all = updAllOnly ? undefined : store.updatingAll(upd.source)}
               <button
                 class="btn tonal"
+                disabled={!!all}
                 title={updAllOnly ? t("En esta distro los paquetes del sistema se actualizan todos juntos") : `${upd.current || "?"} → ${upd.new}`}
-                onclick={update}><Icon name="download" />{updAllOnly ? t("Actualizar sistema") : t("Actualizar")}</button
+                onclick={update}><Icon name="download" />{updAllOnly ? t("Actualizar sistema") : all ? (all.state === "queued" ? t("En cola") : t("Actualizando")) : t("Actualizar")}</button
               >
             {/if}
             <button class="btn danger" onclick={() => d && (store.removeTarget = { source: d.entry.source, id: d.entry.id, name: d.entry.name, scope: null })}>

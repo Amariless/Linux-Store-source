@@ -1,6 +1,7 @@
 import { setLocale, t } from "./i18n.svelte";
 import { api, on, type Settings, type AppEntry, type EnvInfo, type GhUpdate, type JobEvent, type Scope, type SortOrder, type SourceKind, type StoreId, type UpdatesReport, type Wish } from "./api";
 
+import { isFlatpak } from "./format";
 import type { GhList } from "./github.svelte";
 import { cf, type Place as CfPlace } from "../../curseforge/ui/curseforge.svelte";
 import { itch, type Place as ItchPlace } from "../../itch/ui/itch.svelte";
@@ -292,6 +293,12 @@ class Store {
     return m;
   });
 
+  /** «Actualizar todo» en cola o en marcha que alcanza a esa fuente. El de
+   *  Flathub es `flatpak update`: también actualiza lo de elementary. */
+  updatingAll(source: SourceKind): JobView | undefined {
+    return Object.values(this.jobs).find((j) => j.kind === "update" && !j.target && (j.state === "queued" || j.state === "running") && (j.source === source || (j.source === "flatpak" && isFlatpak(source))));
+  }
+
   /** Registro de cada tarea. Fuera del estado: son cientos de líneas que solo
    *  se ven si se abre el registro. */
   #logs = new Map<number, string[]>();
@@ -494,7 +501,11 @@ class Store {
       if (ev.state === "done") {
         const msg = ev.kind === "install" ? t("{name}: instalado", { name: ev.name }) : ev.kind === "remove" ? t("{name}: desinstalado", { name: ev.name }) : ev.kind === "repair" ? t("{name}: reparado", { name: ev.name }) : t("{name}: actualizado", { name: ev.name });
         this.showToast(msg);
-        if (ev.kind === "update") this.#recheck(ev.source);
+        if (ev.kind === "update") {
+          // Sale ya de la lista: hasta la respuesta del gestor se podría volver a pedir.
+          if (ev.target && ev.source !== "itch" && ev.source !== "curseforge") this.#applied(ev.source, [ev.target]);
+          this.#recheck(ev.source);
+        }
         if (ev.kind === "install" && ev.target === "flatpak" && ev.source === this.#flathubAfter) {
           this.#flathubAfter = null;
           this.#addFlathub().catch((e) => this.showToast(String(e), "error"));

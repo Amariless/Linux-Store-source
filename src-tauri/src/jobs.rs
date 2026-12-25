@@ -8,7 +8,6 @@ use crate::exec::{pkexec_error, run_streaming_pid, CommandSpec};
 use crate::model::SourceKind;
 use crate::sources::Source;
 use serde::Serialize;
-use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -74,16 +73,26 @@ pub fn tell(app: &tauri::AppHandle, e: &JobEvent) {
 
 type Emit = Arc<dyn Fn(&JobEvent) + Send + Sync>;
 type Done = Arc<dyn Fn(SourceKind, bool) + Send + Sync>;
-/// Tareas en cola o en marcha: (id, fuente, objetivo, tipo).
-type Active = Arc<Mutex<Vec<(u64, String, Option<String>, JobKind)>>>;
+/// Tareas en cola o en marcha, con su aviso de «en cola». Lo que se quita de
+/// aquí antes de empezar ya no se hace.
+type Active = Arc<Mutex<Vec<JobEvent>>>;
+
+/// ¿`a`, que ya está en la cola, hace lo que se pide? Lo mismo dos veces (doble
+/// clic, dos ventanas...) no tiene sentido, ni actualizar una app cuando ya se
+/// van a actualizar todas. «Todo» en Flathub es `flatpak update`, que también
+/// alcanza a lo de elementary.
+fn covers(a: &JobEvent, source: SourceKind, target: &Option<String>, kind: JobKind) -> bool {
+    let all = a.kind == JobKind::Update && a.target.is_none();
+    a.kind == kind
+        && (a.source == source.as_str() && (all || a.target == *target)
+            || all && a.source == SourceKind::Flatpak.as_str() && source.flatpak())
+}
 
 pub struct Jobs {
     tx: Mutex<Sender<(u64, Job)>>,
     next: AtomicU64,
     emit: Emit,
     active: Active,
-    /// Tareas en cola que se han cancelado antes de empezar.
-    cancelled: Arc<Mutex<HashSet<u64>>>,
     /// Id de la tarea en marcha (0 = ninguna).
     running: Arc<AtomicU64>,
     /// La tarea en marcha: su fuente, el PID de su proceso y si se le ha
@@ -98,25 +107,26 @@ impl Jobs {
         let (tx, rx) = channel::<(u64, Job)>();
         let emit2 = emit.clone();
         let active: Active = Default::default();
-        let cancelled: Arc<Mutex<HashSet<u64>>> = Default::default();
         let running = Arc::new(AtomicU64::new(0));
         let current: Arc<Mutex<Option<Arc<dyn Source>>>> = Default::default();
         let pid = Arc::new(AtomicU32::new(0));
         let interrupted = Arc::new(AtomicBool::new(false));
-        let (a2, c2, r2) = (active.clone(), cancelled.clone(), running.clone());
+        let (a2, r2) = (active.clone(), running.clone());
         let (cur2, pid2, int2) = (current.clone(), pid.clone(), interrupted.clone());
         std::thread::Builder::new()
             .name("jobs".into())
             .spawn(move || {
                 for (id, job) in rx {
-                    if c2.hold().remove(&id) {
-                        a2.hold().retain(|a| a.0 != id);
-                        emit2(&event(id, &job, "cancelled", None, None, None, None));
-                        continue;
+                    {
+                        // Sin soltar la lista: o se cancela antes, o ya está en marcha.
+                        let active = a2.hold();
+                        if !active.iter().any(|a| a.id == id) {
+                            continue;
+                        }
+                        int2.store(false, Ordering::SeqCst);
+                        *cur2.hold() = Some(job.source.clone());
+                        r2.store(id, Ordering::SeqCst);
                     }
-                    int2.store(false, Ordering::SeqCst);
-                    *cur2.hold() = Some(job.source.clone());
-                    r2.store(id, Ordering::SeqCst);
                     // Un fallo inesperado no puede dejar la cola parada para siempre.
                     let ok = catch_unwind(AssertUnwindSafe(|| run_job(id, &job, &emit2, &pid2, &int2))).unwrap_or_else(|_| {
                         pid2.store(0, Ordering::SeqCst);
@@ -125,12 +135,12 @@ impl Jobs {
                     });
                     r2.store(0, Ordering::SeqCst);
                     *cur2.hold() = None;
-                    a2.hold().retain(|a| a.0 != id);
+                    a2.hold().retain(|a| a.id != id);
                     let _ = catch_unwind(AssertUnwindSafe(|| on_done(job.source.kind(), ok)));
                 }
             })
             .expect("hilo de tareas");
-        Jobs { tx: Mutex::new(tx), next: AtomicU64::new(1), emit, active, cancelled, running, current, pid, interrupted }
+        Jobs { tx: Mutex::new(tx), next: AtomicU64::new(1), emit, active, running, current, pid, interrupted }
     }
 
     /// Cuántas hay en marcha o en la cola.
@@ -142,20 +152,17 @@ impl Jobs {
         if job.steps.is_empty() {
             return Err(tr!("No hay nada que hacer."));
         }
-        let src = job.source.kind().as_str().to_string();
-        {
-            let mut active = self.active.hold();
-            // La misma tarea dos veces (doble clic, dos ventanas...) no tiene sentido.
-            if active.iter().any(|a| a.1 == src && a.2 == job.target && a.3 == job.kind) {
-                return Err(tr!("«{a}» ya está en la cola.", a = job.name));
-            }
-            let id = self.next.fetch_add(1, Ordering::Relaxed);
-            active.push((id, src, job.target.clone(), job.kind));
-            drop(active);
-            (self.emit)(&event(id, &job, "queued", None, None, None, None));
-            self.tx.hold().send((id, job)).map_err(|_| tr!("La cola de tareas no responde"))?;
-            Ok(id)
+        let mut active = self.active.hold();
+        if active.iter().any(|a| covers(a, job.source.kind(), &job.target, job.kind)) {
+            return Err(tr!("«{a}» ya está en la cola.", a = job.name));
         }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let ev = event(id, &job, "queued", None, None, None, None);
+        active.push(ev.clone());
+        drop(active);
+        (self.emit)(&ev);
+        self.tx.hold().send((id, job)).map_err(|_| tr!("La cola de tareas no responde"))?;
+        Ok(id)
     }
 
     /// Cancela una tarea. En cola: no llega a empezar. En marcha: solo si su
@@ -163,7 +170,9 @@ impl Jobs {
     /// paquete en curso; flatpak despliega cada app de forma atómica). Nunca
     /// se mata un proceso a la fuerza.
     pub fn cancel(&self, id: u64) -> Result<(), String> {
+        let mut active = self.active.hold();
         if self.running.load(Ordering::SeqCst) == id {
+            drop(active);
             let src = self.current.hold().clone().ok_or_else(|| tr!("La tarea acaba de terminar."))?;
             if !src.can_interrupt() {
                 return Err(tr!("Esta tarea ya ha empezado y no se puede parar sin riesgo."));
@@ -179,10 +188,12 @@ impl Jobs {
             }
             return Ok(());
         }
-        if !self.active.hold().iter().any(|a| a.0 == id) {
+        let Some(i) = active.iter().position(|a| a.id == id) else {
             return Err(tr!("Esa tarea ya no está en la cola."));
-        }
-        self.cancelled.hold().insert(id);
+        };
+        let ev = active.remove(i);
+        drop(active);
+        (self.emit)(&JobEvent { state: "cancelled".into(), cancellable: false, ..ev });
         Ok(())
     }
 }
@@ -376,6 +387,46 @@ mod tests {
         assert_eq!(next(), ("bueno".into(), "done".into()));
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(jobs.count(), 0);
+    }
+
+    #[test]
+    fn lo_que_ya_esta_en_la_cola_no_se_repite() {
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let jobs = Jobs::new(
+            Arc::new(move |e: &JobEvent| {
+                let _ = tx.hold().send((e.id, e.state.clone()));
+            }),
+            Arc::new(|_, _| {}),
+        );
+        let fh: Arc<dyn Source> = Arc::new(sources::flatpak::Flatpak::new());
+        let el: Arc<dyn Source> = Arc::new(sources::elementary::Elementary::new());
+        let add = |s: &Arc<dyn Source>, kind: JobKind, target: Option<&str>, secs: &str| {
+            jobs.enqueue(Job { kind, source: s.clone(), target: target.map(Into::into), name: "x".into(), steps: vec![CommandSpec::new("/bin/sleep", &[secs])] })
+        };
+        use JobKind::{Remove, Update};
+        let first = add(&fh, Update, Some("a"), "1").unwrap();
+        assert!(add(&fh, Update, Some("a"), "0").is_err());
+        // «Todo» después de una sí vale: quedan las demás. Al revés, no.
+        let all = add(&el, Update, None, "0").unwrap();
+        assert!(add(&el, Update, Some("b"), "0").is_err() && add(&el, Update, None, "0").is_err());
+        add(&fh, Update, Some("b"), "0").unwrap();
+        // Quitar una de la cola se dice al momento y la deja libre.
+        jobs.cancel(all).unwrap();
+        assert!(jobs.cancel(all).is_err());
+        let seen: Vec<_> = rx.try_iter().collect();
+        assert!(seen.contains(&(all, "cancelled".into())) && !seen.contains(&(first, "done".into())), "{seen:?}");
+        // «Todo» de Flathub alcanza a elementary; desinstalar es otra cosa.
+        add(&fh, Update, None, "0").unwrap();
+        assert!(add(&el, Update, Some("b"), "0").is_err() && add(&el, Update, None, "0").is_err());
+        let last = add(&el, Remove, Some("b"), "0").unwrap();
+        loop {
+            let (id, state) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(id != all, "se ha hecho lo cancelado: {state}");
+            if id == last && state == "done" {
+                break;
+            }
+        }
     }
 
     /// Solo para un contenedor desechable: LS_PKG=mousepad instala y quita ese

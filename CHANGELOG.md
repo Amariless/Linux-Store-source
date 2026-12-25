@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Updates: "Update all" turns off once everything in that group is already queued, and while it runs you can't queue the same apps again one by one. It used to start an extra process with nothing left to do.
+- Updates: apps waiting their turn say "Queued" instead of "0 %", and an updated app leaves the list right away.
+- Removing something from the queue takes effect at once, instead of when the running task finishes.
+
 ## 1.6.0
 
 - Faster: the home page opens about 15% sooner than in 1.5.0, opening the GitHub tab no longer freezes the window for a moment, and the itch.io tab shows what it already had at once and updates it in the background.

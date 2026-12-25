@@ -60,8 +60,8 @@
     }
   }
 
-
-  const runningAll = (s: SourceKind) => Object.values(store.jobs).some((j) => j.source === s && j.kind === "update" && !j.target && (j.state === "running" || j.state === "queued"));
+  /** Queda alguna que no esté ya en la cola. */
+  const free = (s: SourceKind, ups: UpdateInfo[]) => !store.updatingAll(s) && ups.some((u) => !store.busy[`${s}:${u.id}`]);
 </script>
 
 {#snippet versions(u: UpdateInfo)}
@@ -98,11 +98,12 @@
 {/snippet}
 
 {#snippet action(u: UpdateInfo, allOnly: boolean)}
-  {@const job = store.busy[`${u.source}:${u.id}`]}
+  {@const own = store.busy[`${u.source}:${u.id}`]}
+  {@const job = own ?? store.updatingAll(u.source)}
   {#if allOnly}
     <span></span>
   {:else if job}
-    <span class="muted small">{Math.round((job.progress ?? 0) * 100)} %</span>
+    <span class="muted small">{job.state === "queued" ? t("En cola") : own ? `${Math.round((own.progress ?? 0) * 100)} %` : t("Actualizando")}</span>
   {:else}
     <button class="btn small text" onclick={() => run(u.source, u.id, u.scope)}>{t("Actualizar")}</button>
   {/if}
@@ -168,7 +169,7 @@
               {tn(g.apps.length + g.system.length, "{n} paquete", "{n} paquetes")}{#if dl}<span class="muted dl">· {bytes(dl)}</span>{/if}
             </button>
           </h2>
-          <button class="btn filled" disabled={runningAll(g.source)} onclick={() => run(g.source, null, null)}><Icon name="download" />{t("Actualizar todo")}</button>
+          <button class="btn filled" disabled={!free(g.source, [...g.apps, ...g.system])} onclick={() => run(g.source, null, null)}><Icon name="download" />{t("Actualizar todo")}</button>
         </div>
 
         {#if !folded[g.source]}
