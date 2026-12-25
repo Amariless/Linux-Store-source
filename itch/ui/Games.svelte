@@ -28,6 +28,7 @@
       {#if itch.updates.some((u) => u.id === g.id)}
         <button class="upd" title={t("Hay una versión nueva: ver actualizaciones")} onclick={() => (store.tab = "updates")}><Icon name="download" size={14} />{t("Actualización")}</button>
       {/if}
+      {#if g.half && !job}<span class="badge warn" title={t("La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.")}>{t("A medias")}</span>{/if}
       {#if !g.isolated}<span class="badge warn" title={t("Puede ver y cambiar tus archivos")}>{t("Sin aislar")}</span>{/if}
       <span class="badge">itch.io</span>
       <span class="muted small size">{bytes(g.size)}</span>

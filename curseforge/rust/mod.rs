@@ -236,6 +236,10 @@ fn tasks() -> &'static Tasks {
     T.get_or_init(Default::default)
 }
 
+pub fn working() -> usize {
+    tasks().hold().len()
+}
+
 struct Task {
     stop: Arc<AtomicBool>,
     emit: Emit,
@@ -391,7 +395,7 @@ fn emitter(app: &AppHandle) -> Emit {
         if matches!(e.state.as_str(), "done" | "failed" | "cancelled") {
             let _ = app.emit("installed-changed", "curseforge");
         }
-        let _ = app.emit("job", e);
+        crate::jobs::tell(&app, e);
     })
 }
 

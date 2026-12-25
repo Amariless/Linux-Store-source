@@ -1281,5 +1281,12 @@
  "Abrir el registro": "Open the log",
  "Registro de fallos": "Error log",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "If something fails, what happened and when is noted here. It never leaves this computer and never stores keys.",
- "Abrir la carpeta del registro": "Open the log folder"
+ "Abrir la carpeta del registro": "Open the log folder",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "The last update didn't finish. Update it again; if no update is offered, uninstall it and install it again: your saves are kept.",
+ "A medias": "Unfinished",
+ "Aún hay algo en marcha": "Something is still running",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Stopping it now could leave it unfinished. The window can go away now: Linux Store closes by itself when it's done and comes back if something fails.",
+ "Seguir aquí": "Stay here",
+ "Cerrar al terminar": "Close when done",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Something unexpected failed in Linux Store. Check how it ended up in Installed."
 }

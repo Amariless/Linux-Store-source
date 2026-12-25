@@ -26,7 +26,8 @@
     start();
     return () => {
       un.then((f) => f());
-      if (!keep) api.ghDiscard(url).catch(() => {});
+      // Instalándose no se borra lo descargado: hace falta.
+      if (!keep && !busy) api.ghDiscard(url).catch(() => {});
     };
   });
 
@@ -110,7 +111,7 @@
     });
 </script>
 
-<Modal onclose={close} width={580}>
+<Modal onclose={() => busy || close()} width={580}>
   <div class="head">
     <AppIcon src={app?.icon ?? null} name={name || "?"} size={60} />
     <div class="title">

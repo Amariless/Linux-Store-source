@@ -122,6 +122,8 @@ class Store {
   resetTarget = $state<{ source: SourceKind; id: string; name: string } | null>(null);
   removeTarget = $state<{ source: SourceKind; id: string; name: string; scope: Scope | null } | null>(null);
   settingsOpen = $state(false);
+  /** Se ha pedido cerrar con algo en marcha: se pregunta. */
+  closing = $state(false);
   /** Diálogo «Activar Flathub». */
   flathubOpen = $state(false);
   /** Flatpak se está instalando para después añadir Flathub. */
@@ -476,6 +478,7 @@ class Store {
       // El backend vacía su caché de fichas: hay que volver a prepararlas.
       this.#prefetched.clear();
     });
+    on<null>("close-asked", () => (this.closing = true));
     on<JobEvent>("job", (ev) => {
       const prev = this.jobs[ev.id];
       if (ev.line) {

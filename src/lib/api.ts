@@ -573,6 +573,8 @@ export const api = {
   /** "restart", o el comando para terminar si la carpeta no es del usuario. */
   appUpdateInstall: () => invoke<"restart" | { command: string }>("app_update_install"),
   appRestart: () => invoke<void>("app_restart"),
+  /** Esconde la ventana y cierra cuando acabe lo que está en marcha. */
+  closeLater: () => invoke<void>("close_later"),
   launch: (source: SourceKind, id: string) => invoke<void>("launch_app", { source, id }),
   canLaunch: (source: SourceKind, id: string) => invoke<boolean>("can_launch", { source, id }),
   localApps: () => invoke<LocalApp[]>("list_local_apps"),

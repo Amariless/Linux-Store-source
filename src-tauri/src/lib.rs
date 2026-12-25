@@ -166,7 +166,7 @@ pub fn run() {
             let h_done = handle.clone();
             let jobs = jobs::Jobs::new(
                 Arc::new(move |ev| {
-                    let _ = h_emit.emit("job", ev);
+                    jobs::tell(&h_emit, ev);
                 }),
                 Arc::new(move |kind, _ok| {
                     if let Some(st) = STATE.get() {
@@ -242,6 +242,16 @@ pub fn run() {
                 // destello blanco. (Mostrarla desde el frontend no sirve:
                 // WebKit no da fotogramas a una ventana oculta.)
                 let _ = win.show();
+                // Cerrar ahora cortaría lo que se está instalando: se pregunta.
+                let (h, st) = (handle.clone(), state.clone());
+                win.on_window_event(move |e| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                        if commands::working(&st) > 0 {
+                            api.prevent_close();
+                            let _ = h.emit("close-asked", ());
+                        }
+                    }
+                });
                 // WebKitGTK a veces no se entera de que el ratón ha salido de la
                 // ventana (si sale rápido) y el :hover se queda puesto. GTK sí
                 // lo sabe: se avisa al frontend.
@@ -292,6 +302,7 @@ pub fn run() {
             commands::app_update_check,
             commands::app_update_install,
             commands::app_restart,
+            commands::close_later,
             commands::own_appimage,
             commands::opened_file,
             commands::app_detail,

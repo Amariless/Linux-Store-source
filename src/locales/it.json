@@ -1281,5 +1281,12 @@
  "Abrir el registro": "Apri il registro",
  "Registro de fallos": "Registro degli errori",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Se qualcosa non va, qui resta annotato che cosa è successo e quando. Non esce da questo computer e non conserva chiavi.",
- "Abrir la carpeta del registro": "Apri la cartella del registro"
+ "Abrir la carpeta del registro": "Apri la cartella del registro",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "L'ultimo aggiornamento non è terminato. Aggiornalo di nuovo; se non viene proposto, disinstallalo e reinstallalo: i tuoi salvataggi restano.",
+ "A medias": "Incompleto",
+ "Aún hay algo en marcha": "C'è ancora qualcosa in corso",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Interromperlo ora potrebbe lasciarlo a metà. La finestra può già sparire: Linux Store si chiude da solo alla fine e riappare se qualcosa non va.",
+ "Seguir aquí": "Resta qui",
+ "Cerrar al terminar": "Chiudi alla fine",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Si è verificato un errore imprevisto in Linux Store. Controlla in Installate com'è andata a finire."
 }

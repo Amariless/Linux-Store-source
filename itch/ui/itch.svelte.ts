@@ -146,6 +146,8 @@ export interface Game {
   /** Vacío: se instaló desde la versión web y butler no lo conoce. */
   cave: string;
   running: boolean;
+  /** Su última actualización se cortó. */
+  half: boolean;
   /** Bytes de partidas y ajustes guardados. */
   data: number;
 }

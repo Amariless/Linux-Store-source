@@ -92,9 +92,131 @@ pub fn delete_folder(folder: &Path) -> Result<(), Problem> {
         if !ours(folder) {
             return Err(Problem::new(Kind::Other, tr!("Esa carpeta no es la de un juego de itch.io: no se toca.")).with(folder.display()));
         }
-        std::fs::remove_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        wipe(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     Ok(())
+}
+
+/// Borra una carpeta, aunque traiga dentro otras de solo lectura: hay juegos
+/// empaquetados así, y no se podían quitar.
+fn wipe(p: &Path) -> std::io::Result<()> {
+    fn open(p: &Path) {
+        if std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) {
+            let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700));
+            std::fs::read_dir(p).into_iter().flatten().flatten().for_each(|e| open(&e.path()));
+        }
+    }
+    match std::fs::remove_dir_all(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            open(p);
+            std::fs::remove_dir_all(p)
+        }
+        r => r,
+    }
+}
+
+// ---------- Lo que se queda a medias ----------
+
+fn marks() -> PathBuf {
+    base().join("a-medias")
+}
+
+/// Se está instalando o actualizando un juego. El archivo está cogido mientras
+/// dura: si la tienda se cierra de golpe se suelta solo, y la próxima vez se
+/// sabe qué quedó a medias. Dentro: si ya se han tocado sus archivos, su
+/// carpeta, la de lo descargado y cómo lo llama butler.
+pub struct Mark {
+    file: std::fs::File,
+    path: PathBuf,
+    rest: String,
+}
+
+/// Coge el archivo, si nadie más lo tiene.
+fn hold(f: &std::fs::File, wait: bool) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: el descriptor es de `f`, que sigue abierto.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | if wait { 0 } else { libc::LOCK_NB }) == 0 }
+}
+
+impl Mark {
+    pub fn start(id: i64, folder: &Path, staging: &Path, cave: &str) -> Result<Mark, Problem> {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::create_dir_all(marks()).map_err(|e| e.to_string())?;
+        let path = marks().join(id.to_string());
+        loop {
+            let file = std::fs::File::options().create(true).truncate(false).read(true).write(true).open(&path).map_err(|e| e.to_string())?;
+            hold(&file, true);
+            // Mientras se esperaba, otro pudo terminar y borrarlo.
+            if matches!((file.metadata(), std::fs::metadata(&path)), (Ok(a), Ok(b)) if a.ino() == b.ino()) {
+                let m = Mark { file, path, rest: format!("{}\n{}\n{cave}\n", folder.display(), staging.display()) };
+                m.write("0")?;
+                return Ok(m);
+            }
+        }
+    }
+    fn write(&self, touched: &str) -> Result<(), Problem> {
+        use std::os::unix::fs::FileExt;
+        let t = format!("{touched}\n{}", self.rest);
+        self.file.write_all_at(t.as_bytes(), 0).and_then(|_| self.file.set_len(t.len() as u64)).and_then(|_| self.file.sync_all()).map_err(|e| e.to_string().into())
+    }
+    /// Desde aquí cambian los archivos del juego.
+    pub fn touch(&self) -> Result<(), Problem> {
+        self.write("1")
+    }
+    /// Ha acabado, bien o sin dejar nada.
+    pub fn done(self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// ¿Se cortó cuando ya se habían tocado sus archivos?
+pub fn half(id: i64) -> bool {
+    std::fs::File::open(marks().join(id.to_string())).is_ok_and(|mut f| {
+        let mut t = String::new();
+        hold(&f, false) && std::io::Read::read_to_string(&mut f, &mut t).is_ok() && t.starts_with('1')
+    })
+}
+
+/// Quita lo que dejaron las instalaciones que se cortaron. De un juego que ya
+/// estaba no se toca nada más que lo descargado: se arregla actualizándolo.
+pub fn tidy() {
+    for e in std::fs::read_dir(marks()).into_iter().flatten().flatten() {
+        let path = e.path();
+        let (Some(id), Ok(f)) = (e.file_name().to_str().and_then(|n| n.parse::<i64>().ok()), std::fs::File::open(&path)) else { continue };
+        if !hold(&f, false) {
+            continue;
+        }
+        let t = std::fs::read_to_string(&path).unwrap_or_default();
+        let l: Vec<&str> = t.lines().collect();
+        let [touched, folder, staging, cave] = l[..] else {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        };
+        let staging = Path::new(staging);
+        if staging.parent().and_then(|p| p.canonicalize().ok()).is_some_and(|p| dir().join("downloads").canonicalize().is_ok_and(|d| p == d)) {
+            let _ = wipe(staging);
+        } else {
+            let _ = delete_folder(staging);
+        }
+        let mine = all();
+        if mine.iter().any(|g| g.id == id) {
+            if touched == "0" {
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        let folder = Path::new(folder);
+        if mine.iter().any(|g| Path::new(&g.folder) == folder) {
+            continue;
+        }
+        crate::note!("[itch] se quita una instalación que se quedó a medias: {}", folder.display());
+        if butler::installed().is_some() && !cave.is_empty() {
+            let _ = butler::call("Uninstall.Perform", json!({ "caveId": cave }));
+        }
+        if delete_folder(folder).is_ok() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 pub fn folder_size(p: &Path) -> u64 {
@@ -276,14 +398,14 @@ pub fn remove(id: i64, data: bool) -> Result<(), Problem> {
     }
     delete_folder(Path::new(&g.folder))?;
     let b = base();
-    for p in [b.join("fichas").join(id.to_string()), launcher_path(id), b.join("registros").join(format!("{id}.log")), b.join("registros").join(format!("{id}.pid"))] {
+    for p in [marks().join(id.to_string()), b.join("fichas").join(id.to_string()), launcher_path(id), b.join("registros").join(format!("{id}.log")), b.join("registros").join(format!("{id}.pid"))] {
         let _ = std::fs::remove_file(p);
     }
     if let Some(c) = g.cover.map(PathBuf::from).filter(|c| c.starts_with(b.join("portadas"))) {
         let _ = std::fs::remove_file(c);
     }
     if data {
-        let _ = std::fs::remove_dir_all(data_dir(id));
+        let _ = wipe(&data_dir(id));
     }
     change(|v| v.retain(|x| x.id != id))
 }

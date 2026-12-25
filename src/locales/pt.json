@@ -1281,5 +1281,12 @@
  "Abrir el registro": "Abrir o registro",
  "Registro de fallos": "Registro de falhas",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Se algo falhar, aqui fica anotado o que foi e quando. Não sai deste computador nem guarda chaves.",
- "Abrir la carpeta del registro": "Abrir a pasta do registro"
+ "Abrir la carpeta del registro": "Abrir a pasta do registro",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "A última atualização não terminou. Atualize de novo; se ela não for oferecida, desinstale e instale outra vez: seus jogos salvos ficam.",
+ "A medias": "Incompleto",
+ "Aún hay algo en marcha": "Ainda há algo em andamento",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Interromper agora pode deixar tudo pela metade. A janela já pode sumir: o Linux Store fecha sozinho ao terminar e volta a aparecer se algo falhar.",
+ "Seguir aquí": "Continuar aqui",
+ "Cerrar al terminar": "Fechar ao terminar",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Algo inesperado falhou no Linux Store. Veja em Instalados como ficou."
 }

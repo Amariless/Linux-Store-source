@@ -563,6 +563,10 @@ fn tasks() -> &'static Tasks {
     T.get_or_init(Default::default)
 }
 
+pub fn working() -> usize {
+    tasks().hold().len()
+}
+
 type Emit = Arc<dyn Fn(&JobEvent) + Send + Sync>;
 
 struct Reporter {
@@ -629,7 +633,9 @@ fn enqueue(emit: Emit, kind: JobKind, game: i64, name: String, work: impl FnOnce
             r.ev.state = "running".into();
             r.ev.phase = Some(tr!("Preparando"));
             r.send(None);
-            work(&task, &mut r)
+            // Un fallo inesperado no puede dejar la tarea en marcha para siempre.
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&task, &mut r)))
+                .unwrap_or_else(|_| Err(Problem::new(Kind::Other, tr!("Ha fallado algo inesperado. No se ha cambiado ningún archivo que no sea de Linux Store."))))
         };
         tasks().hold().remove(&id);
         r.ev.cancellable = false;
@@ -676,6 +682,8 @@ fn perform(task: &Task, r: &mut Reporter, game: &Value, upload: &Value, build: &
     let q = butler::call_with("Install.Queue", p, Duration::from_secs(120), &mut on)?;
     let s = |k: &str| q[k].as_str().map(String::from).ok_or_else(|| Problem::butler(format!("Install.Queue: {k}")));
     let (task_id, staging, folder, cave) = (s("id")?, PathBuf::from(s("stagingFolder")?), PathBuf::from(s("installFolder")?), s("caveId")?);
+    let mark = juegos::Mark::start(id, &folder, &staging, &cave)?;
+    mark.touch()?;
     *task.install.hold() = Some(task_id.clone());
     let res = if task.cancelled.load(Ordering::SeqCst) {
         Err(Problem::new(Kind::Cancelled, String::new()))
@@ -691,7 +699,9 @@ fn perform(task: &Task, r: &mut Reporter, game: &Value, upload: &Value, build: &
         // Una actualización a medias la arregla volver a actualizar.
         if old.is_none() {
             let _ = butler::call("Uninstall.Perform", json!({ "caveId": cave }));
-            let _ = juegos::delete_folder(&folder);
+            if juegos::delete_folder(&folder).is_ok() {
+                mark.done();
+            }
         }
         return Err(e);
     }
@@ -715,13 +725,15 @@ fn perform(task: &Task, r: &mut Reporter, game: &Value, upload: &Value, build: &
         network: o.network,
         cave,
         url,
-    })
+    })?;
+    mark.done();
+    Ok(())
 }
 
 fn emitter(app: &AppHandle) -> (Emit, impl FnOnce() + Send + 'static) {
     let (a, b) = (app.clone(), app.clone());
     let emit: Emit = Arc::new(move |e: &JobEvent| {
-        let _ = a.emit("job", e);
+        crate::jobs::tell(&a, e);
     });
     (emit, move || {
         let _ = b.emit("installed-changed", "itch");
@@ -763,6 +775,8 @@ pub struct Installed {
     #[serde(flatten)]
     game: Game,
     running: bool,
+    /// Su última actualización se cortó.
+    half: bool,
     /// Tiene partidas o ajustes guardados.
     data: u64,
 }
@@ -770,9 +784,12 @@ pub struct Installed {
 #[tauri::command]
 pub async fn itch_installed() -> R<Vec<Installed>> {
     run(|| {
+        // Lo que quedara de una instalación cortada (un apagón, un cierre).
+        static TIDY: std::sync::Once = std::sync::Once::new();
+        TIDY.call_once(|| drop(std::thread::spawn(juegos::tidy)));
         let v: Vec<Game> = juegos::all();
         crate::media::allow_files(v.iter().filter_map(|g| g.cover.clone()));
-        Ok(v.into_iter().map(|game| Installed { running: juegos::running(game.id), data: juegos::folder_size(&juegos::data_dir(game.id)), game }).collect())
+        Ok(v.into_iter().map(|game| Installed { running: juegos::running(game.id), half: juegos::half(game.id), data: juegos::folder_size(&juegos::data_dir(game.id)), game }).collect())
     })
     .await
 }
@@ -1047,6 +1064,36 @@ mod tests {
         assert_eq!(e.kind, Kind::Format);
         assert_eq!(web::list(&web::Filter::default(), 1).unwrap().items.len(), l.items.len());
         juegos::play(101).unwrap();
+
+        // Lo que dejó una instalación cortada se quita; de un juego que ya estaba
+        // solo se dice, y no mientras dura.
+        let junk = juegos::dir().join("cortado");
+        std::fs::create_dir_all(junk.join("solo-lectura")).unwrap();
+        std::fs::write(junk.join("solo-lectura/a"), "x").unwrap();
+        let lock = |p: &Path| std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o555)).unwrap();
+        lock(&junk.join("solo-lectura"));
+        let staging = juegos::dir().join("downloads/cortado");
+        std::fs::create_dir_all(&staging).unwrap();
+        let mark = |id: i64, f: &Path| {
+            let m = juegos::Mark::start(id, f, &staging, "").unwrap();
+            m.touch().unwrap();
+            m
+        };
+        let busy = mark(999, &junk);
+        juegos::tidy();
+        assert!(junk.exists() && staging.exists() && !juegos::half(999), "aún se está instalando");
+        drop(busy);
+        juegos::tidy();
+        assert!(!junk.exists() && !staging.exists());
+        drop(mark(101, Path::new(&g.folder)));
+        juegos::tidy();
+        assert!(juegos::half(101) && Path::new(&g.targets[0].program).is_file());
+        drop(juegos::Mark::start(101, Path::new(&g.folder), &staging, "").unwrap());
+        juegos::tidy();
+        assert!(!juegos::half(101), "no se había tocado nada");
+        // Hay juegos con carpetas de solo lectura: también se quitan.
+        std::fs::create_dir_all(Path::new(&g.folder).join("fijo/dentro")).unwrap();
+        lock(&Path::new(&g.folder).join("fijo"));
 
         let e = wait(&|e, d| remove(e, d, 101, false));
         assert_eq!(e.state, "done", "{:?}", e.error);

@@ -180,6 +180,9 @@ fn work(task: &Task, r: &mut Reporter, file: &Path, p: Pack, page: web::Page) ->
     r.send(None);
     let old = juegos::get(page.id);
     let tmp = juegos::dir().join(format!(".web-{}", page.id));
+    let folder = old.as_ref().map_or_else(|| juegos::dir().join(format!("web-{}", page.id)), |o| PathBuf::from(&o.folder));
+    let (mark, update) = (juegos::Mark::start(page.id, &folder, &tmp, "")?, old.is_some());
+    let mut touched = false;
     juegos::delete_folder(&tmp)?;
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let res = (|| {
@@ -192,7 +195,8 @@ fn work(task: &Task, r: &mut Reporter, file: &Path, p: Pack, page: web::Page) ->
         if find(&tmp, &page.title).is_empty() {
             return Err(Problem::new(Kind::Game, tr!("Dentro no hay ningún programa para Linux. ¿Seguro que era el archivo de Linux?")));
         }
-        let folder = old.as_ref().map_or_else(|| juegos::dir().join(format!("web-{}", page.id)), |o| PathBuf::from(&o.folder));
+        mark.touch()?;
+        touched = true;
         merge(&tmp, &folder).map_err(|e| e.to_string())?;
         let targets = find(&folder, &page.title);
         let was = old.as_ref().and_then(|o| o.targets.get(o.target)).map(|t| t.name.clone());
@@ -215,6 +219,10 @@ fn work(task: &Task, r: &mut Reporter, file: &Path, p: Pack, page: web::Page) ->
         })
     })();
     let _ = juegos::delete_folder(&tmp);
+    // Si se cortó al cambiar los archivos de uno que ya estaba, queda dicho.
+    if res.is_ok() || !touched || !update && juegos::delete_folder(&folder).is_ok() {
+        mark.done();
+    }
     res
 }
 

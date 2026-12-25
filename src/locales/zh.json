@@ -1281,5 +1281,12 @@
  "Abrir el registro": "打开日志",
  "Registro de fallos": "错误日志",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "如果出现故障，这里会记录原因和时间。日志不会离开这台电脑，也不会保存密钥。",
- "Abrir la carpeta del registro": "打开日志文件夹"
+ "Abrir la carpeta del registro": "打开日志文件夹",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "上次更新没有完成。请重新更新；如果没有提供更新，请卸载后重新安装：您的存档会保留。",
+ "A medias": "未完成",
+ "Aún hay algo en marcha": "还有任务正在进行",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "现在中断可能会导致任务只完成一半。窗口可以先隐藏：Linux Store 会在完成后自动关闭，如果出错则会重新显示。",
+ "Seguir aquí": "留在这里",
+ "Cerrar al terminar": "完成后关闭",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store 发生了意外错误。请在“已安装”中查看结果。"
 }

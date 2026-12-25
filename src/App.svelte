@@ -9,6 +9,7 @@
   import AppImageDialog from "./components/AppImageDialog.svelte";
   import PackageFileDialog from "./components/PackageFileDialog.svelte";
   import Icon from "./components/Icon.svelte";
+  import CloseDialog from "./components/CloseDialog.svelte";
   import AppUpdate from "./components/AppUpdate.svelte";
   import InstallDialog from "./components/InstallDialog.svelte";
   import JobsPanel from "./components/JobsPanel.svelte";
@@ -205,6 +206,7 @@
       </div>
     </div>
   {/if}
+  {#if store.closing}<CloseDialog />{/if}
   <JobsPanel />
   <AppUpdate />
 

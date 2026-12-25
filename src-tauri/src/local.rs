@@ -465,7 +465,14 @@ pub fn remove(desktop_id: &str, selected: &[String]) -> Result<RemovalReport, St
     if plan.running {
         return Err(tr!("{a} está abierta: ciérrala y vuelve a intentarlo.", a = plan.name));
     }
-    let chosen: Vec<&RemovalItem> = plan.items.iter().filter(|i| i.required || selected.contains(&i.path)).collect();
+    Ok(throw(plan.items.iter().filter(|i| i.required || selected.contains(&i.path)).collect(), crate::trash::trash))
+}
+
+fn throw(mut chosen: Vec<&RemovalItem>, trash: impl Fn(&Path) -> Result<(), String>) -> RemovalReport {
+    // El programa, lo primero: sin él fuera no se toca su lanzador, o la app
+    // desaparecería de la lista con el archivo todavía ahí.
+    let first = |i: &RemovalItem| matches!(i.kind, "folder" | "program");
+    chosen.sort_by_key(|i| !first(i));
     let folders: Vec<&Path> = chosen.iter().filter(|i| i.kind == "folder").map(|i| Path::new(&i.path)).collect();
     let mut rep = RemovalReport { trashed: 0, freed: 0, failed: vec![] };
     for it in &chosen {
@@ -474,15 +481,20 @@ pub fn remove(desktop_id: &str, selected: &[String]) -> Result<RemovalReport, St
         if it.kind != "folder" && folders.iter().any(|d| p.starts_with(d)) {
             continue;
         }
-        match crate::trash::trash(p) {
+        match trash(p) {
             Ok(()) => {
                 rep.trashed += 1;
                 rep.freed += it.size;
             }
-            Err(e) => rep.failed.push(e),
+            Err(e) => {
+                rep.failed.push(e);
+                if first(it) {
+                    break;
+                }
+            }
         }
     }
-    Ok(rep)
+    rep
 }
 
 #[cfg(test)]
@@ -511,6 +523,17 @@ mod tests {
         assert!(classify(&d(&format!("{}/Apps/no-existe", dir.display())), &dir).is_none(), "ya no está");
         assert!(classify(&d("/tmp/.mount_x/AppRun"), &dir).is_none(), "fuera de tu carpeta");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Con el AppImage en otro disco no hay papelera: su lanzador se queda.
+    #[test]
+    fn sin_quitar_el_programa_no_se_toca_lo_demas() {
+        let i = |path: &str, kind: &'static str| RemovalItem { path: path.into(), kind, size: 1, required: true, checked: true, note: None };
+        let all = [i("/a/x.desktop", "launcher"), i("/a/x.AppImage", "program"), i("/a/x.png", "icon")];
+        let r = throw(all.iter().collect(), |p| if p.ends_with("x.AppImage") { Err("otro disco".into()) } else { Ok(()) });
+        assert_eq!((r.trashed, r.failed.len()), (0, 1));
+        let r = throw(all.iter().collect(), |p| if p.ends_with("x.png") { Err("icono".into()) } else { Ok(()) });
+        assert_eq!((r.trashed, r.failed.len()), (2, 1));
     }
 
     #[test]

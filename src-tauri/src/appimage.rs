@@ -510,6 +510,36 @@ fn autostart_of(prog: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Deja `src` en `dir`. Primero con otro nombre, y solo cuando ya está entera se
+/// quita la anterior (`out`): si no cabe o la copia sale mal, todo sigue igual.
+fn place(src: &Path, dir: &Path, name: &str, sha256: &str, out: impl FnOnce() -> Result<(), String>) -> Result<PathBuf, String> {
+    if src.parent() == Some(dir) {
+        out()?;
+        return Ok(src.to_path_buf());
+    }
+    let tmp = dir.join(format!(".{name}.linux-store-part"));
+    let _ = std::fs::remove_file(&tmp);
+    // Si no se puede mover (otro disco), se copia y luego se borra el original.
+    let copied = std::fs::rename(src, &tmp).is_err();
+    let undo = |e: String| {
+        let _ = if copied { std::fs::remove_file(&tmp) } else { std::fs::rename(&tmp, src) };
+        e
+    };
+    if copied {
+        std::fs::copy(src, &tmp).map_err(|e| undo(tr!("No se pudo copiar a {a}: {e}", a = dir.display(), e = e)))?;
+        if sha256_file(&tmp).ok().as_deref() != Some(sha256) {
+            return Err(undo(tr!("La copia no coincide con el original; no se ha instalado.")));
+        }
+    }
+    out().map_err(undo)?;
+    let dest = free_path(dir, name, None);
+    std::fs::rename(&tmp, &dest).map_err(|e| undo(format!("{}: {e}", dest.display())))?;
+    if copied {
+        let _ = std::fs::remove_file(src);
+    }
+    Ok(dest)
+}
+
 /// Instala el AppImage revisado. `sha256` es el que vio el usuario: si el
 /// archivo cambió desde entonces, no se instala. Devuelve el id del lanzador.
 pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String> {
@@ -522,35 +552,20 @@ pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String
     }
     let src = PathBuf::from(path);
     let parsed = parse(&src)?;
-    // La versión anterior se va a la papelera (sus ajustes se quedan).
-    let mut autostart = None;
-    if replace {
-        if let Some((old_id, old_path)) = &info.replaces {
-            autostart = autostart_of(Path::new(old_path));
-            let r = crate::local::remove(old_id, &[])?;
-            if let Some(e) = r.failed.first() {
-                return Err(tr!("No se pudo quitar la versión anterior: {e}", e = e));
-            }
-        }
-    }
     let dir = dest_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dest = if src.parent() == Some(dir.as_path()) { src.clone() } else { free_path(&dir, &safe_file_name(&info.file_name), None) };
-    if dest.to_string_lossy().contains(['"', '`', '$', '\\', '%', '\n']) {
+    let name = safe_file_name(&info.file_name);
+    if dir.join(&name).to_string_lossy().contains(['"', '`', '$', '\\', '%', '\n']) {
         return Err(tr!("La ruta de tu carpeta personal tiene caracteres que no admite un lanzador."));
     }
-    // Si no se puede mover (otro disco), se copia y luego se borra el original.
-    if dest != src && std::fs::rename(&src, &dest).is_err() {
-        std::fs::copy(&src, &dest).map_err(|e| {
-            let _ = std::fs::remove_file(&dest);
-            tr!("No se pudo copiar a {a}: {e}", a = dest.display(), e = e)
-        })?;
-        if sha256_file(&dest)? != sha256 {
-            let _ = std::fs::remove_file(&dest);
-            return Err(tr!("La copia no coincide con el original; no se ha instalado."));
-        }
-        let _ = std::fs::remove_file(&src);
-    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // La versión anterior se va a la papelera (sus ajustes se quedan).
+    let mut autostart = None;
+    let dest = place(&src, &dir, &name, sha256, || {
+        let Some((old_id, old_path)) = info.replaces.as_ref().filter(|_| replace) else { return Ok(()) };
+        autostart = autostart_of(Path::new(old_path));
+        let r = crate::local::remove(old_id, &[])?;
+        r.failed.first().map_or(Ok(()), |e| Err(tr!("No se pudo quitar la versión anterior: {e}", e = e)))
+    })?;
     std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", dest.display()))?;
     if own().as_deref() == Some(&src) {
         *MOVED.hold() = Some(dest.clone());
@@ -559,10 +574,11 @@ pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String
     let data = crate::paths::data_home();
     let stem = slug(if parsed.desktop_stem.is_empty() { &info.name } else { &parsed.desktop_stem });
     let icon_name = format!("appimage-{stem}");
-    if let Some((b, k)) = &parsed.icon {
+    // Sin su icono se instala igual, con uno genérico.
+    let icon = parsed.icon.as_ref().is_some_and(|(b, k)| {
         let sub = if *k == "svg" { "scalable".to_string() } else { png_dir(b).to_string() };
-        write_atomic(&data.join(format!("icons/hicolor/{sub}/apps/{icon_name}.{k}")), b, 0o644)?;
-    }
+        write_atomic(&data.join(format!("icons/hicolor/{sub}/apps/{icon_name}.{k}")), b, 0o644).is_ok()
+    });
     let apps = data.join("applications");
     let mut id = format!("appimage-{stem}.desktop");
     let mut n = 2;
@@ -570,7 +586,7 @@ pub fn install(path: &str, sha256: &str, replace: bool) -> Result<String, String
         id = format!("appimage-{stem}-{n}.desktop");
         n += 1;
     }
-    let entry = desktop_entry(&parsed.desktop, &dest, if parsed.icon.is_some() { &icon_name } else { "application-x-executable" }, info.version.as_deref());
+    let entry = desktop_entry(&parsed.desktop, &dest, if icon { &icon_name } else { "application-x-executable" }, info.version.as_deref());
     write_atomic(&apps.join(&id), entry.as_bytes(), 0o644)?;
     // Si la anterior se abría al iniciar sesión, la nueva también.
     if let Some(p) = autostart {
@@ -588,6 +604,31 @@ mod tests {
         assert_eq!(describe_update_info("gh-releases-zsync|anomalyco|opencode|latest|*.AppImage.zsync\0\0").as_deref(), Some("GitHub: anomalyco/opencode"));
         assert_eq!(describe_update_info("zsync|https://example.org/app/App.zsync").as_deref(), Some("example.org"));
         assert_eq!(describe_update_info("\0\0\0"), None);
+    }
+
+    /// Si la nueva no se puede poner, la anterior no se toca.
+    #[test]
+    fn sustituir_no_deja_sin_ninguna() {
+        let d = std::env::temp_dir().join(format!("ls-place-{}", std::process::id()));
+        let (from, dir) = (d.join("bajado"), d.join("Applications"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let (src, old) = (from.join("App.AppImage"), dir.join("App.AppImage"));
+        std::fs::write(&src, "nueva").unwrap();
+        std::fs::write(&old, "vieja").unwrap();
+        let is = |p: &Path, t: &str| std::fs::read_to_string(p).is_ok_and(|x| x == t);
+        // No se puede quitar la anterior (está abierta, en otro disco…).
+        assert!(place(&src, &dir, "App.AppImage", "", || Err("abierta".into())).is_err());
+        assert!(is(&src, "nueva") && is(&old, "vieja"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "sin restos");
+        // No se puede copiar: a la anterior ni se llega.
+        assert!(place(&from.join("no-está"), &dir, "App.AppImage", "", || panic!("se ha quitado la anterior")).is_err());
+        assert!(is(&old, "vieja"));
+        // Bien: hereda el nombre.
+        let r = place(&src, &dir, "App.AppImage", "", || std::fs::remove_file(&old).map_err(|e| e.to_string())).unwrap();
+        assert!(r == old && is(&old, "nueva") && !src.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

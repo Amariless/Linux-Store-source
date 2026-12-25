@@ -9,6 +9,7 @@ use crate::model::SourceKind;
 use crate::sources::Source;
 use serde::Serialize;
 use std::collections::HashSet;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -59,6 +60,18 @@ pub struct Job {
     pub steps: Vec<CommandSpec>,
 }
 
+/// Ha fallado alguna tarea, de la tienda que sea, desde que se miró.
+pub static FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Manda el aviso a la ventana. Por aquí pasan los de todas las tiendas.
+pub fn tell(app: &tauri::AppHandle, e: &JobEvent) {
+    use tauri::Emitter;
+    if e.state == "failed" {
+        FAILED.store(true, Ordering::SeqCst);
+    }
+    let _ = app.emit("job", e);
+}
+
 type Emit = Arc<dyn Fn(&JobEvent) + Send + Sync>;
 type Done = Arc<dyn Fn(SourceKind, bool) + Send + Sync>;
 /// Tareas en cola o en marcha: (id, fuente, objetivo, tipo).
@@ -104,15 +117,25 @@ impl Jobs {
                     int2.store(false, Ordering::SeqCst);
                     *cur2.hold() = Some(job.source.clone());
                     r2.store(id, Ordering::SeqCst);
-                    let ok = run_job(id, &job, &emit2, &pid2, &int2);
+                    // Un fallo inesperado no puede dejar la cola parada para siempre.
+                    let ok = catch_unwind(AssertUnwindSafe(|| run_job(id, &job, &emit2, &pid2, &int2))).unwrap_or_else(|_| {
+                        pid2.store(0, Ordering::SeqCst);
+                        emit2(&event(id, &job, "failed", None, None, None, Some(tr!("Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado."))));
+                        false
+                    });
                     r2.store(0, Ordering::SeqCst);
                     *cur2.hold() = None;
                     a2.hold().retain(|a| a.0 != id);
-                    on_done(job.source.kind(), ok);
+                    let _ = catch_unwind(AssertUnwindSafe(|| on_done(job.source.kind(), ok)));
                 }
             })
             .expect("hilo de tareas");
         Jobs { tx: Mutex::new(tx), next: AtomicU64::new(1), emit, active, cancelled, running, current, pid, interrupted }
+    }
+
+    /// Cuántas hay en marcha o en la cola.
+    pub fn count(&self) -> usize {
+        self.active.hold().len()
     }
 
     pub fn enqueue(&self, job: Job) -> Result<u64, String> {
@@ -331,6 +354,29 @@ const EVERY: Duration = Duration::from_millis(200);
 mod tests {
     use super::*;
     use crate::{model::ActionOptions, sources};
+
+    #[test]
+    fn un_fallo_inesperado_no_para_la_cola() {
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let jobs = Jobs::new(
+            Arc::new(move |e: &JobEvent| {
+                assert!(!(e.name == "malo" && e.state == "running"), "a propósito");
+                if !matches!(e.state.as_str(), "queued" | "running") {
+                    let _ = tx.hold().send((e.name.clone(), e.state.clone()));
+                }
+            }),
+            Arc::new(|_, _| {}),
+        );
+        let job = |name: &str| Job { kind: JobKind::Install, source: Arc::new(sources::flatpak::Flatpak::new()), target: Some(name.into()), name: name.into(), steps: vec![CommandSpec::new("/bin/true", &[])] };
+        jobs.enqueue(job("malo")).unwrap();
+        jobs.enqueue(job("bueno")).unwrap();
+        let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(next(), ("malo".into(), "failed".into()));
+        assert_eq!(next(), ("bueno".into(), "done".into()));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(jobs.count(), 0);
+    }
 
     /// Solo para un contenedor desechable: LS_PKG=mousepad instala y quita ese
     /// programa con cada gestor que haya, por el mismo camino que la app.

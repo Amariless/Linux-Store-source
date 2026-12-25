@@ -1396,5 +1396,12 @@
  "Abrir el registro": "Otwórz dziennik",
  "Registro de fallos": "Dziennik błędów",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Gdy coś się nie uda, tutaj zostaje zapisane, co i kiedy. Nie opuszcza tego komputera i nie przechowuje kluczy.",
- "Abrir la carpeta del registro": "Otwórz folder dziennika"
+ "Abrir la carpeta del registro": "Otwórz folder dziennika",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "Ostatnia aktualizacja nie została ukończona. Zaktualizuj grę ponownie; jeśli aktualizacja nie jest dostępna, odinstaluj ją i zainstaluj od nowa: zapisy gry zostaną.",
+ "A medias": "Niedokończone",
+ "Aún hay algo en marcha": "Coś jeszcze trwa",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Przerwanie teraz może zostawić to niedokończone. Okno może już zniknąć: Linux Store zamknie się po zakończeniu, a jeśli coś się nie uda, pojawi się znowu.",
+ "Seguir aquí": "Zostań tutaj",
+ "Cerrar al terminar": "Zamknij po zakończeniu",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "W Linux Store wystąpił nieoczekiwany błąd. Sprawdź wynik w sekcji Zainstalowane."
 }

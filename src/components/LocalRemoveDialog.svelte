@@ -14,7 +14,6 @@
   let picked = $state<Record<string, boolean>>({});
 
   async function load() {
-    error = null;
     try {
       const p = await api.localRemovalPlan(app.desktop_id);
       picked = Object.fromEntries(p.items.filter((i) => !i.required).map((i) => [i.path, i.checked]));
@@ -52,6 +51,7 @@
       if (r.failed.length) {
         error = `${t("No se pudo mover todo a la papelera:")}\n${r.failed.join("\n")}`;
         plan = null;
+        // Se vuelve a mirar qué queda, sin borrar el motivo.
         load();
       } else {
         store.showToast(t("{name}: {size} a la papelera", { name: app.name, size: bytes(r.freed) }));

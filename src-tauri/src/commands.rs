@@ -337,6 +337,42 @@ pub fn app_restart(app: AppHandle) {
     app.restart();
 }
 
+/// Lo que está en marcha o en la cola, en todas las tiendas.
+pub fn working(st: &AppState) -> usize {
+    st.jobs.count() + crate::itch::working() + crate::curseforge::working()
+}
+
+/// Esconde la ventana y cierra cuando acabe lo que está en marcha. Si algo
+/// falla, vuelve a salir: el motivo está en el panel.
+#[tauri::command]
+pub async fn close_later(window: tauri::WebviewWindow, state: St<'_>) -> Result<(), String> {
+    use crate::jobs::FAILED;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LEAVING: AtomicBool = AtomicBool::new(false);
+    if LEAVING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    FAILED.store(false, Ordering::SeqCst);
+    let st = state.inner().clone();
+    window.hide().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        // Un momento de calma: una tarea que acaba puede dar paso a otra.
+        let mut calm = 0;
+        while calm < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            calm = if working(&st) > 0 { 0 } else { calm + 1 };
+        }
+        LEAVING.store(false, Ordering::SeqCst);
+        if FAILED.swap(false, Ordering::SeqCst) {
+            let _ = window.show();
+            let _ = window.set_focus();
+        } else {
+            let _ = window.destroy();
+        }
+    });
+    Ok(())
+}
+
 /// Archivo con el que se ha abierto la app («Abrir con» del gestor de archivos).
 /// Solo se enseña para revisarlo: nada se instala sin confirmar.
 #[tauri::command]

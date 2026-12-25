@@ -1396,5 +1396,12 @@
  "Abrir el registro": "Открыть журнал",
  "Registro de fallos": "Журнал ошибок",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Если что-то не сработает, здесь будет записано, что и когда. Журнал не покидает этот компьютер и не хранит ключи.",
- "Abrir la carpeta del registro": "Открыть папку журнала"
+ "Abrir la carpeta del registro": "Открыть папку журнала",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "Последнее обновление не завершилось. Обновите игру ещё раз; если обновление не предлагается, удалите её и установите заново: сохранения останутся.",
+ "A medias": "Не завершено",
+ "Aún hay algo en marcha": "Ещё не всё завершено",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Если прервать сейчас, всё может остаться незавершённым. Окно уже можно убрать: Linux Store закроется сам, когда закончит, и появится снова, если что-то не получится.",
+ "Seguir aquí": "Остаться",
+ "Cerrar al terminar": "Закрыть по завершении",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "В Linux Store произошла непредвиденная ошибка. Проверьте результат в разделе «Установленные»."
 }

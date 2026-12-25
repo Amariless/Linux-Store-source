@@ -1281,5 +1281,12 @@
  "Abrir el registro": "ログを開く",
  "Registro de fallos": "エラーログ",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "何か失敗したとき、内容と日時をここに記録します。このコンピューターの外には送られず、キーも保存しません。",
- "Abrir la carpeta del registro": "ログのフォルダーを開く"
+ "Abrir la carpeta del registro": "ログのフォルダーを開く",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "前回の更新が完了していません。もう一度更新してください。更新が表示されない場合は、アンインストールしてから再インストールしてください。セーブデータは残ります。",
+ "A medias": "未完了",
+ "Aún hay algo en marcha": "まだ実行中の処理があります",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "今中断すると、途中の状態のままになる可能性があります。ウィンドウは先に隠せます。Linux Store は完了後に自動で終了し、失敗した場合は再び表示されます。",
+ "Seguir aquí": "ここに残る",
+ "Cerrar al terminar": "完了後に閉じる",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store で予期しないエラーが発生しました。「インストール済み」で結果を確認してください。"
 }

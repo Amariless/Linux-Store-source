@@ -292,7 +292,7 @@ pub fn download(url: &str, host: Host, mut progress: impl FnMut(u64, Option<u64>
     if let Ok(Some(list)) = &seen {
         return Err(fail(flagged(list)));
     }
-    let r = review(look, &path, host, Report0 { sha256, matched, signature: o.signature, attested: proven, asked: seen.is_ok() })?;
+    let r = review(look, &path, host, Report0 { sha256, matched, signature: o.signature, attested: proven, asked: seen.is_ok() }).map_err(fail)?;
     reports().hold().insert(url.to_string(), r.clone());
     Ok(r)
 }

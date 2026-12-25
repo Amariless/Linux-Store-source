@@ -1281,5 +1281,12 @@
  "Abrir el registro": "Günlüğü aç",
  "Registro de fallos": "Hata günlüğü",
  "Si algo falla, aquí queda apuntado qué fue y cuándo. No sale de este equipo ni guarda claves.": "Bir şey başarısız olursa ne olduğu ve ne zaman olduğu buraya yazılır. Bu bilgisayardan çıkmaz ve anahtar saklamaz.",
- "Abrir la carpeta del registro": "Günlük klasörünü aç"
+ "Abrir la carpeta del registro": "Günlük klasörünü aç",
+ "La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.": "Son güncelleme tamamlanmadı. Yeniden güncelleyin; güncelleme sunulmuyorsa oyunu kaldırıp tekrar yükleyin: kayıtlarınız korunur.",
+ "A medias": "Yarım kaldı",
+ "Aún hay algo en marcha": "Hâlâ süren bir işlem var",
+ "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Şimdi kesmek işlemi yarım bırakabilir. Pencere şimdiden kapanabilir: Linux Store iş bitince kendiliğinden kapanır, bir sorun olursa yeniden görünür.",
+ "Seguir aquí": "Burada kal",
+ "Cerrar al terminar": "Bitince kapat",
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store'da beklenmeyen bir hata oluştu. Sonucu Kurulu bölümünden kontrol edin."
 }
