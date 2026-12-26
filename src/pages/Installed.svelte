@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { slide } from "svelte/transition";
   import { t, tn } from "../lib/i18n.svelte";
   import { api, type InstalledApp, type LocalApp, type Orphan, type SourceKind } from "../lib/api";
@@ -99,20 +100,40 @@
   }
   const home = (p: string) => p.replace(/^\/home\/[^/]+/, "~");
 
-  // Con muchos paquetes (sin «Solo apps») se pintan por tandas.
+  // Con muchos paquetes (sin «Solo apps») solo se montan las filas a las que se
+  // ha llegado, y unas cuantas más; debajo queda su hueco, para que la barra de
+  // desplazamiento mida lo mismo que con todas.
+  const AHEAD = 1600;
+  let page: HTMLElement;
+  let list = $state<HTMLElement>();
   let limit = $state(40);
+  let rowHeight = $state(68);
+  let raf = 0;
+  /** Filas que hacen falta para llenar lo que se ve. */
+  function needed() {
+    if (!list) return 40;
+    if (list.children.length > 1) rowHeight = (list.children[1] as HTMLElement).offsetTop - (list.children[0] as HTMLElement).offsetTop || rowHeight;
+    const below = page.getBoundingClientRect().bottom + AHEAD - list.getBoundingClientRect().top;
+    return Math.max(40, Math.ceil(below / rowHeight));
+  }
+  function grow() {
+    raf = 0;
+    if (limit >= shown.length || limit >= needed()) return;
+    limit += 20;
+    raf = requestAnimationFrame(grow);
+  }
+  const more = () => {
+    if (!raf && limit < shown.length) raf = requestAnimationFrame(grow);
+  };
   $effect(() => {
     shown;
-    limit = 40;
-    let raf = 0;
-    const grow = () => {
-      if (limit < shown.length) {
-        limit += 60;
-        raf = requestAnimationFrame(grow);
-      }
+    list;
+    untrack(() => (limit = Math.min(limit, needed())));
+    more();
+    return () => {
+      cancelAnimationFrame(raf);
+      raf = 0;
     };
-    raf = requestAnimationFrame(grow);
-    return () => cancelAnimationFrame(raf);
   });
   const visible = $derived(shown.length > limit ? shown.slice(0, limit) : shown);
 </script>
@@ -129,7 +150,8 @@
   <LocalRemoveDialog app={removing} onclose={() => (removing = null)} />
 {/if}
 
-<div class="page">
+<svelte:window onresize={more} />
+<div class="page" bind:this={page} onscroll={more}>
   <div class="head">
     <div>
       <h1 class="page-title">{t("Instaladas")}</h1>
@@ -249,10 +271,10 @@
     {#if shown.length || waiting.length}
     {@render fold("store", t("De la tienda"), shown.length)}
     {#if !folded.store}
-    <div class="list fold-body" transition:slide={{ duration: 220 }}>
+    <div class="list fold-body" bind:this={list} style:padding-bottom="{Math.max(0, shown.length - limit) * rowHeight}px" transition:slide={{ duration: 220 }}>
       {#each visible as a, i (a.source + a.id + a.scope)}
         {@const job = store.busy[`${a.source}:${a.id}`]}
-        <div class="row card" style="--i:{Math.min(i, 30)}">
+        <div class="row card" class:still={i > 30} style="--i:{Math.min(i, 30)}">
           <button class="main" onclick={() => store.openDetail(a)}>
             <AppIcon src={a.icon} name={a.name} size={44} />
             <div class="meta">
@@ -474,6 +496,12 @@
     transition: background-color var(--t-fast) var(--ease);
     animation: in 360ms var(--ease-emph) backwards;
     animation-delay: calc(var(--i, 0) * 12ms);
+  }
+  /* Las que se montan al bajar no entran con animación: ya están ahí al llegar. */
+  .row.still {
+    animation: none;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 62px;
   }
   @keyframes in {
     from {
