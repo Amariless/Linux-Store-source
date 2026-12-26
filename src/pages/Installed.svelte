@@ -104,6 +104,7 @@
   // ha llegado, y unas cuantas más; debajo queda su hueco, para que la barra de
   // desplazamiento mida lo mismo que con todas.
   const AHEAD = 1600;
+  const GAP = 6;
   let page: HTMLElement;
   let list = $state<HTMLElement>();
   let limit = $state(40);
@@ -125,11 +126,20 @@
   const more = () => {
     if (!raf && limit < shown.length) raf = requestAnimationFrame(grow);
   };
+  /** El hueco avisa cuando se acerca: no se mide nada mientras se baja. */
+  function near(el: HTMLElement) {
+    const io = new IntersectionObserver((e) => e.at(-1)!.isIntersecting && more(), { root: page, rootMargin: `0px 0px ${AHEAD - 400}px 0px` });
+    io.observe(el);
+    return { destroy: () => io.disconnect() };
+  }
   $effect(() => {
     shown;
     list;
-    untrack(() => (limit = Math.min(limit, needed())));
-    more();
+    // Solo depende de la lista: al crecer no se vuelve a medir entera.
+    untrack(() => {
+      limit = Math.min(limit, needed());
+      more();
+    });
     return () => {
       cancelAnimationFrame(raf);
       raf = 0;
@@ -150,8 +160,7 @@
   <LocalRemoveDialog app={removing} onclose={() => (removing = null)} />
 {/if}
 
-<svelte:window onresize={more} />
-<div class="page" bind:this={page} onscroll={more}>
+<div class="page" bind:this={page}>
   <div class="head">
     <div>
       <h1 class="page-title">{t("Instaladas")}</h1>
@@ -271,7 +280,7 @@
     {#if shown.length || waiting.length}
     {@render fold("store", t("De la tienda"), shown.length)}
     {#if !folded.store}
-    <div class="list fold-body" bind:this={list} style:padding-bottom="{Math.max(0, shown.length - limit) * rowHeight}px" transition:slide={{ duration: 220 }}>
+    <div class="list fold-body" bind:this={list} transition:slide={{ duration: 220 }}>
       {#each visible as a, i (a.source + a.id + a.scope)}
         {@const job = store.busy[`${a.source}:${a.id}`]}
         <div class="row card" class:still={i > 30} style="--i:{Math.min(i, 30)}">
@@ -310,6 +319,7 @@
           {/if}
         </div>
       {/each}
+      {#if shown.length > limit}<div use:near style="height:{(shown.length - limit) * rowHeight - GAP}px"></div>{/if}
       {#if waiting.length}
         <div class="row card"><div class="skeleton" style="width:44px;height:44px;border-radius:12px"></div><div class="muted small" role="status">{t("Leyendo {sources}…", { sources: waiting.map((k) => SOURCE_SHORT[k]).join(", ") })}</div></div>
       {/if}
@@ -501,7 +511,8 @@
   .row.still {
     animation: none;
     content-visibility: auto;
-    contain-intrinsic-size: auto 62px;
+    /* Sin el relleno: 8 px arriba y abajo aparte. */
+    contain-intrinsic-size: auto 52px;
   }
   @keyframes in {
     from {

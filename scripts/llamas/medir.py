@@ -41,8 +41,12 @@ return { first, last: last - t, count, worst };
 CHIP = "document.querySelectorAll('%s')[%d].click()"
 WHEEL = """
 const page = document.querySelector(arguments[0]), gaps = [], end = performance.now() + arguments[1] * 1000;
-let last = await frame();
-while (last < end) { page.scrollTop += 40; const now = await frame(); gaps.push(now - last); last = now; }
+let last = await frame(), notch = 0;
+while (last < end) {
+  // Una muesca de la rueda cada 60 ms: la mueve la propia app.
+  if (last - notch >= 60) { notch = last; page.firstElementChild.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true })); }
+  const now = await frame(); gaps.push(now - last); last = now;
+}
 return { gaps, px: page.scrollTop, visible: document.visibilityState };
 """
 
@@ -98,7 +102,9 @@ def with_packages(lab, template, binary):
 
 def inner(pid):
     """bwrap se queda delante: la app es su hija."""
-    return b.children(pid)[0] if open(f"/proc/{pid}/comm").read().strip() == "bwrap" else pid
+    if open(f"/proc/{pid}/comm").read().strip() != "bwrap":
+        return pid
+    return int(open(f"/proc/{pid}/task/{pid}/children").read().split()[0])
 
 
 def calm(limit):
@@ -157,7 +163,9 @@ def use(app):
     r["filtrar_letra"] = settle_after(app, row, fill % "l")["last"]
     settle_after(app, row, fill % "lib")
     r["filtrar_borrar"] = settle_after(app, row, fill % "")["last"]
+    before = cpu(app)
     s = app.js(WHEEL, ".view.active .page", 4)
+    r["bajar_inst_px"], r["bajar_inst_cpu"] = s["px"], sum(cpu(app).values()) - sum(before.values())
     g = sorted(s["gaps"])
     r["bajar_inst_cuadro"], r["bajar_inst_p95"], r["bajar_inst_peor"] = st.median(g), g[int(len(g) * .95)], g[-1]
     tab(app, 0)
