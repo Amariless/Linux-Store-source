@@ -5,6 +5,14 @@ use std::collections::HashMap;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
+/// Una app de Flathub, para reconocer paquetes por su `.desktop`.
+pub struct FlathubApp {
+    id: String,
+    /// En minúsculas (solo ASCII, como SQLite).
+    name: String,
+    grp: String,
+}
+
 pub struct Index {
     conn: Connection,
     /// Filas cambiadas desde que se preguntó por última vez (ver `take_dirty`).
@@ -307,6 +315,10 @@ impl Index {
         let conn = Connection::open(path)?;
         // Hay dos conexiones, la que lee y la que escribe: si coinciden, se espera.
         conn.busy_timeout(std::time::Duration::from_secs(15))?;
+        // No se guardan en el archivo: hay que ponerlos cada vez que se abre.
+        // Lo temporal, en memoria: el catálogo entero son pocos megas.
+        conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;")?;
+        conn.set_prepared_statement_cache_capacity(32);
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if v == SCHEMA_VERSION {
             return Ok(Index { conn, dirty: Default::default() });
@@ -498,12 +510,15 @@ impl Index {
     pub fn get(&self, source: &str, id: &str) -> Option<AppEntry> {
         let sql = format!("SELECT {COLS}, a.extra FROM apps a LEFT JOIN installed i ON i.uid=a.uid WHERE a.uid=?1");
         self.conn
-            .query_row(&sql, [uid(source, id)], |r| {
-                let mut e = row_to_entry(r)?;
-                e.extra = r.get(16)?;
-                Ok(e)
+            .prepare_cached(&sql)
+            .and_then(|mut st| {
+                st.query_row([uid(source, id)], |r| {
+                    let mut e = row_to_entry(r)?;
+                    e.extra = r.get(16)?;
+                    Ok(e)
+                })
+                .optional()
             })
-            .optional()
             .ok()
             .flatten()
     }
@@ -817,32 +832,35 @@ impl Index {
     /// (0: mismo id; 1: mismo nombre; 2: el nombre empieza igual, como
     /// «osu!lazer» y «osu!»). Los nombres solo cuentan si el paquete o el
     /// .desktop se parecen al id de Flathub, y solo si hay una candidata.
-    pub fn flathub_match(&self, pkg: &str, apps: &[crate::desktop::DesktopApp]) -> Option<(String, u8)> {
-        let rows = |sql: &str, arg: &str| -> Vec<(String, String)> {
-            self.conn
-                .prepare(sql)
-                .and_then(|mut st| st.query_map([arg], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
-                .unwrap_or_default()
-        };
+    /// `flathub`: lo que da `flathub_apps`, leído una vez para todos.
+    pub fn flathub_match(flathub: &[FlathubApp], pkg: &str, apps: &[crate::desktop::DesktopApp]) -> Option<(String, u8)> {
         let mut best: Option<(String, u8)> = None;
         for d in apps {
             let stem = d.id.strip_suffix(".desktop").unwrap_or(&d.id);
-            let exact = rows("SELECT id, grp FROM apps WHERE source='flatpak' AND desktop=1 AND grp IS NOT NULL AND lower(id)=lower(?1)", stem);
-            if let Some((_, g)) = exact.into_iter().next() {
-                return Some((g, 0));
+            if let Some(f) = flathub.iter().find(|f| f.id.eq_ignore_ascii_case(stem)) {
+                return Some((f.grp.clone(), 0));
             }
-            let related = |fid: &str| related_names(pkg, stem, fid);
-            for (rank, sql) in [
-                (1u8, "SELECT id, grp FROM apps WHERE source='flatpak' AND desktop=1 AND grp IS NOT NULL AND lower(name)=lower(?1)"),
-                (2u8, "SELECT id, grp FROM apps WHERE source='flatpak' AND desktop=1 AND grp IS NOT NULL AND length(name)>=3 AND instr(lower(?1), lower(name))=1"),
-            ] {
-                let c: Vec<_> = rows(sql, &d.name).into_iter().filter(|(fid, _)| related(fid)).collect();
-                if c.len() == 1 && best.as_ref().is_none_or(|(_, r)| rank < *r) {
-                    best = Some((c[0].1.clone(), rank));
+            let name = d.name.to_ascii_lowercase();
+            let same = |f: &&FlathubApp| f.name == name;
+            let starts = |f: &&FlathubApp| f.name.chars().nth(2).is_some() && name.starts_with(&f.name);
+            for (rank, fits) in [(1u8, &same as &dyn Fn(&&FlathubApp) -> bool), (2, &starts)] {
+                let mut c = flathub.iter().filter(|f| fits(f) && related_names(pkg, stem, &f.id));
+                if let (Some(f), None) = (c.next(), c.next()) {
+                    if best.as_ref().is_none_or(|(_, r)| rank < *r) {
+                        best = Some((f.grp.clone(), rank));
+                    }
                 }
             }
         }
         best
+    }
+
+    /// Las apps de Flathub con las que se puede emparejar un paquete.
+    pub fn flathub_apps(&self) -> Vec<FlathubApp> {
+        self.conn
+            .prepare("SELECT id, name, grp FROM apps WHERE source='flatpak' AND desktop=1 AND grp IS NOT NULL")
+            .and_then(|mut st| st.query_map([], |r| Ok(FlathubApp { id: r.get(0)?, name: r.get::<_, String>(1)?.to_ascii_lowercase(), grp: r.get(2)? }))?.collect())
+            .unwrap_or_default()
     }
 
     /// Sustituye los enlaces por .desktop de una fuente y sus apps instaladas
@@ -898,8 +916,8 @@ impl Index {
     /// `.desktop` con el que se abre un paquete reconocido por su .desktop.
     pub fn link_desktop(&self, source: &str, id: &str) -> Option<String> {
         self.conn
-            .query_row("SELECT desktop_id FROM links WHERE uid=?1", [uid(source, id)], |r| r.get(0))
-            .optional()
+            .prepare_cached("SELECT desktop_id FROM links WHERE uid=?1")
+            .and_then(|mut st| st.query_row([uid(source, id)], |r| r.get(0)).optional())
             .ok()
             .flatten()
     }
@@ -1323,12 +1341,13 @@ mod tests {
         // brave-bin: repo de terceros sin AppStream, sale como paquete.
         ix.replace_source("pacman", &[e("brave-bin", "brave-bin", "binario", false), e("brave-origin-bin", "brave-origin-bin", "b", false)]).unwrap();
         let d = |id: &str, name: &str| DesktopApp { id: id.into(), name: name.into(), comment: String::new(), icon: None, exec: None };
+        let fh = ix.flathub_apps();
         // Mismo id, mismo nombre y nombre que empieza igual.
-        assert_eq!(ix.flathub_match("mocktail-bin", &[d("space.bigrat.mocktail.desktop", "Mocktail")]), Some(("space.bigrat.mocktail".into(), 0)));
-        assert_eq!(ix.flathub_match("brave-bin", &[d("brave-browser.desktop", "Brave")]), Some(("com.brave.browser".into(), 1)));
-        assert_eq!(ix.flathub_match("osu-lazer-bin", &[d("osu-lazer.desktop", "osu!lazer")]), Some(("sh.ppy.osu".into(), 2)));
+        assert_eq!(Index::flathub_match(&fh, "mocktail-bin", &[d("space.bigrat.mocktail.desktop", "Mocktail")]), Some(("space.bigrat.mocktail".into(), 0)));
+        assert_eq!(Index::flathub_match(&fh, "brave-bin", &[d("brave-browser.desktop", "Brave")]), Some(("com.brave.browser".into(), 1)));
+        assert_eq!(Index::flathub_match(&fh, "osu-lazer-bin", &[d("osu-lazer.desktop", "osu!lazer")]), Some(("sh.ppy.osu".into(), 2)));
         // Mismo nombre pero el paquete no se parece al id: no se enlaza.
-        assert_eq!(ix.flathub_match("pantheon-music", &[d("io.elementary.music.desktop", "Music")]), None);
+        assert_eq!(Index::flathub_match(&fh, "pantheon-music", &[d("io.elementary.music.desktop", "Music")]), None);
 
         let link = |id: &str, grp: Option<&str>, desk: &str, name: &str| Link {
             id: id.into(),

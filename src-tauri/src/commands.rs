@@ -1190,12 +1190,12 @@ pub fn link_desktop_apps(index: &Mutex<Index>, writer: &Mutex<Index>, src: &dyn 
     // (enlace, rango)
     let mut found: Vec<(crate::index::Link, u8)> = vec![];
     {
-        let ix = index.hold();
+        let flathub = if files.is_empty() { vec![] } else { index.hold().flathub_apps() };
         for (a, outside) in todo {
             let Some(paths) = files.get(&a.id) else { continue };
             let apps: Vec<_> = paths.iter().filter_map(|p| crate::desktop::read(p)).collect();
             let Some(main) = apps.first() else { continue };
-            let m = ix.flathub_match(&a.id, &apps);
+            let m = Index::flathub_match(&flathub, &a.id, &apps);
             let icon = main.icon.as_deref().and_then(crate::desktop::icon_path);
             if outside {
                 local.push(AppEntry {
