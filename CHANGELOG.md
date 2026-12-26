@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.2
+
+- Idle: the window no longer uses the processor while nothing is happening. Loading placeholders in tabs you weren't looking at kept it redrawing 60 times a second.
+- Installed: long lists open and filter at once instead of taking a couple of seconds, scroll smoothly and use less memory.
+- Starting up does about half the catalog work when nothing has changed, and saving the catalog writes far less to disk.
+
 ## 1.6.1
 
 - Updates: "Update all" turns off once everything in that group is already queued, and while it runs you can't queue the same apps again one by one. It used to start an extra process with nothing left to do.
