@@ -16,7 +16,7 @@
   let shown = $state<string | null>(null);
   let list = $state<AppEntry[]>([]);
   let more = $state(false);
-  let loadingMore = false;
+  let loadingMore = $state(false);
   let seq = 0;
   /** La lista no se pudo cargar (se ofrece reintentar). */
   let failed = $state<string | null>(null);
@@ -140,7 +140,7 @@
         {#if list.length}<CardGrid items={list} />{:else}<div class="empty"><Icon name="box" /><p>{t("No hay apps aquí con estas fuentes.")}</p></div>{/if}
       </div>
     {/key}
-    {#if more}<div class="more"><SkeletonGrid count={4} /></div>{/if}
+    {#if more}<div class="more" class:loading={loadingMore}><SkeletonGrid count={4} /></div>{/if}
   {/if}
 </div>
 
@@ -206,5 +206,9 @@
   }
   .more {
     margin-top: 14px;
+  }
+  /* Quedan debajo de lo que se ve: solo brillan mientras se carga. */
+  .more:not(.loading) :global(.skeleton) {
+    animation-play-state: paused;
   }
 </style>
