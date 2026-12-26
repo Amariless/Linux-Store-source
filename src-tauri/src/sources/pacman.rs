@@ -276,15 +276,13 @@ impl Pacman {
         let mut out = HashMap::new();
         let Ok(rd) = std::fs::read_dir(self.db_path.join("local")) else { return out };
         for e in rd.flatten() {
-            let Ok(desc) = std::fs::read_to_string(e.path().join("desc")) else { continue };
-            let name = first(&parse_desc(&desc), "NAME");
-            if !want.contains(name.as_str()) {
-                continue;
-            }
+            // La carpeta se llama `nombre-versión-revisión`: no hace falta leer nada.
+            let dir = e.file_name();
+            let Some(name) = dir.to_str().and_then(|d| d.rsplitn(3, '-').nth(2)).filter(|n| want.contains(n)) else { continue };
             if let Ok(files) = std::fs::read_to_string(e.path().join("files")) {
                 let v = desktop_paths(files.lines());
                 if !v.is_empty() {
-                    out.insert(name, v);
+                    out.insert(name.to_string(), v);
                 }
             }
         }
