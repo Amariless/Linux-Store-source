@@ -4,7 +4,7 @@
 
 - Idle: the window no longer uses the processor while nothing is happening. Loading placeholders in tabs you weren't looking at kept it redrawing 60 times a second.
 - Installed: long lists open and filter at once instead of taking a couple of seconds, scroll smoothly and use less memory.
-- Starting up does about half the catalog work when nothing has changed, and saving the catalog writes far less to disk.
+- The first start shows apps sooner, later ones check your installed packages with about half the work, and saving the catalog writes far less to disk.
 
 ## 1.6.1
 
