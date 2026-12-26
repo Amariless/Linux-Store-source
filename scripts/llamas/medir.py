@@ -79,11 +79,22 @@ def with_home(lab, template):
     shutil.copytree(template, lab.env["HOME"], symlinks=True)
 
 
+def same_name(lab, binary):
+    """NVIDIA guarda los sombreadores ya compilados por nombre de programa: con
+    otro nombre se compilan otra vez (46 MB y tiempo de más al abrir)."""
+    to = pathlib.Path(lab.dir) / "programas" / os.path.basename(binary) / "linux-store"
+    if not to.exists():
+        to.parent.mkdir(parents=True)
+        shutil.copy(binary, to)
+    return str(to)
+
+
 def with_packages(lab, template, binary):
     """La app creyendo que todos los paquetes del equipo se eligieron a mano:
     así la lista de instaladas es larga. Es una copia: la base no se toca."""
     base = pathlib.Path(f"{os.path.abspath(template)}-paquetes")
     real = pathlib.Path("/var/lib/pacman/local")
+    binary = same_name(lab, binary)
     if not real.is_dir():
         return binary
     if not base.is_dir():
