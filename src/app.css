@@ -428,14 +428,13 @@ html.lite *::after {
   animation-iteration-count: 1 !important;
   transition-duration: 1ms !important;
 }
-/* Con la ventana oculta o minimizada no se anima nada, ni en una pestaña que no
-   se ve: WebKit repinta en cada fotograma aunque no salga en pantalla. */
+/* Con la ventana oculta o minimizada no se anima nada. En una pestaña que no se
+   ve, tampoco lo que nunca termina: WebKit repinta en cada fotograma aunque no
+   salga en pantalla. Las entradas sí acaban, para no verlas al abrirla. */
 html.away *,
 html.away *::before,
 html.away *::after,
-.view.idle *,
-.view.idle *::before,
-.view.idle *::after {
+.view.idle :is(.skeleton, .spinning, .dot) {
   animation-play-state: paused !important;
 }
 
