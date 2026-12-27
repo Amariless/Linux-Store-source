@@ -550,6 +550,15 @@ class Store {
     }
   }
 
+  /** Enseña el programa en su carpeta, en el gestor de archivos. */
+  async openFolder(e: { source: SourceKind; id: string; scope?: Scope | null }) {
+    try {
+      await api.openAppFolder(e.source, e.id, e.scope ?? null);
+    } catch (err) {
+      this.showToast(String(err), "error");
+    }
+  }
+
   async cancelJob(id: number) {
     try {
       await api.cancelJob(id);

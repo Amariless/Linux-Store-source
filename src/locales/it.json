@@ -1288,5 +1288,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Interromperlo ora potrebbe lasciarlo a metà. La finestra può già sparire: Linux Store si chiude da solo alla fine e riappare se qualcosa non va.",
  "Seguir aquí": "Resta qui",
  "Cerrar al terminar": "Chiudi alla fine",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Si è verificato un errore imprevisto in Linux Store. Controlla in Installate com'è andata a finire."
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Si è verificato un errore imprevisto in Linux Store. Controlla in Installate com'è andata a finire.",
+ "No se encuentra la carpeta de esta app.": "La cartella di questa app non è stata trovata."
 }

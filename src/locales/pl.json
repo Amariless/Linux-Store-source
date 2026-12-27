@@ -1403,5 +1403,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Przerwanie teraz może zostawić to niedokończone. Okno może już zniknąć: Linux Store zamknie się po zakończeniu, a jeśli coś się nie uda, pojawi się znowu.",
  "Seguir aquí": "Zostań tutaj",
  "Cerrar al terminar": "Zamknij po zakończeniu",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "W Linux Store wystąpił nieoczekiwany błąd. Sprawdź wynik w sekcji Zainstalowane."
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "W Linux Store wystąpił nieoczekiwany błąd. Sprawdź wynik w sekcji Zainstalowane.",
+ "No se encuentra la carpeta de esta app.": "Nie znaleziono folderu tej aplikacji."
 }

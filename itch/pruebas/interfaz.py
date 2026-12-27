@@ -375,6 +375,9 @@ try:
     time.sleep(0.3)
     assert "version=1" in seen.read_text(), seen.read_text()
     print("bien: se abre")
+    folder = json.loads((home / ".local/share/linux-store/itch/juegos.json").read_text())[0]["folder"]
+    click("Abrir la carpeta de Juego Gratis", ".detail")
+    opened(folder)
     click("Opciones de Juego Gratis", ".detail")
     see("Abrir aislado")
     shot("opciones")
@@ -436,8 +439,9 @@ try:
     click("Instaladas", ".tabs")
     see("Juegos de itch.io")
     shot("instaladas")
+    (home / "abierto.txt").write_text("")
     click("Abrir la carpeta de Juego Gratis", ".view.active")
-    opened(json.loads((home / ".local/share/linux-store/itch/juegos.json").read_text())[0]["folder"])
+    opened(folder)
 
     control("actualizar")
     time.sleep(6)

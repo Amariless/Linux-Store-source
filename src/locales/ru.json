@@ -1403,5 +1403,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Если прервать сейчас, всё может остаться незавершённым. Окно уже можно убрать: Linux Store закроется сам, когда закончит, и появится снова, если что-то не получится.",
  "Seguir aquí": "Остаться",
  "Cerrar al terminar": "Закрыть по завершении",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "В Linux Store произошла непредвиденная ошибка. Проверьте результат в разделе «Установленные»."
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "В Linux Store произошла непредвиденная ошибка. Проверьте результат в разделе «Установленные».",
+ "No se encuentra la carpeta de esta app.": "Папка этого приложения не найдена."
 }

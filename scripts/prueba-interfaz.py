@@ -363,6 +363,21 @@ def updates():
         s.open()
 
 
+# Un gestor de archivos de mentira: apunta lo que le piden marcar.
+FILES = """
+import sys
+from gi.repository import Gio, GLib
+xml = '<node><interface name="org.freedesktop.FileManager1"><method name="ShowItems"><arg type="as" direction="in"/><arg type="s" direction="in"/></method></interface></node>'
+def call(bus, sender, path, iface, method, args, inv):
+    open(sys.argv[1], "a").write("marca " + " ".join(args.unpack()[0]) + "\\n")
+    inv.return_value(None)
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+bus.register_object("/org/freedesktop/FileManager1", Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0], call, None, None)
+Gio.bus_own_name_on_connection(bus, "org.freedesktop.FileManager1", 0, lambda *a: print("listo", flush=True), None)
+GLib.MainLoop().run()
+"""
+
+
 def programs():
     """«Tus apps»: el botón abre la carpeta del programa, también con espacios y
     cuando el lanzador apunta a un enlace."""
@@ -387,6 +402,29 @@ def programs():
         s.click(f"Abrir la carpeta de {name}", ".view.active")
         opened(str(place))
         assert log.read_text().strip() in (str(place), place.as_uri()), log.read_text()
+    # Una de la tienda, desde la lista y desde su ficha.
+    log.write_text("")
+    row = s.js("""const r = [...document.querySelectorAll(".view.active .row")].find((r) => r.querySelector("button.main") && r.querySelector(".folder")); r.querySelector(".folder").click(); return r.querySelector(".name").innerText;""")
+    lab.wait(lambda: log.read_text().strip(), f"la carpeta de {row}")
+    first = log.read_text()
+    log.write_text("")
+    s.js("""[...document.querySelectorAll(".view.active .row button.main")].find((b) => b.querySelector(".name").innerText === arguments[0]).click(); return 1;""", row)
+    s.js("await until(() => document.querySelector('.detail .actions .btn.danger')); return 1;")
+    s.shot("ficha")
+    s.click(f"Abrir la carpeta de {row}", ".detail")
+    lab.wait(lambda: log.read_text().strip(), "la carpeta desde la ficha")
+    assert log.read_text() == first, (first, log.read_text())
+    s.click("Volver", ".detail")
+    print("bien:", row, "en", first.strip())
+    # Con un gestor de archivos que sabe marcar, le llega el programa.
+    log.write_text("")
+    files = lab.start([sys.executable, "-c", FILES, str(log)], stdout=subprocess.PIPE)
+    files.stdout.readline()
+    s.click("Abrir la carpeta de Enlazado", ".view.active")
+    lab.wait(lambda: log.read_text().strip(), "que se marque el programa")
+    assert log.read_text().strip() == "marca " + (place / "suelto").as_uri(), log.read_text()
+    print("bien: marca el programa en su carpeta")
+    lab.stop(files)
     # Se borra con la lista a la vista: se dice, no se abre otra cosa.
     log.write_text("")
     (place / "Herramienta.AppImage").unlink()

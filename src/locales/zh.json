@@ -1288,5 +1288,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "现在中断可能会导致任务只完成一半。窗口可以先隐藏：Linux Store 会在完成后自动关闭，如果出错则会重新显示。",
  "Seguir aquí": "留在这里",
  "Cerrar al terminar": "完成后关闭",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store 发生了意外错误。请在“已安装”中查看结果。"
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store 发生了意外错误。请在“已安装”中查看结果。",
+ "No se encuentra la carpeta de esta app.": "未找到此应用的文件夹。"
 }

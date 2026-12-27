@@ -1288,5 +1288,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Stopping it now could leave it unfinished. The window can go away now: Linux Store closes by itself when it's done and comes back if something fails.",
  "Seguir aquí": "Stay here",
  "Cerrar al terminar": "Close when done",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Something unexpected failed in Linux Store. Check how it ended up in Installed."
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Something unexpected failed in Linux Store. Check how it ended up in Installed.",
+ "No se encuentra la carpeta de esta app.": "This app's folder can't be found."
 }

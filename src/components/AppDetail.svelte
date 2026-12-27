@@ -177,6 +177,9 @@
             <button class="btn danger" onclick={() => d && (store.removeTarget = { source: d.entry.source, id: d.entry.id, name: d.entry.name, scope: null })}>
               <Icon name="trash" />{t("Desinstalar")}
             </button>
+            {#if d.can_open}
+              <button class="icon-btn" title={t("Abrir la carpeta de {name}", { name: d.entry.name })} aria-label={t("Abrir la carpeta de {name}", { name: d.entry.name })} onclick={() => d && store.openFolder(d.entry)}><Icon name="folder" size={20} /></button>
+            {/if}
           {:else}
             <button class="btn filled install" onclick={() => d && (store.installTarget = d.entry)}><Icon name="download" />{t("Instalar")}</button>
           {/if}

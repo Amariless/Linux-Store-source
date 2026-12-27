@@ -1288,5 +1288,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "今中断すると、途中の状態のままになる可能性があります。ウィンドウは先に隠せます。Linux Store は完了後に自動で終了し、失敗した場合は再び表示されます。",
  "Seguir aquí": "ここに残る",
  "Cerrar al terminar": "完了後に閉じる",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store で予期しないエラーが発生しました。「インストール済み」で結果を確認してください。"
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store で予期しないエラーが発生しました。「インストール済み」で結果を確認してください。",
+ "No se encuentra la carpeta de esta app.": "このアプリのフォルダーが見つかりません。"
 }

@@ -1288,5 +1288,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "지금 중단하면 작업이 미완료 상태로 남을 수 있습니다. 창은 지금 숨겨도 됩니다. Linux Store는 작업이 끝나면 자동으로 닫히고, 문제가 생기면 다시 나타납니다.",
  "Seguir aquí": "여기에 있기",
  "Cerrar al terminar": "끝나면 닫기",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store에서 예기치 않은 오류가 발생했습니다. ‘설치됨’에서 결과를 확인하세요."
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store에서 예기치 않은 오류가 발생했습니다. ‘설치됨’에서 결과를 확인하세요.",
+ "No se encuentra la carpeta de esta app.": "이 앱의 폴더를 찾을 수 없습니다."
 }

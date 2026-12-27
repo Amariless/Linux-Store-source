@@ -37,6 +37,7 @@ pub mod media;
 pub mod meter;
 pub mod model;
 pub mod paths;
+pub mod place;
 pub mod perf;
 pub mod pgp;
 pub mod repair;
@@ -409,6 +410,7 @@ pub fn run() {
             commands::refresh_catalog,
             commands::cancel_job,
             commands::launch_app,
+            commands::open_app_folder,
             commands::set_settings,
         ])
         .run(tauri::generate_context!())

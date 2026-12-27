@@ -1288,5 +1288,6 @@
  "Cortarlo ahora podría dejarlo a medias. La ventana se puede quitar ya: Linux Store se cierra sola al terminar y, si algo falla, vuelve a salir.": "Şimdi kesmek işlemi yarım bırakabilir. Pencere şimdiden kapanabilir: Linux Store iş bitince kendiliğinden kapanır, bir sorun olursa yeniden görünür.",
  "Seguir aquí": "Burada kal",
  "Cerrar al terminar": "Bitince kapat",
- "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store'da beklenmeyen bir hata oluştu. Sonucu Kurulu bölümünden kontrol edin."
+ "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store'da beklenmeyen bir hata oluştu. Sonucu Kurulu bölümünden kontrol edin.",
+ "No se encuentra la carpeta de esta app.": "Bu uygulamanın klasörü bulunamadı."
 }

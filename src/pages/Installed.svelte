@@ -309,6 +309,7 @@
           {:else}
             {#if a.can_open}
               <button class="btn small tonal" title={t("Abrir {name}", { name: a.name })} onclick={() => store.launch(a)}><Icon name="external" size={16} />{t("Abrir")}</button>
+              <button class="icon-btn folder" title={t("Abrir la carpeta de {name}", { name: a.name })} aria-label={t("Abrir la carpeta de {name}", { name: a.name })} onclick={() => store.openFolder(a)}><Icon name="folder" size={18} /></button>
             {/if}
             <button
               class="icon-btn remove"
@@ -575,7 +576,8 @@
     transition: transform 300ms var(--ease);
   }
   /* Ventana estrecha: el nombre se tiene que leer (como en itch/ui/Games).
-     En «De la tienda» no: todas las filas tienen que medir lo mismo. */
+     En «De la tienda» no bajan los botones, que todas las filas tienen que
+     medir lo mismo: se quita la versión, que está en la ficha. */
   @media (max-width: 900px) {
     .mine .row {
       flex-wrap: wrap;
@@ -585,7 +587,8 @@
     .mine .main {
       flex-basis: 200px;
     }
-    .mine .size {
+    .mine .size,
+    .ver {
       display: none;
     }
   }

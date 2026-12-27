@@ -492,6 +492,21 @@ pub async fn launch_app(state: St<'_>, source: String, id: String) -> Result<(),
     .await
 }
 
+/// Abre la carpeta en la que está una app instalada.
+#[tauri::command]
+pub async fn open_app_folder(state: St<'_>, source: String, id: String, scope: Option<String>) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        st.source(&source)?;
+        if st.index.hold().installed_version(&source, &id).is_none() {
+            return Err(tr!("Esta app no está instalada."));
+        }
+        let t = launch_target(&st, &source, &id).ok_or_else(|| tr!("Esta app no tiene un lanzador que abrir."))?;
+        crate::place::show(&crate::place::of(&source, &id, scope.as_deref(), &t).ok_or_else(|| tr!("No se encuentra la carpeta de esta app."))?)
+    })
+    .await
+}
+
 /// ¿Tiene lanzador? (para ofrecer «Abrir» al terminar de instalar).
 #[tauri::command]
 pub async fn can_launch(state: St<'_>, source: String, id: String) -> Result<bool, String> {
@@ -1047,12 +1062,12 @@ pub async fn launch_local(desktop_id: String) -> Result<(), String> {
     .await
 }
 
-/// Abre la carpeta en la que está el programa de una de tus apps.
+/// Enseña en su carpeta el programa de una de tus apps.
 #[tauri::command]
 pub async fn open_local_folder(desktop_id: String) -> Result<(), String> {
     blocking(move || {
-        let dir = crate::local::folder(&desktop_id).ok_or_else(|| tr!("Esa app ya no está en tu carpeta de lanzadores."))?;
-        crate::launch::open_folder(&dir)
+        let p = crate::local::program(&desktop_id).ok_or_else(|| tr!("Esa app ya no está en tu carpeta de lanzadores."))?;
+        crate::place::show(&p)
     })
     .await
 }

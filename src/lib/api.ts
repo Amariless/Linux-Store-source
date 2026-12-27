@@ -576,6 +576,7 @@ export const api = {
   /** Esconde la ventana y cierra cuando acabe lo que está en marcha. */
   closeLater: () => invoke<void>("close_later"),
   launch: (source: SourceKind, id: string) => invoke<void>("launch_app", { source, id }),
+  openAppFolder: (source: SourceKind, id: string, scope: Scope | null) => invoke<void>("open_app_folder", { source, id, scope }),
   canLaunch: (source: SourceKind, id: string) => invoke<boolean>("can_launch", { source, id }),
   localApps: () => invoke<LocalApp[]>("list_local_apps"),
   launchLocal: (desktopId: string) => invoke<void>("launch_local", { desktopId }),

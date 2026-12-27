@@ -14,7 +14,7 @@
   import Readme from "../../src/components/Readme.svelte";
   import TrustCard from "../../src/components/TrustCard.svelte";
   import Adult from "./Adult.svelte";
-  import { play } from "./actions";
+  import { openFolder, play } from "./actions";
   import Notice from "./Notice.svelte";
   import { itch, itchApi, problem, tagName, type Page, type Problem } from "./itch.svelte";
 
@@ -152,6 +152,7 @@
           {:else if game}
             <button class="btn filled" onclick={() => game && play(game)}><Icon name="game" />{t("Jugar")}</button>
             {#if upd}<button class="btn tonal" title="{upd.current} → {upd.new}" onclick={update}><Icon name="download" />{t("Actualizar")}</button>{/if}
+            <button class="icon-btn" title={t("Abrir la carpeta de {name}", { name: game.title })} aria-label={t("Abrir la carpeta de {name}", { name: game.title })} onclick={() => game && openFolder(game)}><Icon name="folder" size={20} /></button>
             <button class="icon-btn" title={t("Opciones")} aria-label={t("Opciones de {name}", { name: game.title })} onclick={() => (itch.options = game ?? null)}><Icon name="cog" size={20} /></button>
             <button class="icon-btn" title={t("Desinstalar")} aria-label={t("Desinstalar {name}", { name: game.title })} onclick={() => (itch.removing = game ?? null)}><Icon name="trash" size={20} /></button>
           {:else if sells && asking && !own}
