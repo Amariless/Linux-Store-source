@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0
+
+- Settings: a panel that drops down from the title bar, with its own title bar and tabs, replaces the old box. Every setting is still there.
+- itch.io: an optional checker, off by default (Settings, itch.io). It adds a "Check itch.io" button to the tab that works even if the rest of the tab is broken, and tells you in plain words what works, what fails, what you'll notice and what to do. You can copy the report. It only looks: it doesn't use your account or touch your games.
+- A refresh button in Explore, GitHub, itch.io, CurseForge and Installed. The list stays in place while it works.
+- itch.io: opening your profile no longer flashes loading placeholders when your account has no games.
+
 ## 1.6.5
 
 - Installed: your Steam and Epic Games games now have their own section, with buttons to open them, open their folder or uninstall them. Opening and uninstalling go through Steam or Epic Games.
