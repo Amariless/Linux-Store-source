@@ -188,7 +188,7 @@
 <div class="page" bind:this={page}>
   <div class="head">
     <div>
-      <h1 class="page-title">{t("Instaladas")}</h1>
+      <div class="title"><h1 class="page-title">{t("Instaladas")}</h1><Refresh run={refresh} /></div>
       {#if apps}<p class="muted">{t("{shown} de {total} instaladas", { shown: shown.length, total: apps.length })}{local.length ? ` · ${tn(local.length, "{n} tuya", "{n} tuyas")}` : ""}</p>{/if}
     </div>
     <div class="filters">
@@ -205,7 +205,6 @@
         <Icon name="search" size={16} />
         <input bind:value={filter} placeholder={t("Filtrar")} aria-label={t("Filtrar")} spellcheck="false" />
       </label>
-      <Refresh run={refresh} />
     </div>
   </div>
 
@@ -405,6 +404,11 @@
   }
   .failed .btn {
     color: inherit;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
   }
   .head {
     display: flex;
