@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.3
+
+- Installed: a new button opens the folder where a program lives, for your AppImages and other programs in your home folder, and for itch.io games, where it was hidden in Options.
+- Installed: in a small window, the names of your apps and games are no longer cut down to a few letters.
+
 ## 1.6.2
 
 - Idle: the window no longer uses the processor while nothing is happening. Loading placeholders in tabs you weren't looking at kept it redrawing 60 times a second.
