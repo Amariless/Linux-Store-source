@@ -3,6 +3,7 @@
   import { store } from "../../src/lib/store.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Modal from "../../src/components/Modal.svelte";
+  import { openFolder } from "./actions";
   import { itch, itchApi, problem, type Game } from "./itch.svelte";
 
   let { game }: { game: Game } = $props();
@@ -25,13 +26,6 @@
       error = problem(e).text;
     }
   }
-  async function folder() {
-    try {
-      await itchApi.folder(game.id);
-    } catch (e) {
-      store.showToast(problem(e).text, "error");
-    }
-  }
 </script>
 
 <Modal onclose={close} width={500}>
@@ -52,7 +46,7 @@
   {:else if !game.targets.length}
     <p class="muted small">{t("No se ha encontrado qué programa abrir. Mira en su carpeta: puede traer instrucciones.")}</p>
   {/if}
-  <button class="btn text folder" onclick={folder}><Icon name="external" size={18} />{t("Abrir su carpeta")}</button>
+  <button class="btn text folder" onclick={() => openFolder(game)}><Icon name="folder" size={18} />{t("Abrir su carpeta")}</button>
   {#if error}<p class="bad">{error}</p>{/if}
   <div class="buttons">
     <button class="btn text" onclick={close}>{t("Cancelar")}</button>

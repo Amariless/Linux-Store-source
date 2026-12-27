@@ -1047,6 +1047,16 @@ pub async fn launch_local(desktop_id: String) -> Result<(), String> {
     .await
 }
 
+/// Abre la carpeta en la que está el programa de una de tus apps.
+#[tauri::command]
+pub async fn open_local_folder(desktop_id: String) -> Result<(), String> {
+    blocking(move || {
+        let dir = crate::local::folder(&desktop_id).ok_or_else(|| tr!("Esa app ya no está en tu carpeta de lanzadores."))?;
+        crate::launch::open_folder(&dir)
+    })
+    .await
+}
+
 /// Actualizaciones de una fuente (ver `list_installed`).
 #[tauri::command]
 pub async fn list_updates(state: St<'_>, source: String) -> Result<UpdatesReport, String> {

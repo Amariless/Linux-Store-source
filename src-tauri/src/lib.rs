@@ -325,6 +325,7 @@ pub fn run() {
             commands::list_installed,
             commands::list_local_apps,
             commands::launch_local,
+            commands::open_local_folder,
             commands::local_removal_plan,
             commands::pick_appimage,
             commands::inspect_appimage,

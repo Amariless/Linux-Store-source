@@ -14,6 +14,9 @@ export async function play(g: { id: number; title: string }) {
   itch.loadGames();
 }
 
+/** Abre la carpeta de un juego en el gestor de archivos. */
+export const openFolder = (g: { id: number }) => itchApi.folder(g.id).catch((e) => store.showToast(problem(e).text, "error"));
+
 /** Avisa una vez, cuando el elemento está a punto de verse. */
 const calls = new WeakMap<Element, () => void>();
 const eye = new IntersectionObserver(

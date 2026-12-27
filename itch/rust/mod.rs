@@ -825,13 +825,7 @@ pub async fn itch_folder(game: i64) -> R<()> {
 }
 
 pub fn show_folder(p: &std::path::Path) -> R<()> {
-    let bin = crate::exec::system_bin("xdg-open").ok_or_else(|| tr!("No se encontró xdg-open para abrir el navegador."))?;
-    let mut c = std::process::Command::new(bin);
-    c.arg(p);
-    crate::launch::without_appimage(&mut c);
-    let mut child = c.spawn().map_err(|e| e.to_string())?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    Ok(crate::launch::open_folder(p)?)
 }
 
 fn remove(emit: Emit, done: impl FnOnce() + Send + 'static, game: i64, data: bool) -> R<u64> {

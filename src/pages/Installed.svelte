@@ -81,6 +81,7 @@
       store.showToast(String(e), "error");
     }
   }
+  const openFolder = (a: LocalApp) => api.openLocalFolder(a.desktop_id).catch((e) => store.showToast(String(e), "error"));
   /** Apartados plegados (se recuerda entre sesiones). */
   let folded = $state<Record<string, boolean>>(JSON.parse(localStorage.getItem("installed-folded") ?? '{"old":true}'));
   $effect(() => localStorage.setItem("installed-folded", JSON.stringify(folded)));
@@ -224,6 +225,7 @@
                 <span class="muted small size">{a.size ? bytes(a.size) : ""}</span>
               </div>
               <button class="btn small tonal" title={t("Abrir {name}", { name: a.name })} onclick={() => openLocal(a)}><Icon name="external" size={16} />{t("Abrir")}</button>
+              <button class="icon-btn folder" title={t("Abrir la carpeta de {name}", { name: a.name })} aria-label={t("Abrir la carpeta de {name}", { name: a.name })} onclick={() => openFolder(a)}><Icon name="folder" size={18} /></button>
               {#if a.kind === "appimage"}
                 <button class="icon-btn remove" title={t("Eliminar {name}", { name: a.name })} aria-label={t("Eliminar {name}", { name: a.name })} onclick={() => (removing = a)}><Icon name="trash" size={18} /></button>
               {:else}
@@ -483,6 +485,7 @@
     color: var(--on-primary-container);
   }
   /* Discreto hasta que se apunta: no compite con «Abrir». */
+  .folder,
   .remove {
     width: 34px;
     height: 34px;

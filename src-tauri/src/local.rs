@@ -114,6 +114,16 @@ pub fn target(desktop_id: &str) -> Option<crate::launch::Target> {
     scan().into_iter().find(|a| a.desktop_id == desktop_id).map(|a| crate::launch::Target::Desktop(apps_dir().join(a.desktop_id)))
 }
 
+/// Carpeta en la que está el programa de una de tus apps. Si el lanzador apunta
+/// a un enlace, la del archivo de verdad.
+pub fn folder(desktop_id: &str) -> Option<PathBuf> {
+    scan().into_iter().find(|a| a.desktop_id == desktop_id).and_then(|a| folder_of(Path::new(&a.path)))
+}
+
+fn folder_of(program: &Path) -> Option<PathBuf> {
+    program.canonicalize().ok()?.parent().map(Path::to_path_buf)
+}
+
 // ---------- Eliminar un AppImage con lo suyo ----------
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -522,6 +532,20 @@ mod tests {
         assert!(classify(&d("/usr/bin/gimp %U"), &dir).is_none(), "del sistema");
         assert!(classify(&d(&format!("{}/Apps/no-existe", dir.display())), &dir).is_none(), "ya no está");
         assert!(classify(&d("/tmp/.mount_x/AppRun"), &dir).is_none(), "fuera de tu carpeta");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn carpeta_del_programa() {
+        let dir = std::env::temp_dir().join(format!("ls-carpeta-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Mis apps/Tool")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let prog = dir.join("Mis apps/Tool/Tool.AppImage");
+        std::fs::write(&prog, b"1234").unwrap();
+        std::os::unix::fs::symlink(&prog, dir.join("tool")).unwrap();
+        assert_eq!(folder_of(&prog), Some(dir.join("Mis apps/Tool")));
+        assert_eq!(folder_of(&dir.join("tool")), Some(dir.join("Mis apps/Tool")), "la del archivo, no la del enlace");
+        assert_eq!(folder_of(&dir.join("no-existe")), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

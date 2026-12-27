@@ -579,6 +579,7 @@ export const api = {
   canLaunch: (source: SourceKind, id: string) => invoke<boolean>("can_launch", { source, id }),
   localApps: () => invoke<LocalApp[]>("list_local_apps"),
   launchLocal: (desktopId: string) => invoke<void>("launch_local", { desktopId }),
+  openLocalFolder: (desktopId: string) => invoke<void>("open_local_folder", { desktopId }),
   pickAppImage: () => invoke<string | null>("pick_appimage"),
   inspectAppImage: (path: string) => invoke<AppImageInfo>("inspect_appimage", { path }),
   installAppImage: (path: string, sha256: string, replace: boolean) => invoke<string>("install_appimage", { path, sha256, replace }),

@@ -2,10 +2,11 @@
 """Prueba en la app de verdad lo que es común a todas las tiendas: la lista de
 deseados (con cada tienda, sin conexión y tras cerrar la app), ampliar la
 portada, que los filtros se recuerden y que la barra de arriba quepa con todas
-las tiendas en los idiomas largos, y que la cola no repita actualizaciones. Pantalla invisible, carpeta personal de prueba
+las tiendas en los idiomas largos, que la cola no repita actualizaciones y que se abra la
+carpeta de tus programas. Pantalla invisible, carpeta personal de prueba
 y un itch.io, un CurseForge y un flatpak de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados|cola]]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados|cola|programas]]
 """
 import json
 import os
@@ -15,7 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from pasos import ROOT, Lab, Steps, fake_flatpak, fake_itch, keep_pictures  # noqa: E402
+from pasos import ROOT, Lab, Steps, fake_browser, fake_flatpak, fake_itch, keep_pictures  # noqa: E402
 
 lab = Lab(False)
 lab.new_home()
@@ -362,9 +363,42 @@ def updates():
         s.open()
 
 
+def programs():
+    """«Tus apps»: el botón abre la carpeta del programa, también con espacios y
+    cuando el lanzador apunta a un enlace."""
+    opened = fake_browser(lab)
+    place = home / "Mis apps/Herramienta"
+    place.mkdir(parents=True)
+    for n in ("Herramienta.AppImage", "suelto"):
+        (place / n).write_bytes(b"1234")
+    (home / "bin").mkdir()
+    (home / "bin/enlazado").symlink_to(place / "suelto")
+    apps = home / ".local/share/applications"
+    for i, name, prog in (("a", "Herramienta", place / "Herramienta.AppImage"), ("b", "Enlazado", home / "bin/enlazado")):
+        (apps / f"{i}.desktop").write_text(f'[Desktop Entry]\nType=Application\nName={name}\nExec="{prog}" %U\n')
+    s.close()
+    s.open()
+    log = home / "abierto.txt"
+    s.click("Instaladas", ".tabs")
+    s.see("Enlazado")
+    s.shot("programas")
+    for name in ("Herramienta", "Enlazado"):
+        log.write_text("")
+        s.click(f"Abrir la carpeta de {name}", ".view.active")
+        opened(str(place))
+        assert log.read_text().strip() in (str(place), place.as_uri()), log.read_text()
+    # Se borra con la lista a la vista: se dice, no se abre otra cosa.
+    log.write_text("")
+    (place / "Herramienta.AppImage").unlink()
+    s.click("Abrir la carpeta de Herramienta", ".view.active")
+    s.see("Esa app ya no está en tu carpeta de lanzadores.")
+    assert not log.read_text(), log.read_text()
+    print("bien: carpeta de tus programas")
+
+
 cf = None
 CF_LOGO = "https://media.forgecdn.net/prueba/mod.png"
-PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes, "cola": updates}
+PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes, "cola": updates, "programas": programs}
 keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600), CF_LOGO: (400, 400)})
 try:
     s.open()

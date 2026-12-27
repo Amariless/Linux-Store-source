@@ -4,7 +4,7 @@
   import { store } from "../../src/lib/store.svelte";
   import AppIcon from "../../src/components/AppIcon.svelte";
   import Icon from "../../src/components/Icon.svelte";
-  import { play } from "./actions";
+  import { openFolder, play } from "./actions";
   import { itch, type Game } from "./itch.svelte";
 
   /** Los juegos instalados, en la pestaña Instaladas. */
@@ -36,6 +36,7 @@
         <span class="muted small" role="status">{Math.round((job.progress ?? 0) * 100)} %</span>
       {:else}
         {#if g.targets.length}<button class="btn small tonal" title={t("Abrir {name}", { name: g.title })} onclick={() => play(g)}><Icon name="external" size={16} />{t("Abrir")}</button>{/if}
+        <button class="icon-btn" title={t("Abrir la carpeta de {name}", { name: g.title })} aria-label={t("Abrir la carpeta de {name}", { name: g.title })} onclick={() => openFolder(g)}><Icon name="folder" size={18} /></button>
         <button class="icon-btn" title={t("Opciones de {name}", { name: g.title })} aria-label={t("Opciones de {name}", { name: g.title })} onclick={() => (itch.options = g)}><Icon name="cog" size={18} /></button>
         <button class="icon-btn remove" title={t("Desinstalar {name}", { name: g.title })} aria-label={t("Desinstalar {name}", { name: g.title })} onclick={() => (itch.removing = g)}><Icon name="trash" size={18} /></button>
       {/if}

@@ -5,7 +5,7 @@
 
 use crate::keep::Hold;
 use crate::exec::{system_bin, valid_flatpak_id};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -141,6 +141,17 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
     let mut c = Command::new(system_bin("xdg-open").ok_or_else(|| tr!("No se encontró xdg-open para abrir el navegador."))?);
     c.arg(url);
+    spawn(c)
+}
+
+/// Abre una carpeta en el gestor de archivos del usuario.
+pub fn open_folder(dir: &Path) -> Result<(), String> {
+    // Una ruta relativa podría pasar por una opción o una dirección.
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(tr!("Ya no existe: {path}", path = dir.display()));
+    }
+    let mut c = Command::new(system_bin("xdg-open").ok_or_else(|| tr!("No se encontró xdg-open para abrir el navegador."))?);
+    c.arg(dir);
     spawn(c)
 }
 

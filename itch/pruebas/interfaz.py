@@ -436,6 +436,8 @@ try:
     click("Instaladas", ".tabs")
     see("Juegos de itch.io")
     shot("instaladas")
+    click("Abrir la carpeta de Juego Gratis", ".view.active")
+    opened(json.loads((home / ".local/share/linux-store/itch/juegos.json").read_text())[0]["folder"])
 
     control("actualizar")
     time.sleep(6)
