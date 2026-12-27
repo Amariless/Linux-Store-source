@@ -374,7 +374,6 @@
  "No se pudo abrir la app: {e}": "アプリを開けませんでした：{e}",
  "No se pudo abrir el índice: {e}": "インデックスを開けませんでした：{e}",
  "falta la ventana main": "main ウィンドウがありません",
- "Solo se pueden eliminar AppImages: un programa suelto puede depender de otros archivos de su carpeta.": "削除できるのは AppImage だけです：単体のプログラムはフォルダー内の他のファイルに依存している可能性があります。",
  "Con 1 elemento más": "ほか 1 項目",
  "Con {n} elementos más": "ほか {n} 項目",
  "Otro programa se llama igual: puede ser suyo": "別のプログラムが同じ名前です：そちらのものかもしれません",
@@ -1289,5 +1288,9 @@
  "Seguir aquí": "ここに残る",
  "Cerrar al terminar": "完了後に閉じる",
  "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store で予期しないエラーが発生しました。「インストール済み」で結果を確認してください。",
- "No se encuentra la carpeta de esta app.": "このアプリのフォルダーが見つかりません。"
+ "No se encuentra la carpeta de esta app.": "このアプリのフォルダーが見つかりません。",
+ "Sigue en {store}: allí se elimina.": "続きは {store} で行います。そちらで削除してください。",
+ "Steam y Epic Games": "Steam と Epic Games",
+ "Se abren, se actualizan y se desinstalan con su propia tienda.": "起動、更新、アンインストールはそれぞれのストアで行います。",
+ "No se sabe qué archivos son de {a}: elimínala desde su carpeta.": "{a} のファイルを特定できません。フォルダーから削除してください。"
 }

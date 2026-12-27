@@ -2,7 +2,7 @@
 //! Sirve para reconocer apps instaladas que no traen AppStream: paquetes de
 //! repos de terceros (`brave-bin` en CachyOS) o del AUR (`osu-lazer-bin`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesktopApp {
@@ -92,6 +92,18 @@ pub fn icon_path(icon: &str) -> Option<String> {
         }
     }
     ["svg", "png"].iter().map(|ext| format!("/usr/share/pixmaps/{icon}.{ext}")).find(|p| Path::new(p).is_file())
+}
+
+/// Icono que deja una app de Flatpak al instalarse.
+pub fn flatpak_icon(id: &str) -> Option<String> {
+    if id.is_empty() || id.contains('/') || id.starts_with('.') {
+        return None;
+    }
+    [PathBuf::from("/var/lib/flatpak"), crate::paths::data_home().join("flatpak")].iter().find_map(|b| {
+        ["scalable", "512x512", "256x256", "128x128", "64x64"].iter().find_map(|s| {
+            ["svg", "png"].iter().map(|e| b.join("exports/share/icons/hicolor").join(s).join("apps").join(format!("{id}.{e}"))).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+        })
+    })
 }
 
 #[cfg(test)]

@@ -374,7 +374,6 @@
  "No se pudo abrir la app: {e}": "Uygulama açılamadı: {e}",
  "No se pudo abrir el índice: {e}": "Dizin açılamadı: {e}",
  "falta la ventana main": "main penceresi yok",
- "Solo se pueden eliminar AppImages: un programa suelto puede depender de otros archivos de su carpeta.": "Yalnızca AppImage'lar silinebilir: tek başına bir program klasöründeki başka dosyalara bağlı olabilir.",
  "Con 1 elemento más": "1 öğe daha ile",
  "Con {n} elementos más": "{n} öğe daha ile",
  "Otro programa se llama igual: puede ser suyo": "Başka bir program aynı ada sahip: ona ait olabilir",
@@ -1289,5 +1288,9 @@
  "Seguir aquí": "Burada kal",
  "Cerrar al terminar": "Bitince kapat",
  "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store'da beklenmeyen bir hata oluştu. Sonucu Kurulu bölümünden kontrol edin.",
- "No se encuentra la carpeta de esta app.": "Bu uygulamanın klasörü bulunamadı."
+ "No se encuentra la carpeta de esta app.": "Bu uygulamanın klasörü bulunamadı.",
+ "Sigue en {store}: allí se elimina.": "{store} içinde devam eder: oradan kaldırılır.",
+ "Steam y Epic Games": "Steam ve Epic Games",
+ "Se abren, se actualizan y se desinstalan con su propia tienda.": "Kendi mağazaları üzerinden açılır, güncellenir ve kaldırılırlar.",
+ "No se sabe qué archivos son de {a}: elimínala desde su carpeta.": "Hangi dosyaların {a} uygulamasına ait olduğu bilinmiyor: klasöründen silin."
 }

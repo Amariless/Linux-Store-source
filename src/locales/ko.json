@@ -374,7 +374,6 @@
  "No se pudo abrir la app: {e}": "앱을 열지 못했습니다: {e}",
  "No se pudo abrir el índice: {e}": "색인을 열지 못했습니다: {e}",
  "falta la ventana main": "main 창이 없습니다",
- "Solo se pueden eliminar AppImages: un programa suelto puede depender de otros archivos de su carpeta.": "AppImage만 삭제할 수 있습니다: 단독 프로그램은 폴더의 다른 파일에 의존할 수 있습니다.",
  "Con 1 elemento más": "항목 1개 더",
  "Con {n} elementos más": "항목 {n}개 더",
  "Otro programa se llama igual: puede ser suyo": "다른 프로그램의 이름이 같습니다: 그 프로그램의 것일 수 있습니다",
@@ -1289,5 +1288,9 @@
  "Seguir aquí": "여기에 있기",
  "Cerrar al terminar": "끝나면 닫기",
  "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store에서 예기치 않은 오류가 발생했습니다. ‘설치됨’에서 결과를 확인하세요.",
- "No se encuentra la carpeta de esta app.": "이 앱의 폴더를 찾을 수 없습니다."
+ "No se encuentra la carpeta de esta app.": "이 앱의 폴더를 찾을 수 없습니다.",
+ "Sigue en {store}: allí se elimina.": "{store}에서 계속됩니다. 그곳에서 삭제하세요.",
+ "Steam y Epic Games": "Steam 및 Epic Games",
+ "Se abren, se actualizan y se desinstalan con su propia tienda.": "각 스토어에서 실행, 업데이트, 제거됩니다.",
+ "No se sabe qué archivos son de {a}: elimínala desde su carpeta.": "{a}에 속한 파일을 알 수 없습니다. 해당 폴더에서 삭제하세요."
 }

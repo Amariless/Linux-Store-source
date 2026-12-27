@@ -297,6 +297,18 @@ export interface LocalApp {
   size: number | null;
   /** Necesita FUSE 2 para abrirse y no está instalado. */
   needs_fuse2: boolean;
+  /** Se sabe qué archivos son suyos: se puede eliminar. */
+  removable: boolean;
+}
+
+/** Algo instalado con Steam o con Epic Games. */
+export interface PcGame {
+  store: "steam" | "epic";
+  id: string;
+  name: string;
+  size: number;
+  icon: string | null;
+  folder: string;
 }
 
 /** Lanzador que apunta a un AppImage que ya no existe. */
@@ -579,6 +591,9 @@ export const api = {
   openAppFolder: (source: SourceKind, id: string, scope: Scope | null) => invoke<void>("open_app_folder", { source, id, scope }),
   canLaunch: (source: SourceKind, id: string) => invoke<boolean>("can_launch", { source, id }),
   localApps: () => invoke<LocalApp[]>("list_local_apps"),
+  pcGames: () => invoke<PcGame[]>("list_pc_games"),
+  askPcGame: (g: PcGame, uninstall = false) => invoke<void>("ask_pc_game", { store: g.store, id: g.id, uninstall }),
+  openPcGameFolder: (g: PcGame) => invoke<void>("open_pc_game_folder", { store: g.store, id: g.id }),
   launchLocal: (desktopId: string) => invoke<void>("launch_local", { desktopId }),
   openLocalFolder: (desktopId: string) => invoke<void>("open_local_folder", { desktopId }),
   pickAppImage: () => invoke<string | null>("pick_appimage"),

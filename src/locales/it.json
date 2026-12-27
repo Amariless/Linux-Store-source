@@ -374,7 +374,6 @@
  "No se pudo abrir la app: {e}": "Impossibile aprire l'app: {e}",
  "No se pudo abrir el índice: {e}": "Impossibile aprire l'indice: {e}",
  "falta la ventana main": "manca la finestra main",
- "Solo se pueden eliminar AppImages: un programa suelto puede depender de otros archivos de su carpeta.": "Si possono eliminare solo le AppImage: un programma singolo può dipendere da altri file della sua cartella.",
  "Con 1 elemento más": "Con 1 elemento in più",
  "Con {n} elementos más": "Con {n} elementi in più",
  "Otro programa se llama igual: puede ser suyo": "Un altro programma ha lo stesso nome: potrebbe essere suo",
@@ -1289,5 +1288,9 @@
  "Seguir aquí": "Resta qui",
  "Cerrar al terminar": "Chiudi alla fine",
  "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Si è verificato un errore imprevisto in Linux Store. Controlla in Installate com'è andata a finire.",
- "No se encuentra la carpeta de esta app.": "La cartella di questa app non è stata trovata."
+ "No se encuentra la carpeta de esta app.": "La cartella di questa app non è stata trovata.",
+ "Sigue en {store}: allí se elimina.": "Continua in {store}: si elimina da lì.",
+ "Steam y Epic Games": "Steam ed Epic Games",
+ "Se abren, se actualizan y se desinstalan con su propia tienda.": "Si aprono, si aggiornano e si disinstallano dal loro negozio.",
+ "No se sabe qué archivos son de {a}: elimínala desde su carpeta.": "Non è chiaro quali file appartengano a {a}: eliminala dalla sua cartella."
 }

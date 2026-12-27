@@ -94,7 +94,7 @@
     {/if}
     <div class="group">
       {#each program as i (i.path)}
-        {@render row(i, i.kind === "folder" ? t("Su carpeta") : t("El AppImage"))}
+        {@render row(i, i.kind === "folder" ? t("Su carpeta") : (i.path.toLowerCase().endsWith(".appimage") ? t("El AppImage") : t("Programa")))}
       {/each}
       {#if launchers.length || icons.length}
         <div class="item fixed">

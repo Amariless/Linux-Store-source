@@ -1,7 +1,7 @@
 //! Tus propias apps: lanzadores de `~/.local/share/applications` que no
 //! vienen de ningún gestor de paquetes (AppImages, programas que compilas o
-//! descargas a tu carpeta). Se listan y se abren; los AppImage también se
-//! pueden eliminar. La tienda nunca los cambia por su cuenta.
+//! descargas a tu carpeta). Se listan, se abren y, si se sabe qué archivos
+//! son suyos, se pueden eliminar. La tienda nunca los cambia por su cuenta.
 
 use crate::desktop::DesktopApp;
 use serde::Serialize;
@@ -22,6 +22,8 @@ pub struct LocalApp {
     pub size: Option<u64>,
     /// AppImage que necesita FUSE 2 para abrirse y el sistema no lo tiene.
     pub needs_fuse2: bool,
+    /// Se sabe qué archivos son suyos: la tienda puede eliminarla.
+    pub removable: bool,
 }
 
 fn apps_dir() -> PathBuf {
@@ -68,7 +70,7 @@ pub(crate) fn exec_words(exec: &str) -> Vec<String> {
 pub fn classify(d: &DesktopApp, home: &Path) -> Option<LocalApp> {
     let prog = exec_program(d.exec.as_deref()?)?;
     let p = Path::new(&prog);
-    if !p.is_absolute() || !p.starts_with(home) || p.starts_with(home.join(".local/share/flatpak")) || !p.is_file() {
+    if !p.is_absolute() || !p.starts_with(home) || p.starts_with(home.join(".local/share/flatpak")) || in_steam(p) || !p.is_file() {
         return None;
     }
     let appimage = prog.to_ascii_lowercase().ends_with(".appimage");
@@ -80,8 +82,72 @@ pub fn classify(d: &DesktopApp, home: &Path) -> Option<LocalApp> {
         size: if appimage { std::fs::metadata(p).ok().map(|m| m.len()) } else { None },
         kind: if appimage { "appimage" } else { "program" },
         needs_fuse2: appimage && crate::appimage::fuse2_missing(p),
+        removable: appimage || owned(p, home, &data_names(&[], std::slice::from_ref(&d.id), &d.name)).is_some(),
         path: prog,
     })
+}
+
+/// Lo que está en una biblioteca de Steam lo lleva Steam (ver `pcgames`).
+fn in_steam(p: &Path) -> bool {
+    p.to_string_lossy().contains("/steamapps/common/")
+}
+
+/// Carpetas donde cada programa tiene la suya: lo que cuelga de ellas es de
+/// un solo programa.
+const PROGRAM_DIRS: &[&str] = &[".local/opt", "opt", "Applications", "Aplicaciones", "Programas", "Documentos/Programas"];
+
+/// Lo que es de un programa suelto: su carpeta, o su archivo con la carpeta
+/// que abre si es un guion. None si no está claro: entonces no se ofrece
+/// eliminarlo.
+#[derive(Debug, PartialEq)]
+struct Owned {
+    /// El programa entero está aquí dentro.
+    home: Option<PathBuf>,
+    /// Carpetas a las que lleva el guion; puede haber datos tuyos en ellas.
+    behind: Vec<PathBuf>,
+}
+
+fn own_folder(p: &Path, home: &Path, names: &[(String, bool)]) -> Option<PathBuf> {
+    let tops: Vec<PathBuf> = PROGRAM_DIRS.iter().map(|d| home.join(d)).collect();
+    let shared = |d: &Path| tops.iter().any(|t| t.starts_with(d)) || home.starts_with(d);
+    p.ancestors()
+        .skip(1)
+        .take_while(|d| !shared(d))
+        .find(|d| {
+            let n = d.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // En ~/.local/share y compañía solo vale la carpeta con su nombre.
+            d.parent().is_some_and(|up| tops.iter().any(|t| t == up) || ((up == home.join(".local/share") || up == home.join(".local/lib")) && names.iter().any(|(x, _)| x.eq_ignore_ascii_case(n))))
+        })
+        .map(Path::to_path_buf)
+}
+
+fn owned(p: &Path, home: &Path, names: &[(String, bool)]) -> Option<Owned> {
+    if let Some(d) = own_folder(p, home, names) {
+        return Some(Owned { home: Some(d), behind: vec![] });
+    }
+    // Un archivo suelto solo donde se dejan los programas sueltos.
+    let dir = p.parent()?;
+    if ![".local/bin", "bin"].iter().chain(PROGRAM_DIRS).any(|d| dir == home.join(d)) {
+        return None;
+    }
+    let mut behind: Vec<PathBuf> = vec![];
+    if std::fs::metadata(p).ok()?.len() < 64 * 1024 {
+        let text = std::fs::read(p).ok().and_then(|b| String::from_utf8(b).ok()).filter(|t| t.starts_with("#!")).unwrap_or_default();
+        let start = format!("{}/", home.display());
+        for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            let line = line.replace("$HOME/", &start).replace("${HOME}/", &start);
+            for part in line.split(['"', '\'', '=', ';']).flat_map(|x| if x.starts_with(&start) { vec![x] } else { x.split_whitespace().collect() }) {
+                let f = Path::new(part);
+                if f.starts_with(home) && f.exists() && !part.contains("/../") {
+                    // La propia carpeta («ROOT=…/emojify») o algo de dentro.
+                    if let Some(d) = own_folder(&f.join("x"), home, names).filter(|d| !behind.contains(d)) {
+                        behind.push(d);
+                    }
+                }
+            }
+        }
+    }
+    Some(Owned { home: None, behind })
 }
 
 /// Icono: del tema (sistema o usuario) o un archivo de imagen por ruta.
@@ -255,9 +321,9 @@ fn is_command(name: &str, home: &Path) -> bool {
 }
 
 /// Procesos tuyos que ejecutan ese archivo.
-fn is_running(prog: &Path) -> bool {
+fn is_running(prog: &Path, folders: &[PathBuf]) -> bool {
     std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
-        e.file_name().to_str().is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit())) && std::fs::read_link(e.path().join("exe")).is_ok_and(|x| x == prog)
+        e.file_name().to_str().is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit())) && std::fs::read_link(e.path().join("exe")).is_ok_and(|x| x == prog || folders.iter().any(|d| x.starts_with(d)))
     })
 }
 
@@ -343,13 +409,13 @@ pub fn removal_plan(desktop_id: &str) -> Result<RemovalPlan, String> {
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/")).ok_or_else(|| tr!("No se encuentra tu carpeta personal."))?;
     let all = scan();
     // Una app que está, o los restos de una cuyo AppImage ya no existe.
-    let (prog, app_name, exists) = if let Some(app) = all.iter().find(|a| a.desktop_id == desktop_id) {
-        if app.kind != "appimage" {
-            return Err(tr!("Solo se pueden eliminar AppImages: un programa suelto puede depender de otros archivos de su carpeta."));
+    let (prog, app_name, exists, program) = if let Some(app) = all.iter().find(|a| a.desktop_id == desktop_id) {
+        if !app.removable {
+            return Err(tr!("No se sabe qué archivos son de {a}: elimínala desde su carpeta.", a = app.name));
         }
-        (PathBuf::from(&app.path), app.name.clone(), true)
+        (PathBuf::from(&app.path), app.name.clone(), true, app.kind != "appimage")
     } else if let Some(o) = orphans().into_iter().find(|o| o.desktop_id == desktop_id) {
-        (PathBuf::from(&o.missing), o.name, false)
+        (PathBuf::from(&o.missing), o.name, false, false)
     } else {
         return Err(tr!("Esa app ya no está en tu carpeta de lanzadores."));
     };
@@ -404,6 +470,16 @@ pub fn removal_plan(desktop_id: &str) -> Result<RemovalPlan, String> {
         let note = (extra > 0).then(|| if extra == 1 { tr!("Con 1 elemento más") } else { tr!("Con {n} elementos más", n = extra) });
         push(&mut items, d, "folder", false, true, note);
     }
+    // De un programa suelto, su carpeta entera (es el programa) o las que abre.
+    let own = program.then(|| owned(&prog, &home, &names)).flatten().unwrap_or(Owned { home: None, behind: vec![] });
+    if let Some(d) = &own.home {
+        items.retain(|i| Path::new(&i.path) != d);
+        push(&mut items, d, "folder", true, true, None);
+    }
+    for d in &own.behind {
+        push(&mut items, d, "folder", false, true, Some(tr!("Puede contener lo que creaste con la app")));
+    }
+    let own_dirs: Vec<PathBuf> = own.home.iter().chain(&own.behind).cloned().collect();
 
     // Iconos que no usa ningún otro lanzador. Solo en hicolor, donde los
     // dejan las apps: los temas de iconos (Papirus…) no se tocan.
@@ -411,7 +487,7 @@ pub fn removal_plan(desktop_id: &str) -> Result<RemovalPlan, String> {
     for icon in keys.iter().filter_map(|k| k.get("Icon")).filter(|i| !others_icons.contains(*i)) {
         if icon.starts_with('/') {
             let p = Path::new(icon);
-            if p.is_file() && !folder.is_some_and(|d| p.starts_with(d)) {
+            if p.is_file() && !folder.is_some_and(|d| p.starts_with(d)) && !own_dirs.iter().any(|d| p.starts_with(d)) {
                 push(&mut items, p, "icon", true, true, None);
             }
             continue;
@@ -464,7 +540,7 @@ pub fn removal_plan(desktop_id: &str) -> Result<RemovalPlan, String> {
             push(&mut items, &e.path(), area, false, *strong && !shared && !yours, note);
         }
     }
-    Ok(RemovalPlan { name: app_name, items, running: exists && is_running(&prog) })
+    Ok(RemovalPlan { name: app_name, items, running: exists && is_running(&prog, &own_dirs) })
 }
 
 /// Elimina (a la papelera) lo obligatorio y lo que se haya marcado del plan.
@@ -535,6 +611,42 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn que_es_de_un_programa_suelto() {
+        let h = std::env::temp_dir().join(format!("ls-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        let put = |p: &str, t: &str| {
+            let f = h.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, t).unwrap();
+            f
+        };
+        let n = |id: &str, name: &str| data_names(&[], &[format!("{id}.desktop")], name);
+        // Con su carpeta, por hondo que esté el programa.
+        let ue = put(".local/opt/unreal-engine-5.2/Engine/Binaries/Linux/UnrealEditor", "x");
+        assert_eq!(owned(&ue, &h, &n("unreal-engine-5.2", "Unreal Engine 5.2")).unwrap().home, Some(h.join(".local/opt/unreal-engine-5.2")));
+        // Guiones: la carpeta que abren, no lo demás que nombran.
+        put(".local/share/atelier/Atelier.AppImage", "x");
+        put(".local/share/otra/cosa", "x");
+        let s = put(".local/bin/atelier", &format!("#!/bin/sh\n# {0}/.local/share/otra/cosa\nexec \"{0}/.local/share/atelier/Atelier.AppImage\" \"$@\" {0}/.local/share/otra/cosa\n", h.display()));
+        assert_eq!(owned(&s, &h, &n("atelier", "Atelier")), Some(Owned { home: None, behind: vec![h.join(".local/share/atelier")] }));
+        put(".local/share/emojify/app/x", "x");
+        let s = put(".local/bin/emojify", "#!/bin/sh\nROOT=\"$HOME/.local/share/emojify\"\n");
+        assert_eq!(owned(&s, &h, &n("emojify", "Emojify")).unwrap().behind, [h.join(".local/share/emojify")]);
+        let s = put(".local/bin/crt-fish", &format!("#!/bin/bash\nexec {}/.local/opt/crt/cool-retro-term \"$@\"\n", h.display()));
+        put(".local/opt/crt/cool-retro-term", "x");
+        assert_eq!(owned(&s, &h, &n("cool-retro-term", "Terminal CRT")).unwrap().behind, [h.join(".local/opt/crt")]);
+        // Un binario suelto es solo él; en una carpeta cualquiera no se ofrece.
+        assert_eq!(owned(&put(".local/bin/waypoint", "ELF"), &h, &n("waypoint", "Waypoint")), Some(Owned { home: None, behind: vec![] }));
+        assert_eq!(owned(&put("Proyectos/app/target/release/app", "x"), &h, &n("app", "App")), None);
+        assert_eq!(owned(&put("Unity/Hub/Editor/6000/Editor/unity", "x"), &h, &n("unity", "Unity")), None);
+        // Lo de Steam no sale aquí.
+        let b = put(".local/share/Steam/steamapps/common/Blender/blender", "x");
+        let d = DesktopApp { id: "Blender.desktop".into(), name: "Blender".into(), comment: String::new(), icon: None, exec: Some(b.display().to_string()) };
+        assert!(classify(&d, &h).is_none());
+        std::fs::remove_dir_all(h).unwrap();
+    }
+
     /// Con el AppImage en otro disco no hay papelera: su lanzador se queda.
     #[test]
     fn sin_quitar_el_programa_no_se_toca_lo_demas() {
@@ -571,7 +683,7 @@ mod tests {
     #[test]
     #[ignore]
     fn plan_real() {
-        for a in scan().into_iter().filter(|a| a.kind == "appimage") {
+        for a in scan().into_iter().filter(|a| a.removable) {
             let p = removal_plan(&a.desktop_id).unwrap();
             println!("== {} (abierta: {})", p.name, p.running);
             for i in p.items {

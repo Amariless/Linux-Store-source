@@ -6,7 +6,7 @@ las tiendas en los idiomas largos, que la cola no repita actualizaciones y que s
 carpeta de tus programas. Pantalla invisible, carpeta personal de prueba
 y un itch.io, un CurseForge y un flatpak de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados|cola|programas]]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados|cola|programas|juegos]]
 """
 import json
 import os
@@ -386,9 +386,10 @@ def programs():
     place.mkdir(parents=True)
     for n in ("Herramienta.AppImage", "suelto"):
         (place / n).write_bytes(b"1234")
-    (home / "bin").mkdir()
+    (home / "bin").mkdir(exist_ok=True)
     (home / "bin/enlazado").symlink_to(place / "suelto")
     apps = home / ".local/share/applications"
+    apps.mkdir(parents=True, exist_ok=True)
     for i, name, prog in (("a", "Herramienta", place / "Herramienta.AppImage"), ("b", "Enlazado", home / "bin/enlazado")):
         (apps / f"{i}.desktop").write_text(f'[Desktop Entry]\nType=Application\nName={name}\nExec="{prog}" %U\n')
     s.close()
@@ -434,9 +435,44 @@ def programs():
     print("bien: carpeta de tus programas")
 
 
+def steam_and_removal():
+    """Lo de Steam sale en su apartado, y un programa suelto se elimina con su
+    carpeta. No se pulsa «Abrir» en los juegos: abriría el Steam de verdad."""
+    steam = home / ".local/share/Steam/steamapps"
+    for i, name in (("4000000001", "Juego de prueba"), ("4000000002", "Proton Experimental")):
+        (steam / "common" / name).mkdir(parents=True)
+        (steam / f"appmanifest_{i}.acf").write_text(f'"AppState"\n{{\n\t"appid"\t\t"{i}"\n\t"name"\t\t"{name}"\n\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"{name}"\n\t"SizeOnDisk"\t\t"1048576"\n}}\n')
+    tool = home / ".local/opt/martillo"
+    tool.mkdir(parents=True)
+    (tool / "martillo").write_bytes(b"1234")
+    loose = home / "Proyecto/salida"
+    loose.mkdir(parents=True)
+    (loose / "clavo").write_bytes(b"1234")
+    apps = home / ".local/share/applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    for i, name, prog in (("martillo", "Martillo", tool / "martillo"), ("clavo", "Clavo", loose / "clavo")):
+        (apps / f"{i}.desktop").write_text(f'[Desktop Entry]\nType=Application\nName={name}\nExec="{prog}"\n')
+    s.close()
+    s.open()
+    s.click("Instaladas", ".tabs")
+    s.see("Juego de prueba")
+    assert "Proton Experimental" not in s.text()
+    buttons = lambda: s.js("return [...document.querySelectorAll('.view.active [aria-label]')].map((b) => b.getAttribute('aria-label'));")  # noqa: E731
+    have = buttons()
+    assert "Eliminar Juego de prueba" in have and "Eliminar Martillo" in have and "Eliminar Clavo" not in have, have
+    s.shot("juegos")
+    s.click("Eliminar Martillo", ".view.active")
+    s.see(".local/opt/martillo")
+    s.shot("eliminar-programa")
+    s.js("""const b = [...document.querySelectorAll("dialog button, .modal button, [role=dialog] button")].find((b) => b.classList.contains("danger")); b.click(); return 1;""")
+    lab.wait(lambda: not tool.exists() and not (apps / "martillo.desktop").exists(), "que se elimine el programa")
+    assert (loose / "clavo").exists() and (apps / "clavo.desktop").exists()
+    print("bien: Steam en su apartado y un programa suelto eliminado con su carpeta")
+
+
 cf = None
 CF_LOGO = "https://media.forgecdn.net/prueba/mod.png"
-PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes, "cola": updates, "programas": programs}
+PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes, "cola": updates, "programas": programs, "juegos": steam_and_removal}
 keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600), CF_LOGO: (400, 400)})
 try:
     s.open()

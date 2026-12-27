@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { slide } from "svelte/transition";
   import { t, tn } from "../lib/i18n.svelte";
-  import { api, type InstalledApp, type LocalApp, type Orphan, type SourceKind } from "../lib/api";
+  import { api, type InstalledApp, type LocalApp, type Orphan, type PcGame, type SourceKind } from "../lib/api";
   import { bytes, isFlatpak, SOURCE_SHORT } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import AppIcon from "../components/AppIcon.svelte";
@@ -29,6 +29,8 @@
   );
   let retry = $state(0);
   let local = $state<LocalApp[]>([]);
+  /** Instalado con Steam o con Epic Games. */
+  let pcGames = $state.raw<PcGame[]>([]);
   /** Restos de AppImages que ya no están. */
   let orphans = $state<Orphan[]>([]);
   /** AppImage (o restos) que se va a eliminar: diálogo abierto. */
@@ -52,6 +54,7 @@
       );
     }
     api.localApps().then((l) => (local = l), () => (local = []));
+    api.pcGames().then((l) => (pcGames = l), () => (pcGames = []));
     cf.loadInstalled();
     api.orphans().then((o) => (orphans = o), () => (orphans = []));
   });
@@ -71,12 +74,23 @@
 
   const games = $derived(store.sources.length ? [] : itch.games.filter((g) => match(g.title, g.author)).sort((a, b) => (order === "size" ? b.size - a.size : a.title.localeCompare(b.title))));
 
+  const pc = $derived(store.sources.length ? [] : pcGames.filter((g) => match(g.name, g.store)).sort((a, b) => (order === "size" ? b.size - a.size : 0)));
+
   const mods = $derived(store.sources.length ? [] : cf.installed.filter((i) => match(cf.names[i.project] ?? "", i.path)).sort((a, b) => (order === "size" ? b.size - a.size : 0)));
 
   async function openLocal(a: LocalApp) {
     try {
       await api.launchLocal(a.desktop_id);
       store.showToast(t("Abriendo {name}…", { name: a.name }));
+    } catch (e) {
+      store.showToast(String(e), "error");
+    }
+  }
+  /** Se lo pide a su tienda, que tarda un poco en salir. */
+  async function askGame(g: PcGame, uninstall = false) {
+    try {
+      await api.askPcGame(g, uninstall);
+      store.showToast(uninstall ? t("Sigue en {store}: allí se elimina.", { store: g.store === "steam" ? "Steam" : "Epic Games" }) : t("Abriendo {name}…", { name: g.name }));
     } catch (e) {
       store.showToast(String(e), "error");
     }
@@ -195,7 +209,7 @@
     <div class="list">
       {#each Array(8) as _}<div class="row card"><div class="skeleton" style="width:44px;height:44px;border-radius:12px"></div><div class="skeleton" style="height:14px;width:30%"></div></div>{/each}
     </div>
-  {:else if shown.length === 0 && mine.length === 0 && games.length === 0 && !waiting.length}
+  {:else if shown.length === 0 && mine.length === 0 && games.length === 0 && pc.length === 0 && !waiting.length}
     <div class="empty"><Icon name="grid" /><p>{t("Nada que mostrar con estos filtros.")}</p></div>
   {:else}
     {#if mine.length}
@@ -226,11 +240,41 @@
               </div>
               <button class="btn small tonal" title={t("Abrir {name}", { name: a.name })} onclick={() => openLocal(a)}><Icon name="external" size={16} />{t("Abrir")}</button>
               <button class="icon-btn folder" title={t("Abrir la carpeta de {name}", { name: a.name })} aria-label={t("Abrir la carpeta de {name}", { name: a.name })} onclick={() => openFolder(a)}><Icon name="folder" size={18} /></button>
-              {#if a.kind === "appimage"}
+              {#if a.removable}
                 <button class="icon-btn remove" title={t("Eliminar {name}", { name: a.name })} aria-label={t("Eliminar {name}", { name: a.name })} onclick={() => (removing = a)}><Icon name="trash" size={18} /></button>
               {:else}
                 <span class="remove-gap"></span>
               {/if}
+            </div>
+          {/each}
+        </div>
+        </div>
+        {/if}
+      </section>
+    {/if}
+    {#if pc.length}
+      <section class="mine">
+        {@render fold("pc", t("Steam y Epic Games"), pc.length)}
+        {#if !folded.pc}
+        <div class="fold-body" transition:slide={{ duration: 220 }}>
+        <p class="muted small">{t("Se abren, se actualizan y se desinstalan con su propia tienda.")}</p>
+        <div class="list">
+          {#each pc as g, i (g.store + g.id)}
+            <div class="row card" style="--i:{Math.min(i, 30)}">
+              <div class="main static">
+                <AppIcon src={g.icon} name={g.name} size={44} />
+                <div class="meta">
+                  <div class="name selectable">{g.name}</div>
+                  <div class="muted small selectable" title={g.folder}>{home(g.folder)}</div>
+                </div>
+              </div>
+              <div class="info">
+                <span class="badge local">{g.store === "steam" ? "Steam" : "Epic Games"}</span>
+                <span class="muted small size">{g.size ? bytes(g.size) : ""}</span>
+              </div>
+              <button class="btn small tonal" title={t("Abrir {name}", { name: g.name })} onclick={() => askGame(g)}><Icon name="external" size={16} />{t("Abrir")}</button>
+              <button class="icon-btn folder" title={t("Abrir la carpeta de {name}", { name: g.name })} aria-label={t("Abrir la carpeta de {name}", { name: g.name })} onclick={() => api.openPcGameFolder(g).catch((e) => store.showToast(String(e), "error"))}><Icon name="folder" size={18} /></button>
+              <button class="icon-btn remove" title={t("Eliminar {name}", { name: g.name })} aria-label={t("Eliminar {name}", { name: g.name })} onclick={() => askGame(g, true)}><Icon name="trash" size={18} /></button>
             </div>
           {/each}
         </div>

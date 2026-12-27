@@ -374,7 +374,6 @@
  "No se pudo abrir la app: {e}": "无法打开应用：{e}",
  "No se pudo abrir el índice: {e}": "无法打开索引：{e}",
  "falta la ventana main": "缺少 main 窗口",
- "Solo se pueden eliminar AppImages: un programa suelto puede depender de otros archivos de su carpeta.": "只能删除 AppImage：独立程序可能依赖其文件夹中的其他文件。",
  "Con 1 elemento más": "另有 1 项",
  "Con {n} elementos más": "另有 {n} 项",
  "Otro programa se llama igual: puede ser suyo": "另一个程序同名：可能属于它",
@@ -1289,5 +1288,9 @@
  "Seguir aquí": "留在这里",
  "Cerrar al terminar": "完成后关闭",
  "Ha fallado algo inesperado en Linux Store. Mira en Instaladas cómo ha quedado.": "Linux Store 发生了意外错误。请在“已安装”中查看结果。",
- "No se encuentra la carpeta de esta app.": "未找到此应用的文件夹。"
+ "No se encuentra la carpeta de esta app.": "未找到此应用的文件夹。",
+ "Sigue en {store}: allí se elimina.": "请在 {store} 中继续：在那里卸载。",
+ "Steam y Epic Games": "Steam 和 Epic Games",
+ "Se abren, se actualizan y se desinstalan con su propia tienda.": "通过各自的商店打开、更新和卸载。",
+ "No se sabe qué archivos son de {a}: elimínala desde su carpeta.": "无法确定哪些文件属于 {a}：请从其文件夹中删除。"
 }

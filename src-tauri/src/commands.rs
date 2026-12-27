@@ -894,6 +894,12 @@ pub async fn list_installed(state: St<'_>, source: String) -> Result<Vec<Install
         };
         // Mirar los lanzadores lee el disco: ya sin el índice ocupado.
         for (a, d) in all.iter_mut().zip(desktops) {
+            // Una app retirada de la tienda ya no está en el catálogo, pero su
+            // icono sigue en el disco.
+            if a.icon.is_none() && crate::model::is_flatpak(&source) {
+                a.icon = crate::desktop::flatpak_icon(&a.id);
+                crate::media::allow_files(a.icon.clone().into_iter());
+            }
             a.can_open = crate::launch::resolve(&source, &a.id, d.as_deref()).is_some();
         }
         Ok(all)
@@ -911,6 +917,28 @@ pub async fn list_local_apps() -> Result<Vec<crate::local::LocalApp>, String> {
         Ok(apps)
     })
     .await
+}
+
+/// Lo instalado con Steam y con Epic Games.
+#[tauri::command]
+pub async fn list_pc_games() -> Result<Vec<crate::pcgames::PcGame>, String> {
+    blocking(|| {
+        let games = crate::pcgames::scan();
+        crate::media::allow_files(games.iter().filter_map(|g| g.icon.clone()));
+        Ok(games)
+    })
+    .await
+}
+
+/// Pide a su tienda que abra un juego o que lo desinstale.
+#[tauri::command]
+pub async fn ask_pc_game(store: String, id: String, uninstall: bool) -> Result<(), String> {
+    blocking(move || crate::pcgames::ask(&store, &id, uninstall)).await
+}
+
+#[tauri::command]
+pub async fn open_pc_game_folder(store: String, id: String) -> Result<(), String> {
+    blocking(move || crate::launch::open_folder(&crate::pcgames::folder(&store, &id)?)).await
 }
 
 /// Selector de archivos del sistema para elegir un AppImage (en KDE, el de

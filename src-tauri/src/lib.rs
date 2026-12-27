@@ -37,6 +37,7 @@ pub mod media;
 pub mod meter;
 pub mod model;
 pub mod paths;
+pub mod pcgames;
 pub mod place;
 pub mod perf;
 pub mod pgp;
@@ -325,6 +326,9 @@ pub fn run() {
             commands::discard_backup,
             commands::list_installed,
             commands::list_local_apps,
+            commands::list_pc_games,
+            commands::ask_pc_game,
+            commands::open_pc_game_folder,
             commands::launch_local,
             commands::open_local_folder,
             commands::local_removal_plan,

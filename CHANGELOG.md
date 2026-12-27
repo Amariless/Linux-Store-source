@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.5
+
+- Installed: your Steam and Epic Games games now have their own section, with buttons to open them, open their folder or uninstall them. Opening and uninstalling go through Steam or Epic Games.
+- Installed: programs in your home folder can now be removed, not only AppImages, when the app can tell which files are theirs. As before, everything goes to the trash and you see the list first.
+- Installed: apps that Flathub no longer offers show their icon again.
+
 ## 1.6.4
 
 - The button that opens a program's folder is now on every installed app: in the whole Installed list and on each app's page, for your distribution's packages, Flathub and the other sources, and on the page of itch.io games.

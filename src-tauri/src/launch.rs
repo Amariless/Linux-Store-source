@@ -155,7 +155,7 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
     spawn(c)
 }
 
-fn spawn(mut c: Command) -> Result<(), String> {
+pub(crate) fn spawn(mut c: Command) -> Result<(), String> {
     for k in OWN_ENV.hold().iter() {
         c.env_remove(k);
     }
