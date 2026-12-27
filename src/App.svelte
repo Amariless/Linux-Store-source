@@ -22,6 +22,7 @@
   import TitleBar from "./components/TitleBar.svelte";
   import DownloadDialog from "./components/DownloadDialog.svelte";
   import Itch from "../itch/ui/Itch.svelte";
+  import ItchCheck from "./components/ItchCheck.svelte";
   import ItchDialogs from "../itch/ui/Dialogs.svelte";
   import ItchSafe from "../itch/ui/Safe.svelte";
   import Safe from "./components/Safe.svelte";
@@ -31,10 +32,12 @@
   import Updates from "./pages/Updates.svelte";
   import Wishlist from "./pages/Wishlist.svelte";
 
-  const label = (x: Tab) => (x === "explore" ? t("Explorar") : x === "installed" ? t("Instaladas") : x === "wishlist" ? t("Deseados") : t("Actualizaciones"));
+  const label = (x: Tab | "check") => (x === "check" ? t("Comprobar itch.io") : x === "explore" ? t("Explorar") : x === "installed" ? t("Instaladas") : x === "wishlist" ? t("Deseados") : t("Actualizaciones"));
   const order: Tab[] = ["explore", "github", "itch", "curseforge", "installed", "updates", "wishlist"];
   // Cada pestaña se monta la primera vez que se abre y después se queda viva
   // (oculta): volver a ella es instantáneo y conserva el scroll.
+  /** El comprobador de itch.io está abierto. */
+  let checking = $state(false);
   let visited = $state<Record<string, boolean>>({ explore: true });
   let prevTab: Tab = "explore";
   /** Pestaña anterior: se queda debajo mientras la nueva aparece encima. */
@@ -171,7 +174,10 @@
         <div class="view" bind:this={viewEl[t]} class:active={store.tab === t} class:leaving={leaving === t && store.tab !== t} class:idle={store.tab !== t && leaving !== t} class:enter={t === "explore" && entering} class:first={firstEnter} inert={store.tab !== t || store.welcoming}>
           {#if t === "explore"}<Safe name={label(t)}><Explore /></Safe>
           {:else if t === "github"}<Safe name="GitHub"><Github /></Safe>
-          {:else if t === "itch"}<ItchSafe><Itch /></ItchSafe>
+          {:else if t === "itch"}
+            <ItchSafe><Itch /></ItchSafe>
+            <!-- Fuera de lo que comprueba: si la pestaña se rompe, esto sigue. -->
+            {#if store.env?.settings.itch_check}<button class="btn small filled check-itch" onclick={() => (checking = true)}><Icon name="shield" size={16} />{label("check")}</button>{/if}
           {:else if t === "curseforge"}<Safe name="CurseForge" load={() => import("../curseforge/ui/Curseforge.svelte")} />
           {:else if t === "installed"}<Safe name={label(t)}><Installed /></Safe>
           {:else if t === "wishlist"}<Safe name={label(t)}><Wishlist /></Safe>
@@ -192,6 +198,7 @@
   {#if store.resetTarget}<ResetDialog target={store.resetTarget} />{/if}
   {#if store.removeTarget}<RemoveDialog target={store.removeTarget} />{/if}
   <ItchSafe quiet><ItchDialogs /></ItchSafe>
+  {#if checking}<ItchCheck onclose={() => (checking = false)} />{/if}
   {#if store.settingsOpen}<SettingsDialog />{/if}
   {#if store.flathubOpen}<FlathubDialog />{/if}
   {#if store.localFile}
@@ -286,6 +293,15 @@
     z-index: 1;
     background: var(--background);
     animation: view-in 150ms var(--ease);
+  }
+  /* Abajo a la izquierda: las tareas van a la derecha. Por encima de la ficha de
+     un juego. */
+  .check-itch {
+    position: absolute;
+    left: 18px;
+    bottom: 18px;
+    z-index: 20;
+    box-shadow: var(--shadow-lift);
   }
   .view.leaving {
     visibility: visible;

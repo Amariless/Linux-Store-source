@@ -253,6 +253,8 @@ export interface Settings {
   hidden: StoreId[];
   /** CurseForge, provisional: viene apagada. */
   curseforge: boolean;
+  /** El comprobador de itch.io, apagado de fábrica. */
+  itch_check: boolean;
 }
 
 export interface Theme {

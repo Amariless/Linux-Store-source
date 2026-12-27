@@ -23,6 +23,7 @@ pub mod http;
 /// Aparte, en su carpeta: ver itch/LEEME.md.
 #[path = "../../itch/rust/mod.rs"]
 pub mod itch;
+pub mod itchcheck;
 pub mod index;
 pub mod jobs;
 pub mod journal;
@@ -377,11 +378,13 @@ pub fn run() {
             wishlist::wish_folders,
             wishlist::wish_folder,
             wishlist::wish_move,
+            itchcheck::itch_check,
+            itchcheck::itch_check_stop,
             itch::itch_status,
+            itch::itch_fresh,
             itch::itch_setup,
             itch::itch_newer,
             itch::itch_heal,
-            itch::itch_fresh,
             itch::itch_web,
             itch::itch_web_search,
             itch::itch_reset,

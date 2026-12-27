@@ -177,6 +177,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 STATE.update(stumble=0, slow=False, search="", broken=what == "romper", web_only=what == "sin-rss")
             return self.send(200, {"ok": True})
         SEEN.append(self.path)
+        if path == "/":
+            return self.send(200, "<html>portada</html>", "text/html")
         if path == "/tags":
             n = int(urllib.parse.parse_qs(self.path.partition("?")[2]).get("page", ["1"])[0])
             return self.send(200, self.tags(n), "text/html; charset=utf-8")

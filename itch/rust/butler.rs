@@ -69,7 +69,7 @@ fn use_version(v: &str) -> Result<(), Problem> {
 
 /// Los archivos de un .zip. Lo justo para el de butler: sin carpetas, sin
 /// cifrar y sin zip64. Todo va en memoria (son 30 MB).
-fn unzip(z: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+pub(crate) fn unzip(z: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
     const TOTAL: usize = 300 << 20;
     let u16_ = |i: usize| Some(u16::from_le_bytes(z.get(i..i + 2)?.try_into().ok()?) as usize);
     let u32_ = |i: usize| Some(u32::from_le_bytes(z.get(i..i + 4)?.try_into().ok()?) as usize);
@@ -183,7 +183,7 @@ pub fn download(version: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Re
 
 /// ¿Arranca y entiende todo lo que se le va a pedir? En una carpeta aparte: no
 /// toca la sesión ni los juegos.
-fn self_test(bin: &Path) -> Result<(), Problem> {
+pub(crate) fn self_test(bin: &Path) -> Result<(), Problem> {
     let dir = bin.parent().unwrap().join("prueba");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut d = Daemon::start(bin, &dir.join("prueba.db"))?;

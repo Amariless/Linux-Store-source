@@ -31,6 +31,9 @@ pub struct Settings {
     /// CurseForge es provisional: viene apagada y se activa con una clave propia.
     #[serde(default)]
     pub curseforge: bool,
+    /// El comprobador de itch.io: un botón en su pestaña que dice qué falla.
+    #[serde(default)]
+    pub itch_check: bool,
 }
 
 fn yes() -> bool {
@@ -43,7 +46,7 @@ fn default_scope() -> FlatpakScope {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), theme: Default::default(), welcomed: true, hidden: vec![], curseforge: false }
+        Settings { flatpak_scope: default_scope(), reviews: true, language: None, performance: Default::default(), theme: Default::default(), welcomed: true, hidden: vec![], curseforge: false, itch_check: false }
     }
 }
 

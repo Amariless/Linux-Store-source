@@ -120,7 +120,8 @@ ui/
   Options.svelte, Remove.svelte, Dialogs.svelte, actions.ts
 publicar-arreglo.sh  firma itch.json para arreglar las apps ya instaladas
 pruebas/
-  comprobar.py       ¿sigue el servicio real como se espera?
+  comprobar.py       ¿sigue el servicio real como se espera? (en la app, lo mismo
+                     en palabras sencillas: src-tauri/src/itchcheck.rs)
   probar.sh          instalar, abrir, actualizar y quitar con el butler real y un itch.io de mentira
   cortes.py          cerrar o matar la app a mitad de algo, y fallos al buscar por nombre
   interfaz.py        lo mismo, usando la app entera en una pantalla invisible
