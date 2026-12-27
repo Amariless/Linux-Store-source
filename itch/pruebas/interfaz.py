@@ -259,13 +259,14 @@ def adults():
     click("Volver", ".detail")
     assert s.js(VEIL, "Juego Subido") is False, "sigue tapado"
     click("Menú y ajustes")
+    click("itch.io", "[role=tablist]")
     see("Has permitido ver 1 juego.")
     s.js("""[...document.querySelectorAll(".dialog button")].find((b) => b.innerText === "Volver a taparlos").scrollIntoView({ block: "center" }); return 1;""")
     shot("adultos-ajustes")
     click("Volver a taparlos", ".dialog")
     assert s.js(VEIL, "Juego Subido"), "ya no se tapa"
     click("Ocultar", ".dialog")
-    click("Listo", ".dialog")
+    click("Cerrar", ".sheet")
     see("Ahora están ocultos.")
     click("Quitar filtros", ITCH)
     genre("adult")
@@ -273,8 +274,9 @@ def adults():
     click("Mostrarlos todos", ITCH)
     assert cards() == ["Juego Subido"] and s.js(VEIL, "Juego Subido") is False
     click("Menú y ajustes")
+    click("itch.io", "[role=tablist]")
     click("Tapar la portada", ".dialog")
-    click("Listo", ".dialog")
+    click("Cerrar", ".sheet")
     # Ya lo ha decidido: no se vuelve a preguntar.
     assert cards() == ["Juego Subido"] and s.js(VEIL, "Juego Subido")
     click("Quitar filtros", ITCH)
@@ -488,11 +490,12 @@ try:
 
     # Quitar la tienda: la pestaña se va, lo instalado se queda.
     click("Menú y ajustes")
+    click("Tiendas", "[role=tablist]")
     s.js("""const c = [...document.querySelectorAll(".dialog input[type=checkbox]")].find((x) => x.getAttribute("aria-label") === "Mostrar itch.io"); c.click(); await new Promise((r) => setTimeout(r, 400)); c.scrollIntoView(); return 1;""")
     see("tus juegos siguen en Instaladas")
     shot("quitar-tienda")
     click("Quitar de la tienda", ".dialog")
-    click("Listo", ".dialog")
+    click("Cerrar", ".sheet")
     assert "itch.io" not in s.js("return document.querySelector('.tabs').innerText;"), "la pestaña sigue"
     click("Instaladas", ".tabs")
     see("Juegos de itch.io")

@@ -2,11 +2,13 @@
 """Prueba en la app de verdad lo que es común a todas las tiendas: la lista de
 deseados (con cada tienda, sin conexión y tras cerrar la app), ampliar la
 portada, que los filtros se recuerden y que la barra de arriba quepa con todas
-las tiendas en los idiomas largos, que la cola no repita actualizaciones y que se abra la
-carpeta de tus programas. Pantalla invisible, carpeta personal de prueba
+las tiendas en los idiomas largos, que la cola no repita actualizaciones, que se abra la
+carpeta de tus programas, los ajustes por pestañas, el comprobador de itch.io
+(también con esa parte rota a propósito), que el perfil no parpadee y refrescar
+cada pestaña. Pantalla invisible, carpeta personal de prueba
 y un itch.io, un CurseForge y un flatpak de mentira: no toca nada tuyo. Usa el catálogo de Flathub de verdad.
 
-    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados|cola|programas|juegos]]
+    python3 scripts/prueba-interfaz.py RUTA/linux-store [CARPETA_DE_CAPTURAS [portadas|filtros|firmados|autores|barra|deseados|cola|programas|juegos|ajustes|comprobador|perfil|refrescar]]
 """
 import json
 import os
@@ -14,6 +16,7 @@ import pathlib
 import subprocess
 import sys
 import time
+import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from pasos import ROOT, Lab, Steps, fake_browser, fake_flatpak, fake_itch, keep_pictures  # noqa: E402
@@ -221,10 +224,11 @@ def curseforge():
     (conf / "curseforge.json").write_text(json.dumps({"api": p.stdout.readline().strip()}))
     s.open()
     s.click("Menú y ajustes")
+    s.click("Tiendas", "[role=tablist]")
     s.see("Provisional")
     s.js("""const i = document.querySelector(".dialog input[type=password]"); i.value = "clave-de-prueba-1234567890-1234567890"; i.dispatchEvent(new Event("input", { bubbles: true })); await frame(); i.form.querySelector("button").click(); return 1;""")
     s.see("Cambiar la clave")
-    s.click("Listo", ".dialog")
+    s.click("Cerrar", ".sheet")
     return p
 
 
@@ -470,9 +474,223 @@ def steam_and_removal():
     print("bien: Steam en su apartado y un programa suelto eliminado con su carpeta")
 
 
+# Entre la página y el programa: `fakes` responde por él (texto y espera) y
+# `asked` apunta lo que se pide. Así se rompe o se retrasa solo una parte.
+WIRE = """if (!window.fakes) { window.fakes = {}; window.asked = []; const real = window.fetch;
+  window.fetch = async (u, o) => { const cmd = String(u).split("/").pop(); asked.push(cmd); const f = fakes[cmd]; if (!f) return real(u, o);
+    await new Promise((r) => setTimeout(r, f.wait ?? 0)); return new Response(f.body, { headers: { "Tauri-Response": f.bad ? "error" : "ok", "Content-Type": "application/json" } }); }; }
+Object.assign(fakes, arguments[0]); for (const k of arguments[1] ?? []) delete fakes[k]; return 1;"""
+
+
+def restart(**settings):
+    s.close()
+    (conf / "settings.json").write_text(json.dumps({**json.loads(SETTINGS), **settings}))
+    s.open()
+    s.js(WIRE, {}, [])
+
+
+def settings_panel():
+    """Ajustes: se despliega, con su barra de título y todo repartido en pestañas."""
+    restart()
+    tabs = {
+        "General": ["Idioma", "Tema", "Rendimiento", "Automático"],
+        "Tiendas": ["Desmarca las que no quieras ver", "Flathub", "Proyectos de GitHub", "AppImageHub", "itch.io", "CurseForge", "Provisional", "Flatpak: instalación predeterminada", "Recargar catálogo"],
+        "itch.io": ["Juegos para adultos en itch.io", "Tapar la portada", "Comprobador de itch.io"],
+        "Privacidad": ["Valoraciones y reseñas", "Sin telemetría y sin cookies"],
+        "Acerca de": ["Linux Store", "Twemoji", "Registro de fallos", "Abrir la carpeta del registro"],
+    }
+    s.js("document.querySelector('[aria-label=\"Menú y ajustes\"]').focus(); return 1;")
+    s.click("Menú y ajustes")
+    for name, have in tabs.items():
+        s.click(name, "[role=tablist]")
+        for x in have:
+            s.see(x)
+        s.shot(f"ajustes-{name}")
+    fits = """const d = document.querySelector(".sheet"), b = d.querySelector(".body"), r = d.getBoundingClientRect();
+        const over = [...d.querySelectorAll(".body *, header *, [role=tab]")].filter((e) => e.offsetParent && !e.closest(".sr-only") && e.getBoundingClientRect().right > r.right + 1).map((e) => e.outerHTML.slice(0, 90));
+        return { in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, wide: b.scrollWidth - b.clientWidth, over, width: innerWidth };"""
+    # Teclado: flechas entre pestañas, Tab no se sale y Escape cierra y devuelve el foco.
+    s.js("document.querySelector('[role=tab][aria-selected=true]').focus(); return 1;")
+    s.key("ArrowRight")
+    at = "const e = document.activeElement; return [e.getAttribute('role'), e.innerText.trim(), e.getAttribute('aria-selected')];"
+    assert s.js(at) == ["tab", "General", "true"], s.js(at)
+    s.key("End")
+    assert s.js(at)[1] == "Acerca de", s.js(at)
+    s.js("const l = [...document.querySelectorAll('.sheet button')].filter((x) => x.offsetParent); l.at(-1).focus(); return 1;")
+    s.key("Tab")
+    assert s.js("return document.activeElement.getAttribute('aria-label');") == "Cerrar"
+    s.key("Escape")
+    s.js("await until(() => !document.querySelector('.sheet')); return 1;")
+    assert s.js("return document.activeElement.getAttribute('aria-label');") == "Menú y ajustes"
+    print("bien: teclado, Escape y foco")
+    # Un ajuste se guarda, y se vuelve a la última pestaña.
+    s.click("Menú y ajustes")
+    s.click("itch.io", "[role=tablist]")
+    s.js("document.querySelector('#set-itch input[type=checkbox]').click(); return 1;")
+    lab.wait(lambda: json.loads((conf / "settings.json").read_text()).get("itch_check") is True, "que se guarde")
+    s.click("Cerrar", ".sheet")
+    s.click("Menú y ajustes")
+    assert s.js("return document.querySelector('[role=tab][aria-selected=true]').innerText.trim();") == "itch.io"
+    # Textos largos, claro y oscuro, y con la ventana todo lo estrecha que puede.
+    for code in ("de", "ru", "fr", "ja"):
+        for theme in ("light", "dark"):
+            restart(language=code, theme=theme, itch_check=True)
+            s.app.call("/window/rect", {"width": 760, "height": 560})
+            s.js("document.querySelector('.wb.menu').click(); await new Promise((r) => setTimeout(r, 500)); return 1;")
+            for i in range(5):
+                s.js("document.querySelectorAll('.sheet [role=tab]')[arguments[0]].click(); await new Promise((r) => setTimeout(r, 250)); return 1;", i)
+                r = s.js(fits)
+                assert r["in"] and r["wide"] <= 0 and not r["over"], (code, i, r)
+                if i in (0, 2):
+                    s.shot(f"ajustes-{code}-{theme}-{i}")
+        print("bien: cabe en", code, "a", r["width"])
+    # Sin animaciones: ni al abrir ni al cerrar.
+    restart(performance="light")
+    n = s.js("""document.querySelector('.wb.menu').click(); await frame(); await frame(); const a = document.getAnimations().filter((x) => x.effect.target?.closest?.('.sheet, .backdrop') && x.effect.getTiming().duration > 1).length;
+        document.querySelector('.sheet header button').click(); await frame(); await frame(); await frame(); return [a, !!document.querySelector('.sheet')];""")
+    assert n == [0, False], n
+    print("bien: sin animaciones en modo ligero")
+
+
+def checker():
+    """El comprobador: apagado de fábrica, y encendido sale aunque itch esté roto."""
+    button = "return [...document.querySelectorAll('.view.active .check-itch')].filter((b) => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.check-itch') === b; }).length;"
+    restart()
+    s.click("itch.io", ".tabs")
+    s.see("Juego Gratis")
+    assert s.js(button) == 0, "sale apagado"
+    # butler no se baja de verdad: se dice que falta en el itch.io de mentira.
+    (conf / "itch.json").write_text(json.dumps({"site": site, "butler": {"base": f"{site}/butler"}}))
+    restart(itch_check=True)
+    s.click("itch.io", ".tabs")
+    s.see("Juego Gratis")
+    assert s.js(button) == 1
+    s.shot("comprobador-boton")
+    s.click("Comprobar itch.io", ".view.active")
+    s.see("Mirando si itch.io funciona", 5)
+    s.shot("comprobador-mirando")
+    s.see("Copiar el informe", 90)
+    s.shot("comprobador-resultado")
+    print(s.js("return document.querySelector('.dialog').innerText;"))
+    s.see("Instalar y actualizar juegos")
+    # Con un clic de verdad: WebKit no deja copiar con uno hecho desde código.
+    b = s.app.call("/element", {"using": "xpath", "value": "//*[contains(@class, 'dialog')]//button[contains(., 'Copiar el informe')]"})
+    s.app.call(f"/element/{next(iter(b.values()))}/click", {})
+    s.see("Copiado")
+    s.click("Cerrar", ".dialog")
+    # La ficha de un juego tampoco lo tapa.
+    s.click("Juego de Pago", ".view.active")
+    s.see("Hay que comprarlo.")
+    assert s.js(button) == 1
+    # Las listas devuelven basura: la pestaña lo dice y el comprobador, qué hacer.
+    urllib.request.urlopen(f"{site}/@control/romper").close()
+    s.click("Comprobar itch.io", ".view.active")
+    s.see("itch.io ha cambiado y una parte ya no funciona", 90)
+    s.see("La pestaña de itch.io sale vacía")
+    s.see("Qué hacer:")
+    s.shot("comprobador-roto")
+    urllib.request.urlopen(f"{site}/@control/arreglar").close()
+    # La interfaz de itch rota: al dibujar un juego, y sin poder ni empezar.
+    for name, fakes in (("dibujar", {"itch_list": {"body": '{"items":[null],"more":false,"stale":null}'}}), ("empezar", {"itch_status": {"body": '"nada"'}, "itch_list": {"body": "7"}, "itch_tags": {"body": "null"}})):
+        restart(itch_check=True)
+        s.js(WIRE, fakes, [])
+        s.click("itch.io", ".tabs")
+        s.js("await new Promise((r) => setTimeout(r, 1500)); return 1;")
+        if name == "dibujar":
+            s.see("La pestaña de itch.io ha fallado")
+        assert s.js(button) == 1, name
+        s.shot(f"itch-rota-al-{name}")
+        s.click("Comprobar itch.io", ".view.active")
+        s.see("Copiar el informe", 90)
+        s.see("Va bien")
+        s.shot(f"itch-rota-al-{name}-comprobador")
+        s.click("Cerrar", ".dialog")
+        print("bien: con itch roto al", name, "el botón sigue")
+    (conf / "itch.json").write_text(json.dumps({"site": site}))
+
+
+def profile():
+    """Una cuenta sin juegos: ni un destello de los huecos de carga."""
+    restart()
+    s.click("itch.io", ".tabs")
+    s.see("Juego Gratis")
+    # Una cuenta de mentira, sin butler ni sesión.
+    status = s.js("return await window.__TAURI_INTERNALS__.invoke('itch_status');")
+    status["user"] = {"id": 7, "name": "Jugadora", "username": "jugadora", "url": site, "cover": None, "developer": False}
+    restart()
+    s.js(WIRE, {"itch_status": {"body": json.dumps(status)}, "itch_me": {"body": "null"}}, [])
+    s.click("itch.io", ".tabs")
+    s.see("Juego Gratis")
+    # Cuántas veces sale el esqueleto y qué se lee, fotograma a fotograma.
+    watch = """fakes.itch_library = { body: arguments[0], wait: arguments[1] }; const v = document.querySelector(".view.active"); let shown = 0, was = false; const seen = [];
+        const look = () => { const now = !!v.querySelector(".skeleton"); if (now && !was) shown++; was = now; const e = v.querySelector(".empty")?.innerText ?? ""; if (seen.at(-1) !== e) seen.push(e); };
+        const m = new MutationObserver(look); m.observe(v, { childList: true, subtree: true });
+        [...v.querySelectorAll(".seg button")].find((b) => b.innerText.includes("Tu biblioteca")).click(); const end = performance.now() + arguments[1] + 1300;
+        while (performance.now() < end) { await frame(); look(); } m.disconnect();
+        const out = { shown, seen, cards: v.querySelectorAll(".grid > *").length }; [...v.querySelectorAll(".seg button")].find((b) => b.innerText.includes("Juegos")).click(); await new Promise((r) => setTimeout(r, 500)); return out;"""
+    empty = "Aún no tienes juegos en tu cuenta"
+    game = s.js("return (await window.__TAURI_INTERNALS__.invoke('itch_list', { filter: { tools: false, order: '', price: '', max: null, min: null, author: '', tags: [], platforms: ['linux'] }, page: 1 })).items[0];")
+    for what, body, wait, shown in (("al momento", [], 0, 0), ("otra vez", [], 60, 0), ("de nuevo, con la red lenta", [], 1500, 0)):
+        r = s.js(watch, json.dumps(body), wait)
+        assert r["shown"] == shown and empty in r["seen"][-1], (what, r)
+        print("bien: vacía", what, "sin destello")
+    # Ahora tiene uno, y la siguiente vez sale al abrir, sin esperar.
+    r = s.js(watch, json.dumps([game]), 60)
+    assert r["shown"] == 0 and r["cards"] == 1, r
+    r = s.js(watch, json.dumps([game]), 1500)
+    assert r["shown"] == 0 and r["cards"] == 1, r
+    # Sin saber nada de ella: rápida, sin destello; lenta de verdad, se ve que carga.
+    for wait, shown in ((150, 0), (2000, 1)):
+        s.close()
+        s.open()
+        s.js(WIRE, {"itch_status": {"body": json.dumps(status)}, "itch_me": {"body": "null"}}, [])
+        s.js("localStorage.removeItem('itch-library-empty'); return 1;")
+        s.click("itch.io", ".tabs")
+        s.see("Juego Gratis")
+        r = s.js(watch, "[]", wait)
+        assert r["shown"] == shown and empty in r["seen"][-1], (wait, r)
+        print("bien: la primera vez, tardando", wait, "ms: huecos de carga", shown)
+
+
+def refresh():
+    """Refrescar cada pestaña: se nota, no vacía la lista y no se lanza dos veces."""
+    global cf
+    restart()
+    go = """const v = document.querySelector(".view.active"), b = v.querySelector(".refresh.icon-btn, .icon-btn.refresh"), n = () => v.querySelectorAll(arguments[0]).length;
+        const before = n(); asked.length = 0; let least = before, spun = false; b.focus(); b.click(); b.click(); await frame(); b.click(); const t = performance.now();
+        do { await frame(); least = Math.min(least, n()); spun ||= !!b.querySelector(".spinning"); } while (b.getAttribute("aria-busy") === "true" && performance.now() - t < 90000);
+        return { before, least, spun, focus: document.activeElement === b, ms: Math.round(performance.now() - t), asked: asked.filter((x) => x === arguments[1]).length };"""
+    for tab, wait, cards, command, times in (("Explorar", ".home .app-card", ".app-card", "refresh_catalog", 1), ("GitHub", ".repo", ".repo", "gh_browse", 8), ("itch.io", ".game", ".game", "itch_fresh", 1), ("Instaladas", ".row", ".row", "list_local_apps", 1), ("CurseForge", ".mod", ".mod", "cf_search", 1)):
+        if tab == "CurseForge":
+            cf = cf or curseforge()
+            s.js(WIRE, {}, [])
+        s.click(tab, ".tabs")
+        s.js("await until(() => document.querySelector('.view.active').querySelector(arguments[0])); await until(() => document.querySelector('.view.active .refresh').getAttribute('aria-busy') !== 'true', 60000); return 1;", wait)
+        s.js("await new Promise((r) => setTimeout(r, 1200)); return 1;")
+        r = s.js(go, cards, command)
+        print("     ", tab, r)
+        assert r["before"] > 0 and r["least"] >= r["before"] * 0.5 and r["spun"] and r["focus"] and r["asked"] == times, (tab, r)
+        s.shot(f"refrescar-{tab}")
+        print("bien: se refresca", tab)
+    # Lo guardado de itch.io ya no vale: se pide de verdad.
+    s.click("itch.io", ".tabs")
+    asked = lambda: len([x for x in json.load(urllib.request.urlopen(f"{site}/@control/peticiones")) if x.startswith("/games")])  # noqa: E731
+    n = asked()
+    s.click("Refrescar", ".view.active")
+    lab.wait(lambda: asked() > n, "que se vuelva a pedir a itch.io")
+    # Si falla, lo que había se queda.
+    s.js("await until(() => document.querySelector('.view.active .refresh').getAttribute('aria-busy') !== 'true', 60000); return 1;")
+    urllib.request.urlopen(f"{site}/@control/caer").close()
+    s.click("Refrescar", ".view.active")
+    s.js("await until(() => document.querySelector('.view.active .refresh').getAttribute('aria-busy') !== 'true', 60000); return 1;")
+    s.see("Juego Gratis")
+    s.see("de la última vez que funcionó")
+    urllib.request.urlopen(f"{site}/@control/arreglar").close()
+
+
 cf = None
 CF_LOGO = "https://media.forgecdn.net/prueba/mod.png"
-PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes, "cola": updates, "programas": programs, "juegos": steam_and_removal}
+PARTS = {"portadas": covers, "filtros": filters, "firmados": signed, "autores": authors, "barra": bar, "deseados": wishes, "cola": updates, "programas": programs, "juegos": steam_and_removal, "ajustes": settings_panel, "comprobador": checker, "perfil": profile, "refrescar": refresh}
 keep_pictures(lab, {f"{IMG}/juego-de-pago.png": (315, 250), f"{IMG}/original/juego-de-pago.png": (1260, 1000), f"{IMG}/captura-1.png": (1920, 1080), f"{IMG}/captura-2.png": (800, 600), CF_LOGO: (400, 400)})
 try:
     s.open()

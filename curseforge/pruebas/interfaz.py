@@ -107,6 +107,7 @@ try:
     print("bien: apagada no hace nada")
 
     click("Menú y ajustes")
+    click("Tiendas", "[role=tablist]")
     see("Provisional")
     app.js("[...document.querySelectorAll('.dialog .label')].find((x) => x.textContent === 'CurseForge').scrollIntoView({block: 'center'}); await new Promise((r) => setTimeout(r, 500)); return 1;")
     shot("ajustes")
@@ -118,7 +119,7 @@ try:
     app.js(key, "clave-de-prueba-1234567890-1234567890")
     see("Cambiar la clave")
     shot("activada")
-    click("Listo", ".dialog")
+    click("Cerrar", ".sheet")
 
     click("CurseForge", ".tabs")
     see("CurseForge es provisional en Linux Store.")
@@ -196,10 +197,11 @@ try:
 
     # Apagarla: la pestaña se va, lo descargado se queda y se puede quitar.
     click("Menú y ajustes")
+    click("Tiendas", "[role=tablist]")
     see("Cambiar la clave")
     click("Borrar la clave", ".dialog")
     see("Pedir una clave")
-    click("Listo", ".dialog")
+    click("Cerrar", ".sheet")
     assert "CurseForge" not in tabs(), "la pestaña sigue"
     assert not (conf / "curseforge.clave").exists(), "queda la clave"
     fake.terminate()
