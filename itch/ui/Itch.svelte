@@ -140,7 +140,7 @@
         // No se ha podido buscar por nombre: como sin cuenta, por género.
         const l = found ?? (near.stale && asTag ? await byGenre().catch(soft) : none);
         if (my !== seq) return;
-        if (byName && !near.stale) names = { page: 1, more: near.more };
+        names = byName && !near.stale ? { page: 1, more: near.more } : null;
         const have = new Set(near.items.map((i) => i.url));
         const all = [...near.items, ...l.items.filter((i) => !have.has(i.url))];
         await rate(all);
@@ -404,7 +404,7 @@
     {:else}
       <div class="grid">{#each shown as i (i.url)}<Card item={i} />{/each}</div>
       {#if hidden}<p class="hidden muted"><Icon name="info" size={16} />{tn(hidden, "Hay {n} más que no cumple los filtros ({list}).", "Hay {n} más que no cumplen los filtros ({list}).", { list: filters })} <button class="btn small text" onclick={() => itch.clear()}>{t("Quitar filtros")}</button></p>{/if}
-      {#if adults}<p class="hidden muted"><Icon name="hidden" size={16} />{tn(adults, "{n} juego para adultos, oculto.", "{n} juegos para adultos, ocultos.")} <button class="btn small text" onclick={() => (store.settingsOpen = true)}>{t("Cambiarlo en Ajustes")}</button></p>{/if}
+      {#if adults}<p class="hidden muted"><Icon name="hidden" size={16} />{tn(adults, "{n} juego para adultos, oculto.", "{n} juegos para adultos, ocultos.")} <button class="btn small text" onclick={() => store.openSettings("itch")}>{t("Cambiarlo en Ajustes")}</button></p>{/if}
       {#if more}<div class="end"><button class="btn tonal" disabled={moreBusy} onclick={loadMore}>{moreBusy ? t("Cargando…") : t("Cargar más")}</button></div>{/if}
     {/if}
     {#if itch.query && names && items && !more}<div class="end">{@render web()}</div>{/if}

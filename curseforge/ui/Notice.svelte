@@ -33,7 +33,7 @@
     {#if p.detail}<details><summary>{t("Detalles")}</summary><pre class="selectable">{p.detail}</pre></details>{/if}
     {#if healing}<p role="status">{t("Buscando un arreglo…")}</p>{/if}
     <div class="acts">
-      {#if p.kind === "key" || p.kind === "off"}<button class="btn small tonal" onclick={() => (store.settingsOpen = true)}>{t("Abrir Ajustes")}</button>{/if}
+      {#if p.kind === "key" || p.kind === "off"}<button class="btn small tonal" onclick={() => store.openSettings("stores")}>{t("Abrir Ajustes")}</button>{/if}
       {#if retry}<button class="btn small tonal" disabled={healing} onclick={retry}>{t("Reintentar")}</button>{/if}
       {#if ours}<button class="btn small text" onclick={() => store.openLink("https://github.com/Amariless/Linux-Store/releases")}>{t("Buscar una versión nueva de Linux Store")}</button>{/if}
       <button class="btn small text" onclick={() => store.openLink(cf.status?.site ?? "https://www.curseforge.com")}>{t("Abrir CurseForge en el navegador")}</button>

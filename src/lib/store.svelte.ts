@@ -7,6 +7,7 @@ import { cf, type Place as CfPlace } from "../../curseforge/ui/curseforge.svelte
 import { itch, type Place as ItchPlace } from "../../itch/ui/itch.svelte";
 import { wishlist } from "./wishlist.svelte";
 
+export type SettingsTab = "general" | "stores" | "itch" | "privacy" | "about";
 export type Tab = "explore" | "github" | "itch" | "curseforge" | "installed" | "updates" | "wishlist";
 
 /** «by:Nombre» en el buscador: lo de esa persona (BY, en index.rs). */
@@ -123,6 +124,12 @@ class Store {
   resetTarget = $state<{ source: SourceKind; id: string; name: string } | null>(null);
   removeTarget = $state<{ source: SourceKind; id: string; name: string; scope: Scope | null } | null>(null);
   settingsOpen = $state(false);
+  /** Pestaña de Ajustes: se vuelve a la última. */
+  settingsTab = $state<SettingsTab>("general");
+  openSettings(tab: SettingsTab) {
+    this.settingsTab = tab;
+    this.settingsOpen = true;
+  }
   /** Se ha pedido cerrar con algo en marcha: se pregunta. */
   closing = $state(false);
   /** Diálogo «Activar Flathub». */
@@ -323,17 +330,17 @@ class Store {
     for (const s of this.env?.sources ?? []) if (s.available) s.status = { ...s.status, state: "loading", error: null };
     await api.refresh(true);
   }
+  /** Lo mismo, y espera a que termine: las listas se ponen al día solas. */
+  async refreshCatalog() {
+    await this.reloadCatalog();
+    for (const end = Date.now() + 300_000; this.catalogLoading && Date.now() < end; ) await new Promise((r) => setTimeout(r, 200));
+  }
 
   showToast(text: string, kind: "ok" | "error" = "ok") {
     if (kind === "error") api.noteUi(text).catch(() => {});
     this.toast = { text, kind };
     clearTimeout(this.#toastTimer);
     this.#toastTimer = setTimeout(() => (this.toast = null), kind === "error" ? 7000 : 3500);
-  }
-  /** Lo mismo, y espera a que termine: las listas se ponen al día solas. */
-  async refreshCatalog() {
-    await this.reloadCatalog();
-    for (const end = Date.now() + 300_000; this.catalogLoading && Date.now() < end; ) await new Promise((r) => setTimeout(r, 200));
   }
 
   /** Cambia al abrir otra app; no cambia al pasar a otro paquete de la misma

@@ -79,7 +79,7 @@
     if (b === "minimize") win.minimize();
     else if (b === "maximize") win.toggleMaximize();
     else if (b === "close") win.close();
-    else store.settingsOpen = true;
+    else store.settingsOpen = !store.settingsOpen;
   }
 
   // En las pestañas GitHub e itch.io, el mismo campo busca allí, y solo al
