@@ -574,4 +574,19 @@
     transform-origin: left;
     transition: transform 300ms var(--ease);
   }
+  /* Ventana estrecha: el nombre se tiene que leer (como en itch/ui/Games).
+     En «De la tienda» no: todas las filas tienen que medir lo mismo. */
+  @media (max-width: 900px) {
+    .mine .row {
+      flex-wrap: wrap;
+      justify-content: end;
+      row-gap: 4px;
+    }
+    .mine .main {
+      flex-basis: 200px;
+    }
+    .mine .size {
+      display: none;
+    }
+  }
 </style>

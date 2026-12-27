@@ -30,7 +30,7 @@
       {/if}
       {#if g.half && !job}<span class="badge warn" title={t("La última actualización no terminó. Actualízalo otra vez; si no se ofrece, desinstálalo e instálalo de nuevo: tus partidas se quedan.")}>{t("A medias")}</span>{/if}
       {#if !g.isolated}<span class="badge warn" title={t("Puede ver y cambiar tus archivos")}>{t("Sin aislar")}</span>{/if}
-      <span class="badge">itch.io</span>
+      <span class="badge store">itch.io</span>
       <span class="muted small size">{bytes(g.size)}</span>
       {#if job}
         <span class="muted small" role="status">{Math.round((job.progress ?? 0) * 100)} %</span>
@@ -109,5 +109,21 @@
   :global(html.pi) .remove:hover {
     background: var(--error-container);
     color: var(--on-error-container);
+  }
+  /* Ventana estrecha: el nombre se tiene que leer. La tienda ya la dice el
+     título; si aun así no cabe todo, los botones bajan. */
+  @media (max-width: 900px) {
+    .row {
+      flex-wrap: wrap;
+      justify-content: end;
+      row-gap: 4px;
+    }
+    .main {
+      flex-basis: 200px;
+    }
+    .store,
+    .size {
+      display: none;
+    }
   }
 </style>
