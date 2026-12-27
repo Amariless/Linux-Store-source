@@ -6,6 +6,7 @@
   import CardGrid from "../components/CardGrid.svelte";
   import Icon from "../components/Icon.svelte";
   import SkeletonGrid from "../components/SkeletonGrid.svelte";
+  import Refresh from "../components/Refresh.svelte";
   import SourceFilter from "../components/SourceFilter.svelte";
   import Home from "./Home.svelte";
   import Search from "./Search.svelte";
@@ -97,7 +98,7 @@
       <h1 class="page-title">{t("Explorar")}</h1>
       <p class="muted">{t("Todo lo que sale aquí va firmado, y la firma se comprueba al instalar.")}</p>
     </div>
-    <SourceFilter />
+    <div class="side"><SourceFilter /><Refresh run={() => store.refreshCatalog()} busy={store.catalogLoading} /></div>
   </section>
 
   <div class="chips cats">
@@ -173,6 +174,12 @@
     gap: 20px;
     flex-wrap: wrap;
     margin-bottom: 18px;
+  }
+  .side {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
   .hero p {
     margin-top: 4px;

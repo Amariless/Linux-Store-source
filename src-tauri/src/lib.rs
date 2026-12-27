@@ -381,6 +381,7 @@ pub fn run() {
             itch::itch_setup,
             itch::itch_newer,
             itch::itch_heal,
+            itch::itch_fresh,
             itch::itch_web,
             itch::itch_web_search,
             itch::itch_reset,

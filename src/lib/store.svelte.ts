@@ -330,6 +330,11 @@ class Store {
     clearTimeout(this.#toastTimer);
     this.#toastTimer = setTimeout(() => (this.toast = null), kind === "error" ? 7000 : 3500);
   }
+  /** Lo mismo, y espera a que termine: las listas se ponen al día solas. */
+  async refreshCatalog() {
+    await this.reloadCatalog();
+    for (const end = Date.now() + 300_000; this.catalogLoading && Date.now() < end; ) await new Promise((r) => setTimeout(r, 200));
+  }
 
   /** Cambia al abrir otra app; no cambia al pasar a otro paquete de la misma
    *  (así la ficha no se vuelve a animar entera). */

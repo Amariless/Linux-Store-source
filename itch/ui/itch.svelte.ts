@@ -163,6 +163,8 @@ export interface Update {
 
 export const itchApi = {
   status: () => invoke<Status>("itch_status"),
+  /** Lo siguiente que se pida viene de itch.io, no de lo guardado. */
+  fresh: () => invoke<void>("itch_fresh"),
   setup: (version: string | null) => invoke<void>("itch_setup", { version }),
   newer: () => invoke<string | null>("itch_newer"),
   reset: () => invoke<void>("itch_reset"),

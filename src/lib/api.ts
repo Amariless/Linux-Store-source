@@ -603,7 +603,7 @@ export const api = {
   installPackage: (path: string, scope: Scope | null) => invoke<number>("install_package", { path, scope }),
   ghBrowse: (filter: GhFilter) => invoke<GhPage>("gh_browse", { filter }),
   ghColors: () => invoke<Record<string, string>>("gh_colors"),
-  ghSearch: (query: string, language: string | null, sort: GhSort, page: number) => invoke<{ repos: GhRepo[]; total: number; more: boolean }>("gh_search", { query, language, sort, page }),
+  ghSearch: (query: string, language: string | null, sort: GhSort, page: number, fresh = false) => invoke<{ repos: GhRepo[]; total: number; more: boolean }>("gh_search", { query, language, sort, page, fresh }),
   ghProject: (repo: string) => invoke<GhProject>("gh_project", { repo }),
   ghSafety: (repo: string, flathub: string[]) => invoke<GhSignal[]>("gh_safety", { repo, flathub }),
   ghLook: (url: string) => invoke<GhLook>("gh_look", { url }),

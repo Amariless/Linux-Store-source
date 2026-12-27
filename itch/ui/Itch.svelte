@@ -7,6 +7,7 @@
   import Enlarge from "../../src/components/Enlarge.svelte";
   import Icon from "../../src/components/Icon.svelte";
   import Lightbox from "../../src/components/Lightbox.svelte";
+  import Refresh from "../../src/components/Refresh.svelte";
   import Shelf from "../../src/components/Shelf.svelte";
   import SkeletonGrid from "../../src/components/SkeletonGrid.svelte";
   import Adult from "./Adult.svelte";
@@ -25,7 +26,7 @@
   let stale = $state.raw<Problem | null>(null);
   let error = $state.raw<Problem | null>(null);
   let seq = 0;
-  async function loadHome(my: number) {
+  async function loadHome(my: number, fresh = false) {
     const want: { id: string; title: string; filter: Partial<Filter> }[] = [
       { id: "new", title: t("Nuevos y populares"), filter: { order: "new-and-popular" } },
       { id: "top", title: t("Mejor valorados"), filter: { order: "top-rated" } },
@@ -50,13 +51,14 @@
           got[i] = [];
           throw e;
         } finally {
-          if (my === seq) shelves = show();
+          if (my === seq && !fresh) shelves = show();
         }
       }),
     );
     if (my !== seq) return;
     const failed = r.find((x) => x.status === "rejected");
     const ok = show();
+    if (ok.length) shelves = ok;
     stale = r.map((x) => (x.status === "fulfilled" ? x.value.stale : null)).find((p) => p) ?? (failed && ok.length ? problem(failed.reason) : null);
     if (!ok.length) throw failed?.reason ?? t("itch.io no ha devuelto ningún juego.");
   }
@@ -82,18 +84,49 @@
   /** Se están mirando las notas para filtrar por ellas. */
   let rating = $state(false);
 
-  async function load() {
+  // La biblioteca suele contestar al momento, y muchas están vacías: los huecos
+  // de carga aparecían y se iban en un parpadeo. Se enseña lo que se sabía de
+  // ella y, si no se sabe nada, los huecos solo salen cuando de verdad tarda (y
+  // entonces se quedan lo justo para poder verlos).
+  const EMPTY = "itch-library-empty";
+  let known: { id: number; items: Item[] } | null = null;
+  let slow = $state(false);
+  async function loadLibrary(my: number, fresh: boolean) {
+    const id = user?.id ?? 0;
+    if (!fresh) items = known?.id === id ? known.items : localStorage.getItem(EMPTY) === String(id) ? [] : null;
+    let since = 0;
+    const timer = setTimeout(() => {
+      if (my !== seq || items) return;
+      slow = true;
+      since = Date.now();
+    }, 400);
+    try {
+      const v = await itchApi.library();
+      if (since) await new Promise((r) => setTimeout(r, since + 500 - Date.now()));
+      if (my !== seq) return;
+      known = { id, items: v };
+      if (v.length) localStorage.removeItem(EMPTY);
+      else localStorage.setItem(EMPTY, String(id));
+      items = v;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** `fresh`: lo mismo otra vez, sin quitar lo que hay hasta que llegue. */
+  async function load(fresh = false) {
     const my = ++seq;
-    items = null;
-    error = stale = null;
+    if (!fresh || error) {
+      items = null;
+      error = stale = null;
+    }
+    slow = false;
     more = false;
-    names = null;
+    names = fresh ? names : null;
     pageNo = 1;
     try {
-      if (itch.library) {
-        const v = await itchApi.library();
-        if (my === seq) items = v;
-      } else if (listing) {
+      if (itch.library) await loadLibrary(my, fresh);
+      else if (listing) {
         if (itch.query) await itch.loadTags();
         // Con cuenta se busca por nombre; lo del género, detrás y solo si existe.
         const none: List = { items: [], more: false, stale: null };
@@ -116,10 +149,17 @@
         more = near.more || l.more;
         stale = near.stale ?? l.stale;
         await fill();
-      } else await loadHome(my);
+      } else await loadHome(my, fresh);
     } catch (e) {
-      if (my === seq) error = problem(e);
+      if (my !== seq) return;
+      // Con algo que enseñar, se dice encima.
+      if (listing ? items?.length : fresh && shelves.length) stale = problem(e);
+      else error = problem(e);
     }
+  }
+  async function refresh() {
+    await itchApi.fresh();
+    await load(true);
   }
   const f = $derived(itch.filter ?? NONE);
   const authorName = (u: string) => new URL(u).hostname.match(/^(.+)\.itch\.io$/)?.[1] ?? u.slice(u.lastIndexOf("/") + 1);
@@ -205,7 +245,7 @@
     if (k === key) return;
     key = k;
     if (page) page.scrollTop = 0;
-    untrack(load);
+    untrack(() => load());
   });
   async function retry() {
     error = null;
@@ -274,6 +314,7 @@
     {:else if s?.supported}
       <button class="btn small tonal" onclick={() => (itch.setup = { page: null })}><Icon name="user" size={16} />{t("Entrar en itch.io")}</button>
     {/if}
+    <Refresh run={refresh} />
   </div>
 
   {#if s && !itch.library}
@@ -313,6 +354,7 @@
         <h1 class="page-title">{title}</h1>
         <p class="muted">
           {#if itch.query}{!names ? t("Lo del género «{query}».", { query: itch.query }) : genre ? t("Lo que se llama así y, detrás, lo del género «{query}».", { query: itch.query }) : t("Lo que itch.io encuentra con ese nombre.")}
+          {:else if itch.library && !items}&nbsp;
           {:else if items && !more && !asking}{tn(shown.length, "{n} resultado", "{n} resultados")}
           {:else if itch.platforms.join() === LINUX.join()}{t("Solo lo que tiene versión para Linux")}
           {:else if itch.platforms.length}{t("Lo que hay para {list}", { list: itch.platforms.map(platformName).join(", ") })}
@@ -343,7 +385,7 @@
       {#if shelves.length}<div class="end"><button class="btn tonal" onclick={() => itch.set({})}><Icon name="grid" />{t("Ver todos los juegos")}</button></div>{/if}
     {:else if !items || (rating && !shown.length)}
       {#if rating}<p class="muted" role="status">{t("Mirando las notas…")}</p>{/if}
-      <SkeletonGrid />
+      {#if !itch.library || slow}<SkeletonGrid />{/if}
     {:else if !shown.length}
       <div class="empty">
         <Icon name="game" />

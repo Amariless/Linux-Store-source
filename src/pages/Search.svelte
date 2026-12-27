@@ -4,6 +4,7 @@
   import { BY, store } from "../lib/store.svelte";
   import CardGrid from "../components/CardGrid.svelte";
   import Icon from "../components/Icon.svelte";
+  import Refresh from "../components/Refresh.svelte";
   import SourceFilter from "../components/SourceFilter.svelte";
 
   let results = $state<AppEntry[]>([]);
@@ -65,6 +66,7 @@
     <div class="filters">
       <SourceFilter />
       <button class="chip" class:on={onlyApps} aria-pressed={onlyApps} onclick={() => (onlyApps = !onlyApps)}><Icon name="monitor" size={16} />{t("Solo apps")}</button>
+      <Refresh run={() => store.refreshCatalog()} busy={store.catalogLoading} />
     </div>
   </div>
 
@@ -112,6 +114,7 @@
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+    align-items: center;
   }
   .count {
     margin-bottom: 12px;

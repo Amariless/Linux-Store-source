@@ -8,6 +8,7 @@
   import AppIcon from "../components/AppIcon.svelte";
   import Icon from "../components/Icon.svelte";
   import LocalRemoveDialog from "../components/LocalRemoveDialog.svelte";
+  import Refresh from "../components/Refresh.svelte";
   import SourceFilter from "../components/SourceFilter.svelte";
   import Safe from "../components/Safe.svelte";
   import { cf } from "../../curseforge/ui/curseforge.svelte";
@@ -40,24 +41,33 @@
   let order = $state<"name" | "size">(localStorage.getItem("installed-order") === "size" ? "size" : "name");
   $effect(() => localStorage.setItem("installed-order", order));
 
-  $effect(() => {
-    store.installedTick;
-    store.catalogTick;
-    retry;
-    for (const k of store.available) {
+  /** Pide todo otra vez. Cada fuente cambia la suya al llegar: la lista no se
+   *  vacía mientras tanto. */
+  function load(): Promise<unknown> {
+    const all: Promise<unknown>[] = store.available.map((k) =>
       api.installed(k).then(
         (list) => {
           bySource = { ...bySource, [k]: list };
           if (errors[k]) errors = { ...errors, [k]: undefined };
         },
         (e) => (errors = { ...errors, [k]: String(e) }),
-      );
-    }
-    api.localApps().then((l) => (local = l), () => (local = []));
-    api.pcGames().then((l) => (pcGames = l), () => (pcGames = []));
-    cf.loadInstalled();
-    api.orphans().then((o) => (orphans = o), () => (orphans = []));
+      ),
+    );
+    all.push(
+      api.localApps().then((l) => (local = l), () => (local = [])),
+      api.pcGames().then((l) => (pcGames = l), () => (pcGames = [])),
+      cf.loadInstalled(),
+      api.orphans().then((o) => (orphans = o), () => (orphans = [])),
+    );
+    return Promise.all(all);
+  }
+  $effect(() => {
+    store.installedTick;
+    store.catalogTick;
+    retry;
+    load();
   });
+  const refresh = () => Promise.all([load(), itch.loadGames()]);
 
   // Para marcar las que tienen actualización (si ya se ha comprobado).
   const pending = $derived(new Set((store.updates?.updates ?? []).map((u) => `${u.source}:${u.id}`)));
@@ -195,6 +205,7 @@
         <Icon name="search" size={16} />
         <input bind:value={filter} placeholder={t("Filtrar")} aria-label={t("Filtrar")} spellcheck="false" />
       </label>
+      <Refresh run={refresh} />
     </div>
   </div>
 

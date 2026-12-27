@@ -286,6 +286,12 @@ pub async fn itch_list(state: St<'_>, filter: web::Filter, page: u32) -> R<web::
     .await
 }
 
+/// Lo siguiente que se pida viene de itch.io, no de lo guardado.
+#[tauri::command]
+pub fn itch_fresh() {
+    web::expire();
+}
+
 /// Todas las etiquetas de itch.io, de más a menos usadas. Da las que haya y, si
 /// son de hace tiempo, las pone al día por detrás (avisa con «itch-tags»).
 #[tauri::command]

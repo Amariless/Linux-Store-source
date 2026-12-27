@@ -114,8 +114,21 @@ fn cache(url: &str) -> PathBuf {
     d.join(sha1_smol::Sha1::from(url).digest().to_string())
 }
 
+/// Se ha pedido refrescar: lo guardado antes de esto (en milisegundos) está
+/// caducado, aunque sigue valiendo si itch.io falla.
+static SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn expire() {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    SINCE.store(now, std::sync::atomic::Ordering::SeqCst);
+}
+
 fn age(p: &std::path::Path) -> Option<u64> {
-    SystemTime::now().duration_since(std::fs::metadata(p).ok()?.modified().ok()?).ok().map(|d| d.as_secs())
+    let at = std::fs::metadata(p).ok()?.modified().ok()?;
+    if at.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() < SINCE.load(std::sync::atomic::Ordering::SeqCst) as u128 {
+        return Some(u64::MAX);
+    }
+    SystemTime::now().duration_since(at).ok().map(|d| d.as_secs())
 }
 
 /// Pide una dirección y la interpreta. Si algo falla, lo último que se entendió

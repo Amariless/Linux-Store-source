@@ -5,6 +5,7 @@
   import { loadColors, ORDERS, type GhList, type GhOrder } from "../lib/github.svelte";
   import { store } from "../lib/store.svelte";
   import Icon from "../components/Icon.svelte";
+  import Refresh from "../components/Refresh.svelte";
   import RepoCard from "../components/RepoCard.svelte";
   import RepoDetail from "../components/RepoDetail.svelte";
   import Shelf from "../components/Shelf.svelte";
@@ -47,18 +48,21 @@
   const langOptions = $derived(list?.language && !languages.some(([l]) => l === list.language) ? [[list.language, 0] as [string, number], ...languages] : languages);
   const searching = $derived(!!store.ghQuery);
 
-  async function load(next = false) {
+  /** `fresh`: lo mismo otra vez, sin quitar lo que hay hasta que llegue. */
+  async function load(next = false, fresh = false) {
     const my = next ? seq : ++seq;
-    if (!next) {
+    if (fresh) pageNo = 1;
+    else if (!next) {
       repos = null;
       error = null;
       pageNo = 1;
     }
     try {
       if (searching) {
-        const r = await api.ghSearch(store.ghQuery, searchLang, sort, next ? pageNo + 1 : 1);
+        const r = await api.ghSearch(store.ghQuery, searchLang, sort, next ? pageNo + 1 : 1, fresh);
         if (my !== seq) return;
         if (next) pageNo++;
+        error = null;
         add(r.repos, next);
         total = r.total;
         more = r.more;
@@ -74,7 +78,7 @@
       }
     } catch (e) {
       if (my !== seq) return;
-      if (next) store.showToast(String(e), "error");
+      if (next || (fresh && repos)) store.showToast(String(e), "error");
       else error = String(e);
     }
   }
@@ -87,6 +91,12 @@
     moreBusy = true;
     await load(true);
     moreBusy = false;
+  }
+
+  async function refresh() {
+    if (searching || list) return load(false, true);
+    await loadHome();
+    error = null;
   }
 
   // Nada hasta que se abre la pestaña (App la monta antes, oculta).
@@ -179,12 +189,15 @@
     </span>
   </p>{/if}
 
+  <div class="top">
   {#if !store.isHidden("appimagehub")}
     <div class="seg" role="group" aria-label={t("Lista")}>
       <button class:on={!hub} aria-pressed={!hub} onclick={home}><Icon name="branch" size={16} />GitHub</button>
       <button class:on={hub} aria-pressed={hub} onclick={openHub}><Icon name="box" size={16} />AppImageHub</button>
     </div>
   {/if}
+    <Refresh run={refresh} />
+  </div>
 
   <div class="chips cats">
     {#if !hub}<button class="chip" class:on={!list && !searching} aria-pressed={!list && !searching} onclick={home}><Icon name="compass" size={16} />{t("Destacados")}</button>{/if}
@@ -343,6 +356,19 @@
   }
   .caution strong {
     font-weight: 600;
+  }
+  .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .top .seg {
+    margin: 0;
+  }
+  .top > :global(.refresh) {
+    margin-left: auto;
   }
   .head {
     display: flex;

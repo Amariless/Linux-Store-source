@@ -431,7 +431,7 @@ const PER_PAGE: u64 = 30;
 /// Busca en todo GitHub. `sort`: stars | updated | forks, o vacío (lo que más
 /// se parece).
 #[tauri::command]
-pub async fn gh_search(state: St<'_>, query: String, language: Option<String>, sort: String, page: u64) -> Result<Found, String> {
+pub async fn gh_search(state: St<'_>, query: String, language: Option<String>, sort: String, page: u64, fresh: Option<bool>) -> Result<Found, String> {
     let st = state.inner().clone();
     blocking(move || {
         let host = Host::detect(st.distro.family);
@@ -443,7 +443,7 @@ pub async fn gh_search(state: St<'_>, query: String, language: Option<String>, s
         let sort = if ["stars", "updated", "forks"].contains(&sort.as_str()) { format!("&sort={sort}") } else { String::new() };
         let page = page.clamp(1, 1000 / PER_PAGE);
         let path = format!("/search/repositories?q={}{sort}&per_page={PER_PAGE}&page={page}", encode(&q));
-        let v: Value = serde_json::from_str(&api(&path, JSON, HOUR)?).map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&api(&path, JSON, if fresh == Some(true) { 0 } else { HOUR })?).map_err(|e| e.to_string())?;
         // Primero los que se llaman así y se sabe que se pueden instalar.
         let mut out = if page == 1 && language.is_none() && sort.is_empty() { catalog::named(&text, host, !st.is_hidden("appimagehub"), today()) } else { vec![] };
         for item in v["items"].as_array().into_iter().flatten() {

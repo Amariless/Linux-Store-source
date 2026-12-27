@@ -6,6 +6,7 @@
   import { store } from "../../src/lib/store.svelte";
   import AppIcon from "../../src/components/AppIcon.svelte";
   import Icon from "../../src/components/Icon.svelte";
+  import Refresh from "../../src/components/Refresh.svelte";
   import Wished from "../../src/components/Wished.svelte";
   import SkeletonGrid from "../../src/components/SkeletonGrid.svelte";
   import { cf, cfApi, problem, sortName, type Named, type Problem, type Project } from "./curseforge.svelte";
@@ -23,9 +24,10 @@
   let error = $state.raw<Problem | null>(null);
   let seq = 0;
 
-  async function load() {
+  /** `fresh`: lo mismo otra vez, sin quitar lo que hay hasta que llegue. */
+  async function load(fresh = false) {
     const my = ++seq;
-    items = error = null;
+    if (!fresh || error) items = error = null;
     more = false;
     pageNo = 0;
     try {
@@ -51,7 +53,9 @@
       more = r.more;
       total = r.total;
     } catch (e) {
-      if (my === seq) error = problem(e);
+      if (my !== seq) return;
+      if (fresh && items) store.showToast(problem(e).text, "error");
+      else error = problem(e);
     }
   }
   async function loadMore() {
@@ -86,7 +90,7 @@
     if (k === key) return;
     key = k;
     if (page) page.scrollTop = 0;
-    untrack(load).then(() => (key = JSON.stringify([cf.game, cf.cls, cf.query, cf.author?.id, cf.sort])));
+    untrack(() => load()).then(() => (key = JSON.stringify([cf.game, cf.cls, cf.query, cf.author?.id, cf.sort])));
   });
   const have = $derived(new Set(cf.installed.map((i) => i.project)));
   const count = (n: number) => num(n, { notation: "compact" });
@@ -98,11 +102,14 @@
     <span><strong>{t("CurseForge es provisional en Linux Store.")}</strong> {t("Los archivos no van firmados: se comprueba que lo descargado sea lo que publica CurseForge, no lo que hace. Instala solo los de autores en los que confíes.")}</span>
   </p>
 
-  {#if cf.games?.length}
-    <div class="bar">
+  <div class="bar">
+    {#if cf.games?.length}
       <label>{t("Juego")}<select value={cf.game} onchange={(e) => cf.pick(Number(e.currentTarget.value))}>{#each cf.games as g (g.id)}<option value={g.id}>{g.name}</option>{/each}</select></label>
       <label>{t("Ordenar")}<select value={cf.sort || cf.status?.sorts[0]?.id} onchange={(e) => cf.order(Number(e.currentTarget.value))}>{#each cf.status?.sorts ?? [] as s (s.id)}<option value={s.id}>{sortName(s.name)}</option>{/each}</select></label>
-    </div>
+    {/if}
+    <span class="refresh"><Refresh run={() => load(true)} busy={!items && !error} /></span>
+  </div>
+  {#if cf.games?.length}
     {#if classes?.game === cf.game && classes.list.length}
       <div class="chips">
         <button class="chip" class:on={cf.cls === null} aria-pressed={cf.cls === null} onclick={() => (cf.cls = null)}><Icon name="grid" size={16} />{t("Todo")}</button>
@@ -112,7 +119,7 @@
   {/if}
 
   {#if error}
-    <Notice p={error} retry={load} />
+    <Notice p={error} retry={() => load()} />
   {:else if !items}
     <div style="height:18px"></div>
     <SkeletonGrid />
@@ -171,6 +178,9 @@
     flex-wrap: wrap;
     gap: 10px 18px;
     margin-bottom: 14px;
+  }
+  .bar .refresh {
+    margin-left: auto;
   }
   .bar label {
     display: flex;
