@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.4
+
+- The button that opens a program's folder is now on every installed app: in the whole Installed list and on each app's page, for your distribution's packages, Flathub and the other sources, and on the page of itch.io games.
+- It opens your file manager with the program already selected, when the file manager can do that.
+- Installed: names have more room in a small window.
+
 ## 1.6.3
 
 - Installed: a new button opens the folder where a program lives, for your AppImages and other programs in your home folder, and for itch.io games, where it was hidden in Options.
